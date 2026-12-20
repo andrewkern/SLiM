@@ -341,7 +341,7 @@ __device__ int cutAt(Range r, int boundary, const Entry *effects, const int *raw
 }
 
 // One warp copies an ordered prefix and suffix, leaving a gap for a new ID.
-__global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw, int n) {
+__global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw, int *out, int n) {
     int k = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     if (k >= n) return;
     int lane = threadIdx.x%32;
@@ -357,31 +357,60 @@ __global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw,
         gap = e.breakpoint < 0 || e.position < e.breakpoint
             ? cutAt(e.left, e.position+1, effects, raw)
             : prefix+cutAt(e.right, e.position+1, effects, raw)-skip;
-        if (!lane) batch->ids[e.offset+gap] = e.mutation;
+        if (!lane) out[e.offset+gap] = e.mutation;
     }
     if (!lane) batch->lengths[k] = length+(e.mutation >= 0);
     for (int i=lane; i<length; i+=32) {
         int src = i<prefix ? e.left.start+i : e.right.start+skip+i-prefix;
-        batch->ids[e.offset+i+(i>=gap)] = raw[src];
+        out[e.offset+i+(i>=gap)] = raw[src];
     }
 }
 }
 
 EditBatch *editBatch() { return editBuffers().host; }
-void buildGametes(int count, int ids) {
+void buildGametes(int count, int ids, int base, bool audit) {
     auto &b = editBuffers();
     check(cudaMemcpy(b.device->edits, b.host->edits, count*sizeof(GameteEdit), cudaMemcpyHostToDevice));
 #ifdef SLIM_GPU_TIMING
     static KernelTimer timer;
     check(cudaEventRecord(timer.start));
 #endif
-    assemble<<<(count+7)/8,256>>>(b.device, buffers().device->entries, tallyBuffers().resident, count);
+    int *out = base < 0 ? b.device->ids : tallyBuffers().resident+base;
+    assemble<<<(count+7)/8,256>>>(b.device, buffers().device->entries, tallyBuffers().resident, out, count);
     check(cudaGetLastError());
 #ifdef SLIM_GPU_TIMING
     check(cudaEventRecord(timer.end));
 #endif
-    check(cudaMemcpy(b.host->lengths, b.device->lengths, sizeof(b.host->lengths)+ids*sizeof(int), cudaMemcpyDeviceToHost));
+    if (base < 0)
+        check(cudaMemcpy(b.host->lengths, b.device->lengths, sizeof(b.host->lengths)+ids*sizeof(int), cudaMemcpyDeviceToHost));
+    else {
+        check(cudaMemcpy(b.host->lengths, b.device->lengths, count*sizeof(int), cudaMemcpyDeviceToHost));
+        if (audit) check(cudaMemcpy(b.host->ids, out, ids*sizeof(int), cudaMemcpyDeviceToHost));
+    }
 #ifdef SLIM_GPU_TIMING
     timer.report("edits");
 #endif
+}
+
+namespace {
+__global__ void gatherGametes(const WeightedRun *ranges, const int *raw, int *out, int count) {
+    int k = (blockIdx.x*blockDim.x+threadIdx.x)/32;
+    if (k >= count) return;
+    auto r = ranges[k];
+    for (int i=threadIdx.x%32; i<r.length; i+=32)
+        out[r.copies+i] = raw[r.start+i];
+}
+}
+
+// Reuse tally staging between batches. The copies field holds a packed destination offset.
+void readGametes(int count, int ids) {
+    auto &b = tallyBuffers();
+    int *src = b.resident+b.host->runs[0].start;
+    if (count > 1) {
+        src = editBuffers().device->ids;
+        check(cudaMemcpy(b.runs, b.host->runs, count*sizeof(WeightedRun), cudaMemcpyHostToDevice));
+        gatherGametes<<<(count+7)/8,256>>>(b.runs, b.resident, src, count);
+        check(cudaGetLastError());
+    }
+    check(cudaMemcpy(b.host->ids, src, ids*sizeof(int), cudaMemcpyDeviceToHost));
 }

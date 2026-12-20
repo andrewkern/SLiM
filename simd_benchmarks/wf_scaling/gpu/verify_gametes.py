@@ -30,7 +30,7 @@ script = setup + '''
     catn(format("%.17g", runif(32)));
 }
 '''
-for mode in ("stock", "flat", "edits", "combined"):
+for mode in ("stock", "flat", "edits", "combined", "resident"):
     env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
     if mode != "stock":
         for flag in ("", "_PERSIST", "_TALLY", "_FILTER", "_MAP", "_PARENTS", "_TOKENS"):
@@ -39,6 +39,8 @@ for mode in ("stock", "flat", "edits", "combined"):
             env["SLIM_GPU_EDITS"] = "1"
         if mode != "edits":
             env["SLIM_GPU_FLAT"] = "1"
+        if mode == "resident":
+            env["SLIM_GPU_RESIDENT_EDITS"] = "1"
     proc = subprocess.run([(args.stock if mode == "stock" else args.gpu).resolve(), "-s", "41"],
                           input=script.encode(), env=env, capture_output=True)
     if proc.returncode:

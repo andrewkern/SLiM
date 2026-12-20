@@ -9,7 +9,10 @@ parser.add_argument("stock", type=Path)
 parser.add_argument("gpu", type=Path)
 parser.add_argument("--tokens", action="store_true", help="also gather mutation run identities on the GPU")
 parser.add_argument("--inherit", action="store_true", help="exercise GPU edits, deferred runs and capacity fallback")
+parser.add_argument("--resident-edits", action="store_true", help="test lazy list restoration during CPU fallback")
 args = parser.parse_args()
+if args.resident_edits:
+    args.inherit = True
 if args.inherit:
     args.tokens = True
 marker = b"TOKENS 100 " if args.tokens else b"PARENTS 100 "
@@ -38,6 +41,9 @@ for reject in ("F", "T"):
                 env["SLIM_GPU_TOKENS"] = "1"
             if args.inherit:
                 env.update(SLIM_GPU_EDITS="1", SLIM_GPU_FLAT="1")
+            if args.resident_edits:
+                env.pop("SLIM_GPU_VERIFY")
+                env["SLIM_GPU_RESIDENT_EDITS"] = "1"
         proc = subprocess.run([binary.resolve(), "-s", "41", "-d", f"REJECT={reject}"],
                               input=model.encode(), capture_output=True, env=env)
         if proc.returncode:

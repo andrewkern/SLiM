@@ -15,6 +15,7 @@ See the [GPU fitness filtering experiment](FITNESS.md) and the opt-in
 [inheritance map experiment](INHERITANCE.md).
 See [batched parent sampling](PARENTS.md) and [GPU gathering of inherited runs](TOKENS.md) for the latest benchmarks.
 See [GPU gamete construction and deferred installation](GAMETES.md) for the four-way comparison.
+See [keeping edited mutation lists on the GPU](RESIDENT_EDITS.md) for the next comparison.
 
 ## Scope
 

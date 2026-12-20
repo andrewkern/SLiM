@@ -61,6 +61,11 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
                               parent->haplosomes_[1-strand]->mutruns_[0])) continue;
                 // Stock code consumes all remaining draws before the next
                 // gamete, including breakpoint positions and mutation effects.
+                if (residentEdits) {
+                    uintptr_t inputs[] = {reinterpret_cast<uintptr_t>(parent->haplosomes_[0]->mutruns_[0]),
+                                          reinterpret_cast<uintptr_t>(parent->haplosomes_[1]->mutruns_[0])};
+                    restoreGametes<MutationRun>(inputs, 2);
+                }
                 state.supplied = true;
                 HaplosomeCrossed<false,false>(chr, *child->haplosomes_[side],
                     parent->haplosomes_[strand], parent->haplosomes_[1-strand], nullptr, nullptr);
@@ -97,6 +102,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         view.runs = runs;
         view.individuals = p_subpop.child_individuals_.data();
         view.restore = [](void *buffer, const uintptr_t *ids) {
+            if (residentRequested) restoreGametes<MutationRun>(ids, Inheritance::size);
             auto **inds = static_cast<Individual **>(buffer);
             for (int j=0; j<Inheritance::size; ++j)
                 inds[j/2]->haplosomes_[j%2]->mutruns_[0] = reinterpret_cast<const MutationRun *>(ids[j]);
@@ -131,6 +137,11 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     if ((parentBatches+1)%100 == 0 && (flatEnabled() || editsEnabled()))
         std::cerr << "GAMETE_BATCH " << parentBatches+1 << " " << deferredBatches << " "
                   << constructed << " " << eventCount << std::endl;
+    if (residentRequested && (parentBatches+1)%100 == 0) {
+        auto &traffic = editTraffic();
+        std::cerr << "RESIDENT_EDITS " << parentBatches+1 << " " << traffic.edits << " "
+                  << traffic.reserved << " " << traffic.restored << std::endl;
+    }
     if (++parentBatches % 100 == 0)
         std::cerr << (runs ? "TOKENS " : "PARENTS ") << parentBatches << " " << community_.Tick() << std::endl;
 } else

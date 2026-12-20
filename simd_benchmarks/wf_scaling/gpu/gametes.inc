@@ -18,6 +18,8 @@ if (eligible) {
 if (!eligible) view.flush();
 bool defer = eligible && flatEnabled();
 EditBatch *edits = eligible && editsEnabled() ? editBatch() : nullptr;
+static const bool residentRequested = std::getenv("SLIM_GPU_RESIDENT_EDITS") != nullptr;
+bool residentEdits = defer && edits && residentRequested;
 int editCount = 0, outputSize = 0;
 struct Pending {
     MutationRun *result;
@@ -31,6 +33,7 @@ auto queueEdit = [&](Haplosome *childHap, const MutationRun *left, const Mutatio
     if (!edits || state.mutations>1 || state.breaks>1 || editCount==EditBatch::capacity)
         return false;
     auto range = [](const MutationRun *run) -> Range {
+        if (run->gpu_all_ & deviceOnly) return {int(uint32_t(run->gpu_all_)), runLength(run)};
         if (!run->size()) return {0,0};
         if (uint32_t(run->gpu_all_ >> 32) != tallyArena().generation) return {-1,0};
         return {int(uint32_t(run->gpu_all_)), run->size()};

@@ -8,18 +8,26 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
     const int entries = mutation_block->last_used_index_+1;
     auto &pool = chromosome->ChromosomeMutationRunContextForThread(0).in_use_pool_;
     RunArena &arena = tallyArena();
+    if (arenaSize-arena.offset < Tally::maxEntries) flatGeneration().flush();
     arena.begin(Tally::maxEntries);
     Tally *data = getTally();
     int n = 0;
     bool valid = true;
     for (const MutationRun *run : pool) {
-        if (!run->use_count() || !run->size()) continue;
+        if (!run->use_count() || !runLength(run)) continue;
+        if (run->gpu_all_ & deviceOnly) {
+            if (n == Tally::maxRuns) { valid = false; break; }
+            data->runs[n++] = {int(uint32_t(run->gpu_all_)), runLength(run), int(run->use_count())};
+            ++arena.hits;
+            continue;
+        }
         int index = arena.append(run->gpu_all_, run->begin_pointer_const(), run->size(),
                                  data->ids, Tally::maxEntries);
         if (index < 0 || n == Tally::maxRuns) { valid = false; break; }
         data->runs[n++] = {index, run->size(), int(run->use_count())};
     }
     if (!valid) {
+        flatGeneration().flush();
         arena.reset();
     } else {
         const auto packed = Clock::now();
@@ -58,3 +66,4 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
         continue;
     }
 }
+flatGeneration().flush();

@@ -1,5 +1,6 @@
 // One run per haplosome. Reuse full lists from the tally arena.
 auto &all = tallyArena();
+if (arenaSize-all.offset < Batch::maxEntries) flatGeneration().flush();
 all.begin(Batch::maxEntries);
 arena.reset();
 filteredRuns = 0;
@@ -21,7 +22,7 @@ plan.tick = -1;
 plan.active = plan.deviceSources = false;
 plan.recorded = 0;
 for (int i=0; i<individuals_count; ++i) {
-    if (!f_force_recalc && !recalc_decisions[i]) { all.reset(); return false; }
+    if (!f_force_recalc && !recalc_decisions[i]) { flatGeneration().flush(); all.reset(); return false; }
     batch->initial[i] = individuals_buffer[i]->trait_info_[trait_index].phenotype_;
 }
 // Direct inheritance uses a parent haplosome index. The high bit tags a
@@ -34,15 +35,16 @@ if (reuse) {
 for (int k=0; k<(reuse ? plan.patches : size); ++k) {
     int j = reuse ? plan.changed[k] : k;
     auto *h = individuals_buffer[j/2]->haplosomes_[j%2];
-    if (h->mutrun_count_ != 1) { all.reset(); return false; }
+    if (h->mutrun_count_ != 1) { flatGeneration().flush(); all.reset(); return false; }
     const MutationRun *run = h->mutruns_[0];
     if (uint32_t(run->gpu_selected_ >> 32) != arena.generation) {
-        int startIndex = all.append(run->gpu_all_, run->begin_pointer_const(), run->size(),
-                                    batch->ids, Batch::maxEntries);
-        if (startIndex < 0) { all.reset(); return false; }
+        int startIndex = run->gpu_all_ & deviceOnly ? int(uint32_t(run->gpu_all_)) :
+            all.append(run->gpu_all_, run->begin_pointer_const(), run->size(),
+                       batch->ids, Batch::maxEntries);
+        if (startIndex < 0) { flatGeneration().flush(); all.reset(); return false; }
         run->gpu_selected_ = (uint64_t(arena.generation) << 32) | uint32_t(filteredRuns);
         if (tokensEnabled()) batch->fresh[filteredRuns] = reinterpret_cast<uintptr_t>(run);
-        batch->ranges[filteredRuns++] = {startIndex, run->size()};
+        batch->ranges[filteredRuns++] = {startIndex, runLength(run)};
         ++arena.misses;
     } else ++arena.hits;
     uint16_t slot = uint16_t(run->gpu_selected_) | (map >= 0 ? 0x8000u : 0u);

@@ -1,5 +1,12 @@
 if (editCount) {
-    buildGametes(editCount, outputSize);
+    auto &raw = tallyArena();
+    int base = residentEdits && outputSize <= arenaSize-raw.offset ? raw.offset : -1;
+    buildGametes(editCount, outputSize, base, audit);
+    if (base >= 0) {
+        raw.offset += outputSize;
+        editTraffic().edits += editCount;
+        editTraffic().reserved += outputSize;
+    }
     for (int k=0; k<editCount; ++k) {
         const auto &edit = edits->edits[k];
         auto &job = pending[k];
@@ -29,6 +36,10 @@ if (editCount) {
             if (insert) expect(edit.mutation);
             if (seen != n) std::abort();
         }
-        job.result->emplace_back_bulk(ids, n);
+        if (base < 0 || audit) job.result->emplace_back_bulk(ids, n);
+        if (base >= 0 && n) {
+            uint64_t tag = audit ? uint64_t(raw.generation)<<32 : deviceOnly | (uint64_t(n)<<32);
+            job.result->gpu_all_ = tag | uint32_t(base+edit.offset);
+        }
     }
 }

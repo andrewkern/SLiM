@@ -44,7 +44,7 @@ struct RunArena {
     uint64_t hits = 0, misses = 0;
 
     void reset() {
-        if (++generation == 0) std::abort();
+        if (++generation >= 0x80000000u) std::abort();
         offset = 0;
     }
     void begin(int capacity) {
@@ -158,7 +158,50 @@ struct EditBatch {
     int lengths[capacity], ids[maxIDs];
 };
 EditBatch *editBatch();
-void buildGametes(int count, int ids);
+void buildGametes(int count, int ids, int base, bool audit);
+void readGametes(int count, int ids);
+
+#ifndef __CUDACC__
+struct EditTraffic {
+    uint64_t edits = 0, reserved = 0, restored = 0;
+};
+inline EditTraffic &editTraffic() { static EditTraffic traffic; return traffic; }
+
+// High bit distinguishes a device-only length from an arena generation.
+// A flat generation owns every live device-only handle until restoration.
+constexpr uint64_t deviceOnly = uint64_t(1) << 63;
+template<class R> int runLength(const R *run) {
+    return run->gpu_all_ & deviceOnly ? int((run->gpu_all_ ^ deviceOnly)>>32) : run->size();
+}
+template<class R> void restoreGametes(const uintptr_t *runs, int count) {
+    static R *pending[Inheritance::size];
+    auto *data = getTally();
+    int n = 0, total = 0;
+    auto finish = [&]() {
+        if (!n) return;
+        readGametes(n, total);
+        editTraffic().restored += total;
+        for (int i=0; i<n; ++i) {
+            auto range = data->runs[i];
+            pending[i]->emplace_back_bulk(data->ids+range.copies, range.length);
+        }
+        n = total = 0;
+    };
+    for (int i=0; i<count; ++i) {
+        auto *run = reinterpret_cast<R *>(runs[i]);
+        if (!(run->gpu_all_ & deviceOnly)) continue;
+        int length = runLength(run);
+        if (length > EditBatch::maxIDs-total) finish();
+        uint32_t start = uint32_t(run->gpu_all_);
+        // Mark now to deduplicate shared runs within this serial gather.
+        run->gpu_all_ = (uint64_t(tallyArena().generation)<<32) | start;
+        pending[n] = run;
+        data->runs[n++] = {int(start), length, total};
+        total += length;
+    }
+    finish();
+}
+#endif
 
 #ifndef __CUDACC__
 inline bool editsEnabled() {

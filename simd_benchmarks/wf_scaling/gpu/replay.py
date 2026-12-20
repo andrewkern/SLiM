@@ -22,7 +22,7 @@ parser.add_argument("--gametes", action="store_true", help="read gamete counts f
 parser.add_argument("--candidate", choices=["filter", "map", "parents", "tokens"], help="compare filter against both, map and parents against filter, or tokens against parents")
 parser.add_argument("--measure", type=int, metavar="REPS", help="run just the candidate, with optional --stages")
 parser.add_argument("--pipeline", action="store_true", help="extract detailed parent and registry timings from --profile")
-parser.add_argument("--inherit", choices=("flat", "edits", "combined", "all"), help="defer run installation, batch edits or enable both")
+parser.add_argument("--inherit", choices=("flat", "edits", "combined", "resident", "all"), help="defer run installation, batch edits, combine both, or keep edited lists on device")
 args = parser.parse_args()
 if args.inherit == "all" and (args.measure or args.stages):
     parser.error("--inherit all selects four rotating modes")
@@ -186,10 +186,13 @@ with args.out.open("w") as f:
             if mode == "all":
                 mode = "combined" if which == "verify" else which
             if which in ("original", "baseline"):
-                mode = None
-            if mode in ("edits", "combined"):
+                mode = "combined" if which == "baseline" and args.inherit == "resident" else None
+            env.pop("SLIM_GPU_RESIDENT_EDITS", None)
+            if mode == "resident":
+                env["SLIM_GPU_RESIDENT_EDITS"] = "1"
+            if mode in ("edits", "combined", "resident"):
                 env["SLIM_GPU_EDITS"] = "1"
-            if mode in ("flat", "combined"):
+            if mode in ("flat", "combined", "resident"):
                 env["SLIM_GPU_FLAT"] = "1"
             env.pop("SLIM_GPU", None)
             env.pop("SLIM_GPU_VERIFY", None)
@@ -243,6 +246,10 @@ with args.out.open("w") as f:
                 _, flat, edits, count = next(map(int, r.split()[1:]) for r in p.stderr.splitlines() if r.startswith("GAMETE_BATCH 300 "))
                 if (mode != "flat" and edits < .9*count) or (mode != "edits" and flat < 270):
                     raise ValueError("Insufficient inheritance coverage")
+                if mode == "resident":
+                    row, = [r for r in p.stderr.splitlines() if r.startswith("RESIDENT_EDITS 300 ")]
+                    if int(row.split()[2]) < .9*count:
+                        raise ValueError("Insufficient device-resident edits")
             costs = [""]*4
             if which not in ("optimized", "original"):
                 rows = [s.split()[2:] for s in p.stderr.splitlines() if s.startswith("COST 400 ")]
