@@ -9,6 +9,10 @@ with Unix Makefiles. Tested with GCC 11.4, CUDA 12.2 and an A100 PCIe 80 GB.
 See [persistent run storage and GPU reference tallying](RESIDENT.md)
 for the second experiment, its additional build flag and measurements.
 
+See the [GPU-only profile](PROFILE.md) for current timing and targets.
+
+See the [GPU fitness filtering experiment](FITNESS.md) for the latest candidates.
+
 ## Scope
 
 Use only for the [WF benchmark](../long.slim). The hook expects a complete

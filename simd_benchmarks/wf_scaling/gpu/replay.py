@@ -16,14 +16,32 @@ parser.add_argument("--late", action="store_true")
 parser.add_argument("--resident", action="store_true", help="compare compact, persistent, tally and combined CUDA paths")
 parser.add_argument("--previous", type=Path, help="with --resident, compare both CPU builds, previous CUDA and combined")
 parser.add_argument("--seed", type=int, choices=(41, 42, 43), help="run one complete seed separately")
+parser.add_argument("--paired", action="store_true", help="compare stock CPU and combined GPU in both orders twice")
+parser.add_argument("--stages", action="store_true", help="measure one combined replay per seed with the --profile executable")
+parser.add_argument("--gametes", action="store_true", help="read gamete counts from a --profile --gametes build")
+parser.add_argument("--candidate", choices=["filter"], help="compare a GPU candidate to the preceding GPU mode")
 args = parser.parse_args()
+if args.candidate:
+    if args.previous or args.paired:
+        parser.error("--candidate selects its own comparison")
+    args.resident = True
+if args.gametes and not args.stages:
+    parser.error("--gametes requires --stages")
+if args.stages:
+    if args.paired or args.previous:
+        parser.error("--stages runs separately from timing comparisons")
+    args.resident = True
+if args.paired:
+    if args.previous:
+        parser.error("--paired and --previous select different comparisons")
+    args.resident = True
 if args.previous and not args.resident:
     parser.error("--previous requires --resident")
 start = 80000 if args.late else 20000
 prefix = "late" if args.late else "seed"
 binaries = dict(original=args.reference, optimized=args.optimized, gpu=args.gpu, verify=args.gpu)
 if args.resident:
-    binaries.update(persist=args.gpu, tally=args.gpu, both=args.gpu)
+    binaries.update(persist=args.gpu, tally=args.gpu, both=args.gpu, filter=args.gpu)
 if args.previous:
     binaries["gpu"] = args.previous
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
@@ -37,33 +55,88 @@ script = setup + f'''
     catn("END " + size(sim.mutations) + " " + sim.countOfMutationsOfType(m2) + " " + format("%.17g", runif(1)));
 }}
 '''
+def stage_metrics(log):
+    # Skip the restoration tick, which initializes the CUDA context.
+    lines = [line.split() for line in log.splitlines()]
+    stages = [r for r in lines if r and r[0] == "STAGES" and start < int(r[1]) <= start+400]
+    if [int(r[1]) for r in stages] != list(range(start+1, start+401)):
+        raise ValueError("Missing WF stage markers, check --profile build")
+    times = [sum(float(r[i]) for r in stages) for i in range(2, 9)]
+    # The terminal first() marker stops the timer before the final tick
+    # finishes. Attribute events to their closing stage marker.
+    kernels = {"fitness": [], "tally": []}
+    if args.candidate:
+        kernels["filter"] = []
+    pending = {}
+    for r in lines:
+        if r and r[0] == "KERNEL":
+            pending.setdefault(r[1], []).append(float(r[2]))
+        elif r and r[0] == "STAGES":
+            if start < int(r[1]) <= start+400:
+                for name in kernels:
+                    ms, = pending[name]
+                    kernels[name].append(ms)
+            pending.clear()
+    times.extend(sum(samples)/1000 for samples in kernels.values())
+    details = [r for r in lines if r and r[0] == "DETAIL" and start < int(r[1]) <= start+400]
+    if [int(r[1]) for r in details] != list(range(start+1, start+401)):
+        raise ValueError("Missing fitness timers, rebuild with --profile")
+    times.extend(sum(float(r[i]) for r in details) for i in range(2, 8))
+    if not args.gametes:
+        return times
+    gametes = [r for r in lines if r and r[0] == "GAMETES" and start < int(r[1]) <= start+400]
+    if [int(r[1]) for r in gametes] != list(range(start+1, start+401)):
+        raise ValueError("Missing gamete counts")
+    times.extend(sum(int(r[i]) for r in gametes) for i in range(2, 6))
+    return times
+
+
 args.out.parent.mkdir(parents=True, exist_ok=True)
 with args.out.open("w") as f:
     writer = csv.writer(f, lineterminator="\n")
     extras = ["hits", "misses", "tally_pack_s", "tally_device_s", "tally_bytes",
               "tally_hits", "tally_misses"] if args.resident else []
+    if args.stages:
+        extras.extend(["first_s", "early_s", "offspring_s", "swap_s", "registry_s", "late_s",
+                       "fitness_s", "fitness_kernel_s", "tally_kernel_s"])
+        if args.candidate:
+            extras.append("filter_kernel_s")
+        extras.extend(["prepare_s", "demand_s", "convert_s", "buffers_s", "lookup_s", "effect_table_s"])
+        if args.gametes:
+            extras.extend(["inherited", "mutation_only", "breakpoint_only", "both_events"])
     writer.writerow(["warmup", "seed", "rep", "build", "wall_s", "cpu_s", "packing_s",
                      "device_roundtrip_s", "scatter_s", "bytes", "mutations", "selected", "next_rng", *extras])
     for seed in ([args.seed] if args.seed else (41, 42, 43)):
         expected = None
         base = ["original", "optimized", "gpu"]
         trials = [(0, "verify")]
-        if args.previous:
+        if args.candidate:
+            base = ["both", args.candidate]
+            trials.append((0, "original"))
+        elif args.paired:
+            base = ["original", "both"]
+        elif args.previous:
             base = ["original", "optimized", "gpu", "both"]
         elif args.resident:
             base = ["gpu", "persist", "both", "tally"]
             trials.append((0, "optimized"))
-        for rep in range(len(base)):
+        for rep in range(4 if args.paired or args.candidate else len(base)):
             offset = (rep+seed-41)%len(base)
             trials += [(rep+1, which) for which in base[offset:]+base[:offset]]
+        if args.stages:
+            trials = [(1, args.candidate or "both")]
         for rep, which in trials:
             env = os.environ.copy()
             env.pop("SLIM_GPU", None)
             env.pop("SLIM_GPU_VERIFY", None)
             env.pop("SLIM_GPU_PERSIST", None)
             env.pop("SLIM_GPU_TALLY", None)
-            persist = args.resident and which in ("persist", "both", "verify")
-            tally = args.resident and which in ("tally", "both", "verify")
+            env.pop("SLIM_GPU_FILTER", None)
+            candidate = args.candidate if which == "verify" else which
+            if candidate == "filter":
+                env["SLIM_GPU_FILTER"] = "1"
+            persist = args.resident and which in ("persist", "both", "verify", "filter")
+            tally = args.resident and which in ("tally", "both", "verify", "filter")
             if persist:
                 env["SLIM_GPU_PERSIST"] = "1"
             if tally:
@@ -100,7 +173,9 @@ with args.out.open("w") as f:
                 totals, = [s.split()[2:] for s in p.stderr.splitlines() if s.startswith("TALLY 401 ")]
                 if int(totals[0]) != start+400:
                     raise ValueError("Unexpected final tally tick")
-                extra[2:] = totals[1:]
+                extra[2:7] = totals[1:]
+            if args.stages:
+                extra[7:] = stage_metrics(p.stderr)
             writer.writerow([start, seed, rep, which, *times, *costs, *end, *extra])
             f.flush()
             print(seed, rep, which, times[0], flush=True)

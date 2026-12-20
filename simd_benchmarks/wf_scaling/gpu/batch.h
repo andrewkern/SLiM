@@ -3,15 +3,18 @@
 #include <cstdint>
 struct Pair { int start[2], end[2]; };
 struct Entry { int position, id; float het, hom; };
+struct Range { int start, length; };
 struct Batch {
     static constexpr int maxN = 10000, maxRuns = 16, maxEntries = 2000000, maxIDs = 65536;
     double initial[maxN];
     Pair pairs[maxN * maxRuns];
     int ids[maxEntries];
     Entry entries[maxIDs];
+    Range ranges[2*maxN];
+    uint16_t slots[2*maxN];
 };
 Batch *getBatch();
-const double *runBatch(int n, int runs, int entries, int ids, int offset);
+const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns);
 
 struct WeightedRun { int start, length, copies; };
 struct Tally {
@@ -57,4 +60,14 @@ struct RunArena {
     }
     void commit() { offset += used; }
 };
+inline RunArena &tallyArena() { static RunArena arena; return arena; }
+inline bool filterEnabled() {
+#ifdef SLIM_GPU_RUN_CACHE
+    static const bool enabled = std::getenv("SLIM_GPU_FILTER") && std::getenv("SLIM_GPU") &&
+        std::getenv("SLIM_GPU_PERSIST") && std::getenv("SLIM_GPU_TALLY");
+    return enabled;
+#else
+    return false;
+#endif
+}
 #endif

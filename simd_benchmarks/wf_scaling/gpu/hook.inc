@@ -4,13 +4,16 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
     chromosome->Type() == ChromosomeType::kA_DiploidAutosome &&
     species->Chromosomes().size() == 1 && traits.size() == 1 &&
     traitType == TraitType::kMultiplicative && !trait->is_pure_independent_dominance_now_ &&
-    species->current_trait_calculation_regime_DIPLOID_ == TraitCalculationRegime::kNoActiveCallbacks &&
+    ((!filterEnabled() && species->current_trait_calculation_regime_DIPLOID_ == TraitCalculationRegime::kNoActiveCallbacks) ||
+     (filterEnabled() && species->current_trait_calculation_regime_DIPLOID_ == TraitCalculationRegime::kAllNonNeutralNoIndDomCaches)) &&
     subpop_per_trait_mutationEffect_callbacks.empty()) {
     auto tryBatch = [&]() -> bool {
         using Clock = std::chrono::steady_clock;
         const auto start = Clock::now();
         static_assert(sizeof(slim_phenotype_t) == sizeof(double), "Requires double phenotypes");
         const int runs = individuals_buffer[0]->haplosomes_[0]->mutrun_count_;
+        const bool filter = filterEnabled();
+        if (filter && runs != 1) return false;
         if (runs < 1 || runs > Batch::maxRuns) return false;
         static constexpr unsigned slots = 1u << 15;
         struct Slot { const MutationRun *key; int start, end; };
@@ -36,50 +39,61 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             const auto pos = block->mutation_buffer_[id].position_;
             if (pos > INT32_MAX) return false;
             const auto &t = block->TraitInfoForIndex(id)[trait_index];
-            batch->entries[id] = {int(pos), id, t.heterozygous_effect_, t.homozygous_effect_};
+            batch->entries[id] = {int(pos), filter && block->mutation_buffer_[id].is_neutral_for_all_traits_ ? -1 : id, t.heterozygous_effect_, t.homozygous_effect_};
         }
-        arena.begin(Batch::maxEntries);
-        int used = 0;
-        for (int i=0; i<individuals_count; ++i) {
-            if (!f_force_recalc && !recalc_decisions[i]) { arena.reset(); return false; }
-            auto *ind = individuals_buffer[i];
-            batch->initial[i] = ind->trait_info_[trait_index].phenotype_;
-            for (int side=0; side<2; ++side) {
-                auto *h = ind->haplosomes_[side];
-                if (h->mutrun_count_ != runs) { arena.reset(); return false; }
-                for (int r=0; r<runs; ++r) {
-                    auto *run = h->mutruns_[r];
-                    auto &pair = batch->pairs[r*individuals_count+i];
-#ifdef SLIM_GPU_RUN_CACHE
-                    if (persist) {
-                        const MutationIndex *p, *end;
-                        run->beginend_nonneutral_pointers(&p, &end, count);
-                        int first = arena.append(run->gpu_selected_, p, end-p, batch->ids, Batch::maxEntries);
-                        if (first < 0) { arena.reset(); return false; }
-                        pair.start[side] = first;
-                        pair.end[side] = first + int(end-p);
-                        continue;
-                    }
+#ifdef SLIM_GPU_TIMING
+        fitnessTimers().registry += std::chrono::duration<double>(Clock::now()-start).count();
 #endif
-                    // Direct-mapped cache. A collision only costs an extra copy.
-                    unsigned hash = (reinterpret_cast<uintptr_t>(run) >> 4) * 2654435761u;
-                    Slot &slot = cache[hash >> 17];
-                    if (slot.key != run) {
-                        const MutationIndex *p, *end;
-                        run->beginend_nonneutral_pointers(&p, &end, count);
-                        if (end-p > Batch::maxEntries-used) return false;
-                        slot = {run, used, used+int(end-p)};
-                        std::memcpy(batch->ids+used, p, (end-p)*sizeof(MutationIndex));
-                        used += end-p;
+        arena.begin(Batch::maxEntries);
+        int used = 0, filteredRuns = -1;
+#ifdef SLIM_GPU_RUN_CACHE
+        if (filter) {
+#include "filter.inc"
+        } else
+#endif
+        {
+            for (int i=0; i<individuals_count; ++i) {
+                if (!f_force_recalc && !recalc_decisions[i]) { arena.reset(); return false; }
+                auto *ind = individuals_buffer[i];
+                batch->initial[i] = ind->trait_info_[trait_index].phenotype_;
+                for (int side=0; side<2; ++side) {
+                    auto *h = ind->haplosomes_[side];
+                    if (h->mutrun_count_ != runs) { arena.reset(); return false; }
+                    for (int r=0; r<runs; ++r) {
+                        auto *run = h->mutruns_[r];
+                        auto &pair = batch->pairs[r*individuals_count+i];
+#ifdef SLIM_GPU_RUN_CACHE
+                        if (persist) {
+                            const MutationIndex *p, *end;
+                            run->beginend_nonneutral_pointers(&p, &end, count);
+                            int first = arena.append(run->gpu_selected_, p, end-p, batch->ids, Batch::maxEntries);
+                            if (first < 0) { arena.reset(); return false; }
+                            pair.start[side] = first;
+                            pair.end[side] = first + int(end-p);
+                            continue;
+                        }
+#endif
+                        // Direct-mapped cache. A collision only costs an extra copy.
+                        unsigned hash = (reinterpret_cast<uintptr_t>(run) >> 4) * 2654435761u;
+                        Slot &slot = cache[hash >> 17];
+                        if (slot.key != run) {
+                            const MutationIndex *p, *end;
+                            run->beginend_nonneutral_pointers(&p, &end, count);
+                            if (end-p > Batch::maxEntries-used) return false;
+                            slot = {run, used, used+int(end-p)};
+                            std::memcpy(batch->ids+used, p, (end-p)*sizeof(MutationIndex));
+                            used += end-p;
+                        }
+                        pair.start[side] = slot.start;
+                        pair.end[side] = slot.end;
                     }
-                    pair.start[side] = slot.start;
-                    pair.end[side] = slot.end;
                 }
             }
+            if (persist) used = arena.used;
         }
-        if (persist) used = arena.used;
         const auto packed = Clock::now();
-        const double *out = runBatch(individuals_count, runs, tableSize, used, arena.offset);
+        const double *out = runBatch(individuals_count, runs, tableSize, used, filter ? tallyArena().offset : arena.offset, filteredRuns);
+        if (filter) tallyArena().commit();
         if (persist) arena.commit();
         const auto copied = Clock::now();
         const bool verify = std::getenv("SLIM_GPU_VERIFY") != nullptr;
@@ -104,7 +118,8 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             packing += std::chrono::duration<double>(packed-start).count();
             transfer += std::chrono::duration<double>(copied-packed).count();
             scatter += std::chrono::duration<double>(Clock::now()-copied).count();
-            bytes += used*sizeof(int)+tableSize*sizeof(Entry)+individuals_count*(runs*sizeof(Pair)+2*sizeof(double));
+            bytes += used*sizeof(int)+tableSize*sizeof(Entry)+individuals_count*2*sizeof(double) +
+                     (filter ? filteredRuns*sizeof(Range)+2*individuals_count*sizeof(uint16_t) : runs*individuals_count*sizeof(Pair));
         }
         if (persist && verify && batches && batches % 400 == 0)
             std::cerr << "FIT_ARENA " << batches << " " << arena.generation << std::endl;

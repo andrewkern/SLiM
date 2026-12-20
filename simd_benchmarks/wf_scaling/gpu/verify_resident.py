@@ -8,16 +8,18 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("cpu", type=Path)
 parser.add_argument("gpu", type=Path)
 parser.add_argument("snapshots", type=Path)
+parser.add_argument("--candidate", choices=["filter"])
+parser.add_argument("--production-path", action="store_true", help="compare complete outputs with per-kernel CPU verification disabled")
 args = parser.parse_args()
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
 setup = setup.replace('initializeSLiMModelType("WF");',
                       'initializeSLiMModelType("WF"); initializeSLiMOptions(doMutationRunExperiments=F);')
 script = setup + '''
 1 late() { sim.readFromPopulationFile(FILE); setSeed(41); }
-80001:82601 first() {
-    if (community.tick % 100 == 1)
-        catn(format("%.17g", p1.cachedFitness(NULL)));
-}
+''' + ''.join(
+    f'{tick} first() {{ catn(format("%.17g", p1.cachedFitness(NULL))); }}\n'
+    for tick in range(80001, 82602, 100)
+) + '''
 82601 first() {
     sim.outputFull();
     catn(format("%.17g", runif(16)));
@@ -29,6 +31,10 @@ for gpu, binary in enumerate([args.cpu, args.gpu]):
     env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
     if gpu:
         env.update(SLIM_GPU="1", SLIM_GPU_PERSIST="1", SLIM_GPU_TALLY="1", SLIM_GPU_VERIFY="1")
+        if args.production_path:
+            env.pop("SLIM_GPU_VERIFY")
+        if args.candidate:
+            env["SLIM_GPU_FILTER"] = "1"
     p = subprocess.run([binary.resolve(), "-s", "41", "-d", f"FILE='{snapshot}'"],
                        input=script.encode(), capture_output=True, env=env)
     if p.returncode:
@@ -36,7 +42,14 @@ for gpu, binary in enumerate([args.cpu, args.gpu]):
     outputs.append(p.stdout)
     if gpu:
         lines = p.stderr.decode().splitlines()
-        for label in ("FIT_ARENA 2400 ", "TALLY_ARENA 2401 "):
+        if args.production_path:
+            if not any(line.startswith("COST 2400 ") for line in lines):
+                raise ValueError("Missing GPU batches")
+            continue
+        labels = ["TALLY_ARENA 2401 "]
+        if not args.candidate:
+            labels.append("FIT_ARENA 2400 ")
+        for label in labels:
             generation, = [int(line.split()[2]) for line in lines if line.startswith(label)]
             if generation < 2:
                 raise ValueError(f"Did not exercise rollover in {label}")

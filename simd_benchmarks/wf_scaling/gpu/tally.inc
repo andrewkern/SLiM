@@ -7,7 +7,7 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
     const auto start = Clock::now();
     const int entries = mutation_block->last_used_index_+1;
     auto &pool = chromosome->ChromosomeMutationRunContextForThread(0).in_use_pool_;
-    static RunArena arena;
+    RunArena &arena = tallyArena();
     arena.begin(Tally::maxEntries);
     Tally *data = getTally();
     int n = 0;

@@ -1,0 +1,101 @@
+window,symbol,cycles,percent
+early,"Population::HaplosomeCrossed<false, false>",2754892828,24.601
+early,"Individual_Class::DemandPhenotype_SUBPOP<true>(Species*, Subpopulation*, std::vector<int, std::allocator<int> > const&, std::vector<SLiMEidosBlock*, std::allocator<SLiMEidosBlock*> > const&)::{lambda()#1}::operator()",2125768077,18.983
+early,gsl_ran_discrete,1100686571,9.829
+early,gsl_ran_discrete_preproc,955737644,8.535
+early,"Subpopulation::MungeIndividualCrossed_1CH_A<1, false, false, false>",784272085,7.004
+early,CUDA driver,634959320,5.67
+early,Population::TallyMutationRunReferencesForPopulationForChromosome,592555557,5.292
+early,Eidos_GSL_RNG_PCG64_get_double,279978359,2.5
+early,"Subpopulation::_CalculateFitnessAfterDemand<false, false, false, true, true>",244077794,2.18
+early,__memmove_avx_unaligned_erms,233038224,2.081
+early,Population::EvolveSubpopulation,220063928,1.965
+early,Individual_Class::DemandPhenotype_SUBPOP<true>,136115462,1.216
+early,MutationRun::cache_nonneutral_mutations_REGIME_kNoActiveCallbacks,118885341,1.062
+early,[unknown],113892647,1.017
+early,Subpopulation::UpdateWFFitnessBuffers,101453320,0.906
+early,Population::FreeUnusedMutationRuns,100509757,0.898
+early,Population::_TallyMutationReferences_FAST_FromMutationRunUsage,98700708,0.881
+early,"Species::_ValidateNonNeutralCachesForMutationRunPool<false, (TraitCalculationRegime)1, false, false>",69868069,0.624
+early,Population::RemoveAllFixedMutations,48035236,0.429
+early,pthread_mutex_unlock@@GLIBC_2.2.5,47633140,0.425
+early,__memmove_avx_unaligned,41683188,0.372
+early,Population::UniqueMutationRuns,35985642,0.321
+early,Mutation::Mutation,29836536,0.266
+early,Individual::_InitializePerTraitInformation<1>,23999903,0.214
+early,__ieee754_pow_fma,23856076,0.213
+2N,"Population::HaplosomeCrossed<false, false>",3549978948,26.144
+2N,"Individual_Class::DemandPhenotype_SUBPOP<true>(Species*, Subpopulation*, std::vector<int, std::allocator<int> > const&, std::vector<SLiMEidosBlock*, std::allocator<SLiMEidosBlock*> > const&)::{lambda()#1}::operator()",2071967758,15.259
+2N,MutationRun::cache_nonneutral_mutations_REGIME_kNoActiveCallbacks,1354923073,9.978
+2N,gsl_ran_discrete,1071059163,7.888
+2N,CUDA driver,1012082154,7.453
+2N,gsl_ran_discrete_preproc,941365851,6.933
+2N,"Subpopulation::MungeIndividualCrossed_1CH_A<1, false, false, false>",855577865,6.301
+2N,Population::TallyMutationRunReferencesForPopulationForChromosome,470920230,3.468
+2N,Eidos_GSL_RNG_PCG64_get_double,332246429,2.447
+2N,[unknown],241379778,1.778
+2N,"Subpopulation::_CalculateFitnessAfterDemand<false, false, false, true, true>",187707349,1.382
+2N,Population::EvolveSubpopulation,155206996,1.143
+2N,"Species::_ValidateNonNeutralCachesForMutationRunPool<false, (TraitCalculationRegime)1, false, false>",154684066,1.139
+2N,Population::UniqueMutationRuns,139392374,1.027
+2N,Subpopulation::UpdateWFFitnessBuffers,101683048,0.749
+2N,__memmove_avx_unaligned,96696288,0.712
+2N,Individual_Class::DemandPhenotype_SUBPOP<true>,90596961,0.667
+2N,Population::RemoveAllFixedMutations,85910760,0.633
+2N,__memmove_avx_unaligned_erms,85875877,0.632
+2N,Population::_TallyMutationReferences_FAST_FromMutationRunUsage,80242211,0.591
+2N,Mutation::Mutation,69757830,0.514
+2N,Population::FreeUnusedMutationRuns,59003840,0.435
+2N,Individual::_InitializePerTraitInformation<1>,37487647,0.276
+2N,pthread_mutex_unlock@@GLIBC_2.2.5,32288258,0.238
+2N,Chromosome::DrawSortedUniquedMutationPositions,21442419,0.158
+late,"Population::HaplosomeCrossed<false, false>",52306715949,27.886
+late,"Individual_Class::DemandPhenotype_SUBPOP<true>(Species*, Subpopulation*, std::vector<int, std::allocator<int> > const&, std::vector<SLiMEidosBlock*, std::allocator<SLiMEidosBlock*> > const&)::{lambda()#1}::operator()",26790438239,14.283
+late,MutationRun::cache_nonneutral_mutations_REGIME_kNoActiveCallbacks,19622388426,10.461
+late,CUDA driver,15240171913,8.125
+late,gsl_ran_discrete,13886504077,7.403
+late,gsl_ran_discrete_preproc,11907844317,6.348
+late,"Subpopulation::MungeIndividualCrossed_1CH_A<1, false, false, false>",9816055550,5.233
+late,Population::TallyMutationRunReferencesForPopulationForChromosome,6256348249,3.335
+late,Eidos_GSL_RNG_PCG64_get_double,4348278562,2.318
+late,Population::EvolveSubpopulation,2570196058,1.37
+late,[unknown],2416568981,1.288
+late,"Species::_ValidateNonNeutralCachesForMutationRunPool<false, (TraitCalculationRegime)1, false, false>",2369432707,1.263
+late,Population::UniqueMutationRuns,2324862321,1.239
+late,Individual_Class::DemandPhenotype_SUBPOP<true>,2277656551,1.214
+late,"Subpopulation::_CalculateFitnessAfterDemand<false, false, false, true, true>",2265978758,1.208
+late,__memmove_avx_unaligned_erms,2246472166,1.198
+late,Population::_TallyMutationReferences_FAST_FromMutationRunUsage,1763526485,0.94
+late,__memmove_avx_unaligned,1288017524,0.687
+late,Subpopulation::UpdateWFFitnessBuffers,1023038324,0.545
+late,Population::FreeUnusedMutationRuns,860541033,0.459
+late,Population::RemoveAllFixedMutations,767233384,0.409
+late,pthread_mutex_unlock@@GLIBC_2.2.5,447630383,0.239
+late,Mutation::Mutation,410574311,0.219
+late,MutationRun::_RemoveFixedMutations,410066817,0.219
+late,Chromosome::DrawSortedUniquedMutationPositions,361623523,0.193
+full,"Population::HaplosomeCrossed<false, false>",265400945857,28.209
+full,"Individual_Class::DemandPhenotype_SUBPOP<true>(Species*, Subpopulation*, std::vector<int, std::allocator<int> > const&, std::vector<SLiMEidosBlock*, std::allocator<SLiMEidosBlock*> > const&)::{lambda()#1}::operator()",136548454944,14.513
+full,MutationRun::cache_nonneutral_mutations_REGIME_kNoActiveCallbacks,80493425727,8.555
+full,gsl_ran_discrete,71119401278,7.559
+full,CUDA driver,67834969912,7.21
+full,"Subpopulation::MungeIndividualCrossed_1CH_A<1, false, false, false>",59479867695,6.322
+full,gsl_ran_discrete_preproc,56593997385,6.015
+full,Population::TallyMutationRunReferencesForPopulationForChromosome,35847016736,3.81
+full,Eidos_GSL_RNG_PCG64_get_double,22907378798,2.435
+full,Population::EvolveSubpopulation,14017937337,1.49
+full,Individual_Class::DemandPhenotype_SUBPOP<true>,13211251968,1.404
+full,"Subpopulation::_CalculateFitnessAfterDemand<false, false, false, true, true>",12438837083,1.322
+full,"Species::_ValidateNonNeutralCachesForMutationRunPool<false, (TraitCalculationRegime)1, false, false>",11665582429,1.24
+full,__memmove_avx_unaligned_erms,10808151890,1.149
+full,Population::_TallyMutationReferences_FAST_FromMutationRunUsage,10296679367,1.094
+full,Population::UniqueMutationRuns,9936337724,1.056
+full,[unknown],9784373300,1.04
+full,__memmove_avx_unaligned,6763034174,0.719
+full,Subpopulation::UpdateWFFitnessBuffers,5721408671,0.608
+full,Population::FreeUnusedMutationRuns,5085309629,0.541
+full,Population::RemoveAllFixedMutations,4632629849,0.492
+full,Mutation::Mutation,2402394489,0.255
+full,pthread_mutex_unlock@@GLIBC_2.2.5,2195441067,0.233
+full,Chromosome::DrawSortedUniquedMutationPositions,1721213008,0.183
+full,Individual::_InitializePerTraitInformation<1>,1588964823,0.169
