@@ -8,7 +8,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("stock", type=Path)
 parser.add_argument("gpu", type=Path)
 parser.add_argument("--tokens", action="store_true", help="also gather mutation run identities on the GPU")
+parser.add_argument("--inherit", action="store_true", help="exercise GPU edits, deferred runs and capacity fallback")
 args = parser.parse_args()
+if args.inherit:
+    args.tokens = True
 marker = b"TOKENS 100 " if args.tokens else b"PARENTS 100 "
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
 setup = setup.replace("initializeRecombinationRate(1e-8)", "initializeRecombinationRate(1e-6)")
@@ -33,12 +36,18 @@ for reject in ("F", "T"):
                 env["SLIM_GPU" + flag] = "1"
             if args.tokens:
                 env["SLIM_GPU_TOKENS"] = "1"
+            if args.inherit:
+                env.update(SLIM_GPU_EDITS="1", SLIM_GPU_FLAT="1")
         proc = subprocess.run([binary.resolve(), "-s", "41", "-d", f"REJECT={reject}"],
                               input=model.encode(), capture_output=True, env=env)
         if proc.returncode:
             raise RuntimeError(proc.stderr[-2000:].decode())
         if gpu and (marker in proc.stderr) != (reject == "F"):
             raise ValueError("Unexpected parent batch coverage")
+        if gpu and args.inherit and reject == "F":
+            row, = [r.split() for r in proc.stderr.splitlines() if r.startswith(b"GAMETE_BATCH 100 ")]
+            if int(row[2]) != 100 or not 0 < int(row[3]) < int(row[4]):
+                raise ValueError("Missing deferred batches, GPU edits or CPU fallback")
         outputs.append(proc.stdout)
     if outputs[0] != outputs[1]:
         raise ValueError(f"Stock mismatch with preventIncidentalSelfing={reject}")

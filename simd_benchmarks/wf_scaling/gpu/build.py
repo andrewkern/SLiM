@@ -38,6 +38,10 @@ def replace_object(name):
         path = out / (name+".cpp")
         source = path.read_text()
         for signature, field in (
+            ("void Population::TallyMutationRunReferencesForPopulation(", "usage"),
+            ("void Population::FreeUnusedMutationRuns(", "reclaim"),
+            ("void Population::RemoveAllFixedMutations(", "removal"),
+            ("void Population::UniqueMutationRuns(", "unique"),
             ("void Species::PrepareForTraitCalculations(", "prepare"),
             ("void Individual_Class::DemandPhenotype_SUBPOP(", "demand"),
             ("void Subpopulation::_CalculateFitnessAfterDemand(", "convert"),
@@ -85,6 +89,12 @@ if args.profile:
         auto &f = fitnessTimers();
         std::cerr << "DETAIL " << tick_ << " " << f.prepare << " " << f.demand << " "
                   << f.convert << " " << f.buffers << " " << f.lookup << " " << f.registry << std::endl;
+        std::cerr << "PIPE " << tick_ << " " << f.parentPack << " " << f.drawLoop
+                  << " " << f.parentTrip << " " << f.install << " " << f.usage << " "
+                  << f.reclaim << " " << f.removal << " " << f.unique << " " << f.batches;
+        for (double t : f.event) std::cerr << " " << t;
+        for (int n : f.count) std::cerr << " " << n;
+        std::cerr << std::endl;
         f = FitnessTimers{};
         std::cerr << "STAGES " << tick_;
         for (double t : elapsed) std::cerr << " " << t;
@@ -99,6 +109,12 @@ if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
     for stage in ("first", "early", "late"):
         pos = src.index(f"for (SLiMEidosBlock *script_block : {stage}_blocks)", start)
         src = src[:pos] + f"if (!{stage}_blocks.empty()) inheritance().invalidate();\n        " + src[pos:]
+    # Restore before falling back to a normal tick if fitness skipped a batch.
+    pos = src.index("cycle_stage_ = SLiMCycleStage::kWFStage2", start)
+    src = src[:pos] + """
+        if (inheritance().tick != tick_-1 || !parentState().table)
+            flatGeneration().flush();
+        """ + src[pos:]
     (out / "community.cpp").write_text('#include "batch.h"\n#include <chrono>\n' + src)
     replace_object("community")
 
@@ -127,7 +143,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
             &source_subpop == &p_subpop && base_child_count == 0 &&
             migrants_to_generate == Batch::maxN && subpops_.size() == 1;
 #include "parents.inc"
-""" + src[pos:end] + "plan.active = false;\n" + src[end:]
+""" + "{ flatGeneration().flush();\n" + src[pos:end] + "} plan.active = false;\n" + src[end:]
     start = src.index("void Population::HaplosomeCrossed(")
     # The event path supplies an already oriented pair and the joint counts.
     pos = src.index("if (Eidos_RandomBool(", start)
@@ -164,6 +180,19 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
             std::cerr << "GAMETES " << community_.Tick();
             for (auto &n : kinds) { std::cerr << " " << n; n = 0; }
             std::cerr << std::endl;
+        }
+        """ + src[pos:]
+    # Count references from the contiguous result before freeing dead runs.
+    start = src.index("void Population::TallyMutationRunReferencesForPopulationForChromosome(")
+    pos = src.index("slim_refcount_t tallied_haplosome_count = 0;", start)
+    src = src[:pos] + """
+        if (auto *runs = flatGeneration().runs) {
+            auto &pool = p_chromosome->ChromosomeMutationRunContextForThread(0).in_use_pool_;
+            for (auto *run : pool) run->zero_use_count();
+            for (int j=0; j<Inheritance::size; ++j)
+                reinterpret_cast<const MutationRun *>(runs[j])->increment_use_count();
+            p_chromosome->tallied_haplosome_count_ = Inheritance::size;
+            return;
         }
         """ + src[pos:]
     start = src.index("void Population::_TallyMutationReferences_FAST_FromMutationRunUsage(")

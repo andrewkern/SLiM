@@ -98,6 +98,7 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
         const auto copied = Clock::now();
         const bool verify = std::getenv("SLIM_GPU_VERIFY") != nullptr;
 #ifdef SLIM_GPU_RUN_CACHE
+        if (verify) flatGeneration().flush();
         if (verify && map >= 0) {
             for (int j=0; j<2*individuals_count; ++j) {
                 auto *run = individuals_buffer[j/2]->haplosomes_[j%2]->mutruns_[0];
@@ -147,3 +148,6 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
     };
     if (tryBatch()) break;
 }
+// A declined GPU batch must restore the conventional representation
+// before the stock diploid loop inspects haplosomes.
+flatGeneration().flush();

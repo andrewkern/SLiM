@@ -1,0 +1,61 @@
+age,stage,part,us_per_generation,percent_wall
+2n,all,Instrumented wall,1864.32,100.0
+2n,offspring,Total,797.15,42.76
+2n,offspring,Draws and child initialization,252.4,13.54
+2n,offspring,Mutation only,124.16,6.66
+2n,offspring,Crossover only,133.32,7.15
+2n,offspring,Mutation and crossover,2.75,0.15
+2n,offspring,Parent input packing,7.07,0.38
+2n,offspring,GPU parent kernel,11.02,0.59
+2n,offspring,Parent round trip overhead,63.75,3.42
+2n,offspring,Install runs,196.74,10.55
+2n,offspring,Remaining,5.93,0.32
+2n,fitness,Total,586.89,31.48
+2n,fitness,GSL parent table,198.47,10.65
+2n,fitness,"Pack runs, phenotypes and effects",60.33,3.24
+2n,fitness,GPU filter,11.33,0.61
+2n,fitness,GPU merge interval,63.69,3.42
+2n,fitness,Fitness round trip overhead,87.95,4.72
+2n,fitness,Phenotype writeback,70.66,3.79
+2n,fitness,Convert to fitness,37.15,1.99
+2n,fitness,Remaining,57.32,3.07
+2n,registry,Total,364.65,19.56
+2n,registry,Count run uses,93.27,5.0
+2n,registry,Pack tally,44.55,2.39
+2n,registry,GPU tally,96.93,5.2
+2n,registry,Tally round trip overhead,68.52,3.68
+2n,registry,Reclaim runs,14.54,0.78
+2n,registry,Mutation removal,17.92,0.96
+2n,registry,Deduplicate runs,25.31,1.36
+2n,registry,Remaining,3.6,0.19
+2n,other,Total,115.63,6.2
+8n,all,Instrumented wall,2177.99,100.0
+8n,offspring,Total,955.71,43.88
+8n,offspring,Draws and child initialization,267.28,12.27
+8n,offspring,Mutation only,177.05,8.13
+8n,offspring,Crossover only,202.41,9.29
+8n,offspring,Mutation and crossover,3.71,0.17
+8n,offspring,Parent input packing,7.26,0.33
+8n,offspring,GPU parent kernel,11.35,0.52
+8n,offspring,Parent round trip overhead,64.17,2.95
+8n,offspring,Install runs,215.59,9.9
+8n,offspring,Remaining,6.9,0.32
+8n,fitness,Total,643.1,29.53
+8n,fitness,GSL parent table,209.5,9.62
+8n,fitness,"Pack runs, phenotypes and effects",68.14,3.13
+8n,fitness,GPU filter,14.08,0.65
+8n,fitness,GPU merge interval,88.71,4.07
+8n,fitness,Fitness round trip overhead,90.11,4.14
+8n,fitness,Phenotype writeback,72.43,3.33
+8n,fitness,Convert to fitness,38.07,1.75
+8n,fitness,Remaining,62.06,2.85
+8n,registry,Total,469.57,21.56
+8n,registry,Count run uses,95.36,4.38
+8n,registry,Pack tally,66.84,3.07
+8n,registry,GPU tally,146.67,6.73
+8n,registry,Tally round trip overhead,82.68,3.8
+8n,registry,Reclaim runs,14.41,0.66
+8n,registry,Mutation removal,22.51,1.03
+8n,registry,Deduplicate runs,37.1,1.7
+8n,registry,Remaining,4.0,0.18
+8n,other,Total,109.62,5.03

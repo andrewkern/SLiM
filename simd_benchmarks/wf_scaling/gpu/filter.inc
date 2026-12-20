@@ -16,7 +16,9 @@ const bool reuse = map >= 0 && plan.tick == tick-1 && plan.generation == all.gen
 // Parent indices remain in device slots until fitness. On invalidation
 // rebuild every slot instead of consuming a stale partial patch list.
 if (reuse && plan.deviceSources) patchCount = plan.patches;
-plan.invalidate();
+if (!reuse) flatGeneration().flush();
+plan.tick = -1;
+plan.active = plan.deviceSources = false;
 plan.recorded = 0;
 for (int i=0; i<individuals_count; ++i) {
     if (!f_force_recalc && !recalc_decisions[i]) { all.reset(); return false; }

@@ -1,0 +1,26 @@
+symbol,cycles,percent
+Population::EvolveSubpopulation,3486240953,22.75
+CUDA driver,2509630730,16.38
+"Population::HaplosomeCrossed<false, false>",2392490174,15.61
+gsl_ran_discrete_preproc,1398022308,9.12
+"Individual_Class::DemandPhenotype_SUBPOP<true>(Species*, Subpopulation*, std::vector<int, std::allocator<int> > const&, std::vector<SLiMEidosBlock*, std::allocator<SLiMEidosBlock*> > const&)::{lambda()#1}::operator()",1115313036,7.28
+Population::TallyMutationRunReferencesForPopulationForChromosome,804163728,5.25
+Eidos_GSL_RNG_PCG64_get_double,537378649,3.51
+[unknown],402511731,2.63
+Individual_Class::DemandPhenotype_SUBPOP<true>,334549781,2.18
+"Subpopulation::_CalculateFitnessAfterDemand<false, false, false, true, true>",292746233,1.91
+__memmove_avx_unaligned_erms,256788658,1.68
+Population::UniqueMutationRuns,218435426,1.43
+Population::_TallyMutationReferences_FAST_FromMutationRunUsage,194248691,1.27
+__memmove_avx_unaligned,186874634,1.22
+Subpopulation::UpdateWFFitnessBuffers,164232616,1.07
+Population::RemoveAllFixedMutations,142286296,0.93
+pthread_mutex_unlock@@GLIBC_2.2.5,77930197,0.51
+MutationRun::_RemoveFixedMutations,64353009,0.42
+Population::FreeUnusedMutationRuns,63836318,0.42
+gsl_rng_uniform,60715834,0.4
+"Species::_ValidateNonNeutralCachesForMutationRunPool<false, (TraitCalculationRegime)4, false, false>",44641830,0.29
+Individual::_InitializePerTraitInformation<1>,41781497,0.27
+Mutation::Mutation,39028635,0.25
+__ieee754_pow_fma,36176238,0.24
+gsl_ran_discrete,33505375,0.22

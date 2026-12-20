@@ -80,13 +80,26 @@ inline bool filterEnabled() {
 
 #ifndef __CUDACC__
 // Only armed inside the serial, no-callback, single-source WF child loop.
+// While the serial GPU path owns the current generation, run identities
+// live in the contiguous parent-result buffer. The backing Individual**
+// array follows its vector across the WF child/parent swap.
+struct FlatGeneration {
+    uintptr_t *runs = nullptr;
+    void *individuals = nullptr;
+    void (*restore)(void *, const uintptr_t *) = nullptr;
+    void flush() {
+        if (runs) restore(individuals, runs);
+        runs = nullptr;
+    }
+};
+inline FlatGeneration &flatGeneration() { static FlatGeneration view; return view; }
 struct Inheritance {
     static constexpr int size = 2*Batch::maxN;
     uint16_t sources[size], changed[size];
     int recorded = 0, patches = 0, tick = -1;
     uint32_t generation = 0;
     bool active = false, deviceSources = false;
-    void invalidate() { tick = -1; active = deviceSources = false; }
+    void invalidate() { flatGeneration().flush(); tick = -1; active = deviceSources = false; }
     void record(int parent) {
         if (recorded >= size) { invalidate(); return; }
         if (parent < 0 || parent >= size) {
@@ -111,7 +124,7 @@ struct ParentDraws {
     uint8_t flags[2*Batch::maxN]; // low bit is strand, next bit marks a CPU event
 };
 ParentDraws *parentDraws();
-const uintptr_t *resolveParents(uint16_t *sources, int map);
+uintptr_t *resolveParents(uint16_t *sources, int map);
 
 #ifndef __CUDACC__
 struct ParentState {
@@ -129,6 +142,31 @@ inline bool parentsEnabled() {
 #ifndef __CUDACC__
 inline bool tokensEnabled() {
     static const bool enabled = parentsEnabled() && std::getenv("SLIM_GPU_TOKENS");
+    return enabled;
+}
+#endif
+
+// A bounded batch of single-breakpoint and/or single-insertion gametes.
+// All positions and mutation indices refer to stock SLiM's draws.
+struct GameteEdit {
+    Range left, right;
+    int breakpoint, mutation, position, offset;
+};
+struct EditBatch {
+    static constexpr int capacity = 2048, maxIDs = 1<<20;
+    GameteEdit edits[capacity];
+    int lengths[capacity], ids[maxIDs];
+};
+EditBatch *editBatch();
+void buildGametes(int count, int ids);
+
+#ifndef __CUDACC__
+inline bool editsEnabled() {
+    static const bool enabled = tokensEnabled() && std::getenv("SLIM_GPU_EDITS");
+    return enabled;
+}
+inline bool flatEnabled() {
+    static const bool enabled = tokensEnabled() && std::getenv("SLIM_GPU_FLAT");
     return enabled;
 }
 #endif

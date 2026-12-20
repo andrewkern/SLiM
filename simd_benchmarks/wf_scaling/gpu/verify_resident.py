@@ -12,7 +12,10 @@ parser.add_argument("--candidate", choices=["filter", "map", "parents", "tokens"
 parser.add_argument("--production-path", action="store_true", help="compare complete outputs with per-kernel CPU verification disabled")
 parser.add_argument("--seed", type=int, default=41, choices=(41,42,43))
 parser.add_argument("--parents", action="store_true", help="also sample all parent IDs at fitness checkpoints")
+parser.add_argument("--inherit", choices=("flat", "edits", "combined"), help="defer run installation, batch edits or enable both")
 args = parser.parse_args()
+if args.inherit and args.candidate != "tokens":
+    parser.error("--inherit requires --candidate tokens")
 if args.parents and args.candidate in ("parents", "tokens"):
     parser.error("Pedigree tracking disables batched parent draws")
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
@@ -49,6 +52,10 @@ for gpu, binary in enumerate([args.cpu, args.gpu]):
             env["SLIM_GPU_PARENTS"] = "1"
         if args.candidate == "tokens":
             env["SLIM_GPU_TOKENS"] = "1"
+        if args.inherit in ("edits", "combined"):
+            env["SLIM_GPU_EDITS"] = "1"
+        if args.inherit in ("flat", "combined"):
+            env["SLIM_GPU_FLAT"] = "1"
     p = subprocess.run([binary.resolve(), "-s", str(args.seed), "-d", f"SEED={args.seed}", "-d", f"FILE='{snapshot}'"],
                        input=script.encode(), capture_output=True, env=env)
     if p.returncode:
@@ -63,6 +70,16 @@ for gpu, binary in enumerate([args.cpu, args.gpu]):
             print("Inherited haplosomes through batch 2400", mapped[-1])
         if args.candidate in ("parents", "tokens") and f"{args.candidate.upper()} 2300 " not in p.stderr.decode():
             raise ValueError("Insufficient parent batches")
+        if args.inherit:
+            samples = [list(map(int, line.split()[1:])) for line in lines if line.startswith("GAMETE_BATCH ")]
+            if not samples:
+                raise ValueError("No inheritance counters")
+            n, flat, edits, total = samples[-1]
+            print("Batches, deferred, GPU edits, total events", n, flat, edits, total)
+            if args.inherit != "flat" and edits < 0.9*total:
+                raise ValueError("Insufficient GPU edits")
+            if args.inherit != "edits" and flat < 0.9*n:
+                raise ValueError("Insufficient deferred batches")
         if args.production_path:
             if not any(line.startswith("COST 2400 ") for line in lines):
                 raise ValueError("Missing GPU batches")

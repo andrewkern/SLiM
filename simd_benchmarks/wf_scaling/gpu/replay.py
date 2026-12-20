@@ -20,7 +20,18 @@ parser.add_argument("--paired", action="store_true", help="compare stock CPU and
 parser.add_argument("--stages", action="store_true", help="measure one combined replay per seed with the --profile executable")
 parser.add_argument("--gametes", action="store_true", help="read gamete counts from a --profile --gametes build")
 parser.add_argument("--candidate", choices=["filter", "map", "parents", "tokens"], help="compare filter against both, map and parents against filter, or tokens against parents")
+parser.add_argument("--measure", type=int, metavar="REPS", help="run just the candidate, with optional --stages")
+parser.add_argument("--pipeline", action="store_true", help="extract detailed parent and registry timings from --profile")
+parser.add_argument("--inherit", choices=("flat", "edits", "combined", "all"), help="defer run installation, batch edits or enable both")
 args = parser.parse_args()
+if args.inherit == "all" and (args.measure or args.stages):
+    parser.error("--inherit all selects four rotating modes")
+if args.inherit and args.candidate != "tokens":
+    parser.error("--inherit requires --candidate tokens")
+if args.measure is not None and (not args.candidate or args.measure < 1 or args.previous):
+    parser.error("--measure requires a candidate, positive repetition count and no --previous")
+if args.pipeline and (not args.stages or args.candidate != "tokens"):
+    parser.error("--pipeline requires --stages --candidate tokens")
 if args.candidate:
     if (args.previous and args.candidate not in ("map", "parents", "tokens")) or args.paired:
         parser.error("--candidate selects its own comparison")
@@ -46,8 +57,10 @@ if args.resident:
     binaries.update(persist=args.gpu, tally=args.gpu, both=args.gpu, filter=args.gpu)
 if args.candidate in ("map", "parents", "tokens"):
     binaries[args.candidate] = args.gpu
-    control = "parents" if args.candidate == "tokens" else "filter"
+    control = "baseline" if args.inherit else "parents" if args.candidate == "tokens" else "filter"
     binaries[control] = args.previous or args.gpu
+    if args.inherit == "all":
+        binaries.update(flat=args.gpu, edits=args.gpu, combined=args.gpu)
 elif args.previous:
     binaries["gpu"] = args.previous
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
@@ -61,6 +74,10 @@ script = setup + f'''
     catn("END " + size(sim.mutations) + " " + sim.countOfMutationsOfType(m2) + " " + format("%.17g", runif(1)));
 }}
 '''
+pipeline_columns = ["parent_pack_s", "draw_loop_s", "parent_trip_s", "install_s", "usage_s",
+                    "reclaim_s", "removal_s", "unique_s", "parent_batches", "mutation_s",
+                    "crossover_s", "combined_s", "mutation_count", "crossover_count", "combined_count"]
+
 def stage_metrics(log):
     # Skip the restoration tick, which initializes the CUDA context.
     lines = [line.split() for line in log.splitlines()]
@@ -73,6 +90,10 @@ def stage_metrics(log):
     kernels = {"fitness": [], "tally": []}
     if args.candidate:
         kernels["filter"] = []
+    if args.pipeline:
+        kernels["parents"] = []
+    if args.pipeline and args.inherit:
+        kernels["edits"] = []
     pending = {}
     for r in lines:
         if r and r[0] == "KERNEL":
@@ -80,6 +101,8 @@ def stage_metrics(log):
         elif r and r[0] == "STAGES":
             if start < int(r[1]) <= start+400:
                 for name in kernels:
+                    if name in ("parents", "edits") and name not in pending:
+                        continue  # stock crossing loop on map invalidation
                     ms, = pending[name]
                     kernels[name].append(ms)
             pending.clear()
@@ -88,6 +111,18 @@ def stage_metrics(log):
     if [int(r[1]) for r in details] != list(range(start+1, start+401)):
         raise ValueError("Missing fitness timers, rebuild with --profile")
     times.extend(sum(float(r[i]) for r in details) for i in range(2, 8))
+    if args.pipeline:
+        pipe = [r for r in lines if r and r[0] == "PIPE" and start < int(r[1]) <= start+400]
+        if [r[1] for r in pipe] != [r[1] for r in stages] or any(len(r) != 2+len(pipeline_columns) for r in pipe):
+            raise ValueError("Missing pipeline timers")
+        if sum(int(r[10]) for r in pipe) != len(kernels["parents"]):
+            raise ValueError("Missing parent kernel timings")
+        times.extend(sum(float(r[i]) for r in pipe) for i in range(2, 2+len(pipeline_columns)))
+        if args.inherit:
+            edits = [r for r in lines if r and r[0] == "EDIT_TIME" and start < int(r[1]) <= start+400]
+            if len(edits) != len(kernels["edits"]):
+                raise ValueError("Missing edit batch timings")
+            times.extend([sum(int(r[2]) for r in edits), sum(float(r[3]) for r in edits)])
     if not args.gametes:
         return times
     gametes = [r for r in lines if r and r[0] == "GAMETES" and start < int(r[1]) <= start+400]
@@ -107,7 +142,15 @@ with args.out.open("w") as f:
                        "fitness_s", "fitness_kernel_s", "tally_kernel_s"])
         if args.candidate:
             extras.append("filter_kernel_s")
+        if args.pipeline:
+            extras.append("parent_kernel_s")
+            if args.inherit:
+                extras.append("edit_kernel_s")
         extras.extend(["prepare_s", "demand_s", "convert_s", "buffers_s", "lookup_s", "effect_table_s"])
+        if args.pipeline:
+            extras.extend(pipeline_columns)
+            if args.inherit:
+                extras.extend(["edits", "edit_batch_s"])
         if args.gametes:
             extras.extend(["inherited", "mutation_only", "breakpoint_only", "both_events"])
     writer.writerow(["warmup", "seed", "rep", "build", "wall_s", "cpu_s", "packing_s",
@@ -126,19 +169,36 @@ with args.out.open("w") as f:
         elif args.resident:
             base = ["gpu", "persist", "both", "tally"]
             trials.append((0, "optimized"))
+        if args.inherit == "all":
+            base = ["baseline", "flat", "combined", "edits"]
         for rep in range(4 if args.paired or args.candidate else len(base)):
             offset = (rep+seed-41)%len(base)
             trials += [(rep+1, which) for which in base[offset:]+base[:offset]]
         if args.stages:
             trials = [(1, args.candidate or "both")]
+        if args.measure:
+            trials = [(i+1, args.candidate) for i in range(args.measure)]
         for rep, which in trials:
             env = os.environ.copy()
+            env.pop("SLIM_GPU_EDITS", None)
+            env.pop("SLIM_GPU_FLAT", None)
+            mode = args.inherit
+            if mode == "all":
+                mode = "combined" if which == "verify" else which
+            if which in ("original", "baseline"):
+                mode = None
+            if mode in ("edits", "combined"):
+                env["SLIM_GPU_EDITS"] = "1"
+            if mode in ("flat", "combined"):
+                env["SLIM_GPU_FLAT"] = "1"
             env.pop("SLIM_GPU", None)
             env.pop("SLIM_GPU_VERIFY", None)
             env.pop("SLIM_GPU_PERSIST", None)
             env.pop("SLIM_GPU_TALLY", None)
             env.pop("SLIM_GPU_FILTER", None)
             candidate = args.candidate if which == "verify" else which
+            if which in ("baseline", "flat", "combined", "edits"):
+                candidate = "tokens"
             env.pop("SLIM_GPU_MAP", None)
             env.pop("SLIM_GPU_TOKENS", None)
             if candidate == "tokens":
@@ -150,8 +210,9 @@ with args.out.open("w") as f:
                 env["SLIM_GPU_MAP"] = "1"
             if candidate in ("filter", "map", "parents", "tokens"):
                 env["SLIM_GPU_FILTER"] = "1"
-            persist = args.resident and which in ("persist", "both", "verify", "filter", "map", "parents", "tokens")
-            tally = args.resident and which in ("tally", "both", "verify", "filter", "map", "parents", "tokens")
+            resident_mode = "tokens" if which in ("baseline", "flat", "combined", "edits") else which
+            persist = args.resident and resident_mode in ("persist", "both", "verify", "filter", "map", "parents", "tokens")
+            tally = args.resident and resident_mode in ("tally", "both", "verify", "filter", "map", "parents", "tokens")
             if persist:
                 env["SLIM_GPU_PERSIST"] = "1"
             if tally:
@@ -178,6 +239,10 @@ with args.out.open("w") as f:
                     raise ValueError("No mapped inheritance in replay")
             if candidate in ("parents", "tokens") and f"{candidate.upper()} 300 " not in p.stderr:
                 raise ValueError("Parent sampling batch missing")
+            if mode:
+                _, flat, edits, count = next(map(int, r.split()[1:]) for r in p.stderr.splitlines() if r.startswith("GAMETE_BATCH 300 "))
+                if (mode != "flat" and edits < .9*count) or (mode != "edits" and flat < 270):
+                    raise ValueError("Insufficient inheritance coverage")
             costs = [""]*4
             if which not in ("optimized", "original"):
                 rows = [s.split()[2:] for s in p.stderr.splitlines() if s.startswith("COST 400 ")]
@@ -197,6 +262,7 @@ with args.out.open("w") as f:
                 extra[2:7] = totals[1:]
             if args.stages:
                 extra[7:] = stage_metrics(p.stderr)
-            writer.writerow([start, seed, rep, which, *times, *costs, *end, *extra])
+            label = args.inherit if args.inherit and which == "tokens" else which
+            writer.writerow([start, seed, rep, label, *times, *costs, *end, *extra])
             f.flush()
-            print(seed, rep, which, times[0], flush=True)
+            print(seed, rep, label, times[0], flush=True)

@@ -9,11 +9,12 @@ with Unix Makefiles. Tested with GCC 11.4, CUDA 12.2 and an A100 PCIe 80 GB.
 See [persistent run storage and GPU reference tallying](RESIDENT.md)
 for the second experiment, its additional build flag and measurements.
 
-See the [GPU-only profile](PROFILE.md) for current timing and targets.
+See the [current pipeline profile](PIPELINE.md) and [earlier GPU-only profile](PROFILE.md).
 
 See the [GPU fitness filtering experiment](FITNESS.md) and the opt-in
 [inheritance map experiment](INHERITANCE.md).
 See [batched parent sampling](PARENTS.md) and [GPU gathering of inherited runs](TOKENS.md) for the latest benchmarks.
+See [GPU gamete construction and deferred installation](GAMETES.md) for the four-way comparison.
 
 ## Scope
 

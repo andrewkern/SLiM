@@ -294,15 +294,94 @@ __global__ void chooseParents(const ParentDraws *p, uint16_t *slots, uintptr_t *
 }
 
 ParentDraws *parentDraws() { return parentBuffers().host; }
-const uintptr_t *resolveParents(uint16_t *sources, int map) {
+uintptr_t *resolveParents(uint16_t *sources, int map) {
     auto &p = parentBuffers();
     auto &b = buffers();
     check(cudaMemcpy(p.device, p.host, sizeof(ParentDraws), cudaMemcpyHostToDevice));
+#ifdef SLIM_GPU_TIMING
+    static KernelTimer timer;
+    check(cudaEventRecord(timer.start));
+#endif
     chooseParents<<<(2*Batch::maxN+127)/128,128>>>(p.device, b.device->slots, p.out, map >= 0 ? b.device->tokens[map] : nullptr);
     check(cudaGetLastError());
+#ifdef SLIM_GPU_TIMING
+    check(cudaEventRecord(timer.end));
+#endif
     if (sources)
         check(cudaMemcpy(sources, b.device->slots, sizeof(Batch::slots), cudaMemcpyDeviceToHost));
-    if (map < 0) return nullptr;
-    check(cudaMemcpy(p.result, p.out, 2*Batch::maxN*sizeof(uintptr_t), cudaMemcpyDeviceToHost));
-    return p.result;
+    if (map >= 0)
+        check(cudaMemcpy(p.result, p.out, 2*Batch::maxN*sizeof(uintptr_t), cudaMemcpyDeviceToHost));
+#ifdef SLIM_GPU_TIMING
+    timer.report("parents");
+#endif
+    return map >= 0 ? p.result : nullptr;
+}
+
+namespace {
+struct EditBuffers {
+    EditBatch *host, *device;
+    EditBuffers() {
+        check(cudaMallocHost(&host, sizeof(EditBatch)));
+        check(cudaMalloc(&device, sizeof(EditBatch)));
+    }
+    ~EditBuffers() { cudaFreeHost(host); cudaFree(device); }
+};
+EditBuffers &editBuffers() { static EditBuffers b; return b; }
+
+// First mutation with position >= boundary. The caller uses position+1
+// for insertion after an existing equal-position stack.
+__device__ int cutAt(Range r, int boundary, const Entry *effects, const int *raw) {
+    int lo = 0, hi = r.length;
+    while (lo < hi) {
+        int mid = (lo+hi)/2;
+        if (effects[raw[r.start+mid]].position < boundary) lo = mid+1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+// One warp copies an ordered prefix and suffix, leaving a gap for a new ID.
+__global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw, int n) {
+    int k = (blockIdx.x*blockDim.x+threadIdx.x)/32;
+    if (k >= n) return;
+    int lane = threadIdx.x%32;
+    GameteEdit e = batch->edits[k];
+    int prefix = e.left.length, skip = 0;
+    if (e.breakpoint >= 0) {
+        prefix = cutAt(e.left, e.breakpoint, effects, raw);
+        skip = cutAt(e.right, e.breakpoint, effects, raw);
+    }
+    int length = prefix+e.right.length-skip;
+    int gap = length+1;
+    if (e.mutation >= 0) {
+        gap = e.breakpoint < 0 || e.position < e.breakpoint
+            ? cutAt(e.left, e.position+1, effects, raw)
+            : prefix+cutAt(e.right, e.position+1, effects, raw)-skip;
+        if (!lane) batch->ids[e.offset+gap] = e.mutation;
+    }
+    if (!lane) batch->lengths[k] = length+(e.mutation >= 0);
+    for (int i=lane; i<length; i+=32) {
+        int src = i<prefix ? e.left.start+i : e.right.start+skip+i-prefix;
+        batch->ids[e.offset+i+(i>=gap)] = raw[src];
+    }
+}
+}
+
+EditBatch *editBatch() { return editBuffers().host; }
+void buildGametes(int count, int ids) {
+    auto &b = editBuffers();
+    check(cudaMemcpy(b.device->edits, b.host->edits, count*sizeof(GameteEdit), cudaMemcpyHostToDevice));
+#ifdef SLIM_GPU_TIMING
+    static KernelTimer timer;
+    check(cudaEventRecord(timer.start));
+#endif
+    assemble<<<(count+7)/8,256>>>(b.device, buffers().device->entries, tallyBuffers().resident, count);
+    check(cudaGetLastError());
+#ifdef SLIM_GPU_TIMING
+    check(cudaEventRecord(timer.end));
+#endif
+    check(cudaMemcpy(b.host->lengths, b.device->lengths, sizeof(b.host->lengths)+ids*sizeof(int), cudaMemcpyDeviceToHost));
+#ifdef SLIM_GPU_TIMING
+    timer.report("edits");
+#endif
 }

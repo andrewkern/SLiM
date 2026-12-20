@@ -10,6 +10,13 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     !species_.Chromosomes()[0]->all_recombination_rates_05_) {
     plan.active = false;  // the rare event path must not record a second instruction
     auto &chr = *species_.Chromosomes()[0];
+#ifdef SLIM_GPU_TIMING
+    auto &timing = fitnessTimers();
+    ++timing.batches;
+    using Clock = FitnessScope::Clock;
+    auto begin = Clock::now();
+#endif
+#include "gametes.inc"
     ParentDraws *draws = parentDraws();
     std::memcpy(draws->threshold, table->F, sizeof(draws->threshold));
     for (int i=0; i<Batch::maxN; ++i) draws->alias[i] = uint16_t(table->A[i]);
@@ -18,6 +25,9 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         size_t c = size_t(u*table->K);
         return u < table->F[c] ? c : table->A[c];
     };
+#ifdef SLIM_GPU_TIMING
+    auto packed = Clock::now();
+#endif
     for (int i=0; i<Batch::maxN; ++i) {
         // Both GSL uniforms precede either gamete's draws. No rejection
         // sampling for selfing is allowed in this path.
@@ -33,9 +43,22 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
             draws->flags[j] = strand;
             chr.DrawMutationAndBreakpointCounts(IndividualSex::kHermaphrodite, &state.mutations, &state.breaks);
             if (state.mutations || state.breaks) {
+#ifdef SLIM_GPU_TIMING
+                int kind = (state.mutations != 0) + 2*(state.breaks != 0) - 1;
+                ++timing.count[kind];
+                FitnessScope eventTimer(timing.event[kind]);
+#endif
                 draws->flags[j] |= 2;
                 plan.changed[plan.patches++] = j;
-                auto *parent = source_subpop.parent_individuals_[lookup(j)];
+                int index = int(lookup(j));
+                auto *parent = source_subpop.parent_individuals_[index];
+                if (view.runs) {
+                    // Only eventful parents can enter stock crossover code.
+                    for (int h=0; h<2; ++h)
+                        parent->haplosomes_[h]->mutruns_[0] = reinterpret_cast<const MutationRun *>(view.runs[2*index+h]);
+                }
+                if (queueEdit(child->haplosomes_[side], parent->haplosomes_[strand]->mutruns_[0],
+                              parent->haplosomes_[1-strand]->mutruns_[0])) continue;
                 // Stock code consumes all remaining draws before the next
                 // gamete, including breakpoint positions and mutation effects.
                 state.supplied = true;
@@ -45,11 +68,41 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
             }
         }
     }
+#ifdef SLIM_GPU_TIMING
+    auto drawn = Clock::now();
+#endif
     const bool audit = std::getenv("SLIM_GPU_VERIFY") != nullptr;
+#include "finish_gametes.inc"
+#ifdef SLIM_GPU_TIMING
+    auto assembled = Clock::now();
+    if (editCount)
+        std::cerr << "EDIT_TIME " << community_.Tick() << " " << editCount << " "
+                  << std::chrono::duration<double>(assembled-drawn).count() << std::endl;
+#endif
+    // The pinned result buffer is reused below. All reads of the old
+    // generation must have finished before resolveParents overwrites it.
+    if (audit) view.flush();
+    view.runs = nullptr;
     plan.deviceSources = tokensEnabled();
     auto *sources = (!plan.deviceSources || audit) ? plan.sources : nullptr;
-    const uintptr_t *runs = resolveParents(sources, plan.deviceSources ? (plan.tick & 1) : -1);
-    for (int j=0; j<Inheritance::size; ++j) {
+    uintptr_t *runs = resolveParents(sources, plan.deviceSources ? (plan.tick & 1) : -1);
+#ifdef SLIM_GPU_TIMING
+    auto resolved = Clock::now();
+#endif
+    if (defer) {
+        for (int k=0; k<plan.patches; ++k) {
+            int j = plan.changed[k];
+            runs[j] = reinterpret_cast<uintptr_t>(p_subpop.child_individuals_[j/2]->haplosomes_[j%2]->mutruns_[0]);
+        }
+        view.runs = runs;
+        view.individuals = p_subpop.child_individuals_.data();
+        view.restore = [](void *buffer, const uintptr_t *ids) {
+            auto **inds = static_cast<Individual **>(buffer);
+            for (int j=0; j<Inheritance::size; ++j)
+                inds[j/2]->haplosomes_[j%2]->mutruns_[0] = reinterpret_cast<const MutationRun *>(ids[j]);
+        };
+    }
+    if (!defer || audit) for (int j=0; j<Inheritance::size; ++j) {
         int source = sources ? sources[j] : 0;
         if (audit && source != int(2*lookup(j)+(draws->flags[j]&1))) std::abort();
         if (draws->flags[j]&2) continue;
@@ -58,14 +111,26 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
             auto *run = reinterpret_cast<const MutationRun *>(runs[j]);
             if (audit && run != source_subpop.parent_individuals_[source/2]->haplosomes_[source%2]->mutruns_[0])
                 std::abort();
-            child->mutruns_[0] = run;
+            if (!defer) child->mutruns_[0] = run;
         } else {
             auto *parent = source_subpop.parent_individuals_[source/2];
             child->copy_from_haplosome(*parent->haplosomes_[source%2]);
         }
     }
+#ifdef SLIM_GPU_TIMING
+    timing.install += std::chrono::duration<double>(Clock::now()-resolved).count();
+    timing.parentPack += std::chrono::duration<double>(packed-begin).count();
+    timing.drawLoop += std::chrono::duration<double>(drawn-packed).count();
+    timing.parentTrip += std::chrono::duration<double>(resolved-assembled).count();
+#endif
     plan.recorded = Inheritance::size;
-    static uint64_t parentBatches = 0;
+    static uint64_t parentBatches = 0, deferredBatches = 0, constructed = 0, eventCount = 0;
+    deferredBatches += defer;
+    constructed += editCount;
+    eventCount += plan.patches;
+    if ((parentBatches+1)%100 == 0 && (flatEnabled() || editsEnabled()))
+        std::cerr << "GAMETE_BATCH " << parentBatches+1 << " " << deferredBatches << " "
+                  << constructed << " " << eventCount << std::endl;
     if (++parentBatches % 100 == 0)
         std::cerr << (runs ? "TOKENS " : "PARENTS ") << parentBatches << " " << community_.Tick() << std::endl;
 } else
