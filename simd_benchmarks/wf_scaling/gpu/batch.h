@@ -4,6 +4,7 @@
 struct Pair { int start[2], end[2]; };
 struct Entry { int position, id; float het, hom; };
 struct Range { int start, length; };
+struct Patch { uint16_t child, slot; };
 struct Batch {
     static constexpr int maxN = 10000, maxRuns = 16, maxEntries = 2000000, maxIDs = 65536;
     double initial[maxN];
@@ -12,10 +13,13 @@ struct Batch {
     Entry entries[maxIDs];
     Range ranges[2*maxN];
     uint16_t slots[2*maxN];
+    Patch patches[2*maxN];
     Range maps[2][2*maxN];
+    // Opaque run identities. Only the host may dereference them.
+    uintptr_t fresh[2*maxN], tokens[2][2*maxN];
 };
 Batch *getBatch();
-const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map);
+const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map, bool tokens, int patchCount);
 void verifyMap(int map, const Range *ranges);
 
 struct WeightedRun { int start, length, copies; };
@@ -81,8 +85,8 @@ struct Inheritance {
     uint16_t sources[size], changed[size];
     int recorded = 0, patches = 0, tick = -1;
     uint32_t generation = 0;
-    bool active = false;
-    void invalidate() { tick = -1; active = false; }
+    bool active = false, deviceSources = false;
+    void invalidate() { tick = -1; active = deviceSources = false; }
     void record(int parent) {
         if (recorded >= size) { invalidate(); return; }
         if (parent < 0 || parent >= size) {
@@ -98,16 +102,16 @@ inline bool mapEnabled() {
 }
 #endif
 
-// Input to the batched GSL alias lookup. Use the same double thresholds,
-// size_t aliases, and uniforms as gsl/randist/discrete.c.
+// Keep GSL thresholds and uniforms at double precision. The table has
+// at most 10,000 rows, so every alias fits in 16 bits.
 #include <cstddef>
 struct ParentDraws {
     double uniform[2*Batch::maxN], threshold[Batch::maxN];
-    size_t alias[Batch::maxN];
+    uint16_t alias[Batch::maxN];
     uint8_t flags[2*Batch::maxN]; // low bit is strand, next bit marks a CPU event
 };
 ParentDraws *parentDraws();
-void resolveParents(uint16_t *sources);
+const uintptr_t *resolveParents(uint16_t *sources, int map);
 
 #ifndef __CUDACC__
 struct ParentState {
@@ -118,6 +122,13 @@ struct ParentState {
 inline ParentState &parentState() { static ParentState state; return state; }
 inline bool parentsEnabled() {
     static const bool enabled = mapEnabled() && std::getenv("SLIM_GPU_PARENTS");
+    return enabled;
+}
+#endif
+
+#ifndef __CUDACC__
+inline bool tokensEnabled() {
+    static const bool enabled = parentsEnabled() && std::getenv("SLIM_GPU_TOKENS");
     return enabled;
 }
 #endif

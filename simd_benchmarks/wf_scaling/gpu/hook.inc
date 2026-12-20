@@ -45,7 +45,7 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
         fitnessTimers().registry += std::chrono::duration<double>(Clock::now()-start).count();
 #endif
         arena.begin(Batch::maxEntries);
-        int used = 0, filteredRuns = -1, map = -1;
+        int used = 0, filteredRuns = -1, map = -1, patchCount = -1;
 #ifdef SLIM_GPU_RUN_CACHE
         if (filter) {
 #include "filter.inc"
@@ -92,7 +92,7 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             if (persist) used = arena.used;
         }
         const auto packed = Clock::now();
-        const double *out = runBatch(individuals_count, runs, tableSize, used, filter ? tallyArena().offset : arena.offset, filteredRuns, map);
+        const double *out = runBatch(individuals_count, runs, tableSize, used, filter ? tallyArena().offset : arena.offset, filteredRuns, map, tokensEnabled(), patchCount);
         if (filter) tallyArena().commit();
         if (persist) arena.commit();
         const auto copied = Clock::now();
@@ -130,7 +130,8 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             transfer += std::chrono::duration<double>(copied-packed).count();
             scatter += std::chrono::duration<double>(Clock::now()-copied).count();
             bytes += used*sizeof(int)+tableSize*sizeof(Entry)+individuals_count*2*sizeof(double) +
-                     (filter ? filteredRuns*sizeof(Range)+2*individuals_count*sizeof(uint16_t) : runs*individuals_count*sizeof(Pair));
+                     (filter ? filteredRuns*(sizeof(Range)+(tokensEnabled() && map >= 0 ? sizeof(uintptr_t) : 0))+
+                               (patchCount >= 0 ? patchCount*sizeof(Patch) : 2*individuals_count*sizeof(uint16_t)) : runs*individuals_count*sizeof(Pair));
         }
         if (persist && verify && batches && batches % 400 == 0)
             std::cerr << "FIT_ARENA " << batches << " " << arena.generation << std::endl;

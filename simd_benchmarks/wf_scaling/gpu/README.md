@@ -13,7 +13,7 @@ See the [GPU-only profile](PROFILE.md) for current timing and targets.
 
 See the [GPU fitness filtering experiment](FITNESS.md) and the opt-in
 [inheritance map experiment](INHERITANCE.md).
-See [batched parent sampling](PARENTS.md) for the fastest tested combination.
+See [batched parent sampling](PARENTS.md) and [GPU gathering of inherited runs](TOKENS.md) for the latest benchmarks.
 
 ## Scope
 

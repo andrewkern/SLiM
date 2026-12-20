@@ -12,7 +12,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     auto &chr = *species_.Chromosomes()[0];
     ParentDraws *draws = parentDraws();
     std::memcpy(draws->threshold, table->F, sizeof(draws->threshold));
-    std::memcpy(draws->alias, table->A, sizeof(draws->alias));
+    for (int i=0; i<Batch::maxN; ++i) draws->alias[i] = uint16_t(table->A[i]);
     auto lookup = [&](int j) {
         double u = draws->uniform[j];
         size_t c = size_t(u*table->K);
@@ -45,17 +45,27 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
             }
         }
     }
-    resolveParents(plan.sources);
     const bool audit = std::getenv("SLIM_GPU_VERIFY") != nullptr;
+    plan.deviceSources = tokensEnabled();
+    auto *sources = (!plan.deviceSources || audit) ? plan.sources : nullptr;
+    const uintptr_t *runs = resolveParents(sources, plan.deviceSources ? (plan.tick & 1) : -1);
     for (int j=0; j<Inheritance::size; ++j) {
-        int source = plan.sources[j];
+        int source = sources ? sources[j] : 0;
         if (audit && source != int(2*lookup(j)+(draws->flags[j]&1))) std::abort();
         if (draws->flags[j]&2) continue;
-        auto *parent = source_subpop.parent_individuals_[source/2];
-        p_subpop.child_individuals_[j/2]->haplosomes_[j%2]->copy_from_haplosome(*parent->haplosomes_[source%2]);
+        auto *child = p_subpop.child_individuals_[j/2]->haplosomes_[j%2];
+        if (runs) {
+            auto *run = reinterpret_cast<const MutationRun *>(runs[j]);
+            if (audit && run != source_subpop.parent_individuals_[source/2]->haplosomes_[source%2]->mutruns_[0])
+                std::abort();
+            child->mutruns_[0] = run;
+        } else {
+            auto *parent = source_subpop.parent_individuals_[source/2];
+            child->copy_from_haplosome(*parent->haplosomes_[source%2]);
+        }
     }
     plan.recorded = Inheritance::size;
     static uint64_t parentBatches = 0;
     if (++parentBatches % 100 == 0)
-        std::cerr << "PARENTS " << parentBatches << " " << community_.Tick() << std::endl;
+        std::cerr << (runs ? "TOKENS " : "PARENTS ") << parentBatches << " " << community_.Tick() << std::endl;
 } else

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstddef>
+#include <cstring>
 
 static void check(cudaError_t status) {
     if (status != cudaSuccess) {
@@ -27,10 +28,14 @@ struct KernelTimer {
 
 // Keep order within each list, including equal-position stacks. Output
 // intervals reuse the full list offsets, so different warps never overlap.
-__global__ void selectIDs(Batch *data, const int *raw, int *selected, int n) {
+__global__ void selectIDs(Batch *data, const int *raw, int *selected, int n, int patchCount) {
     int i = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
-    if (i >= n) return;
     int lane = threadIdx.x % 32;
+    if (!lane && i < patchCount) {
+        Patch patch = data->patches[i];
+        data->slots[patch.child] = patch.slot;
+    }
+    if (i >= n) return;
     Range r = data->ranges[i];
     int count = 0;
     for (int j=0; j<r.length; j+=32) {
@@ -47,7 +52,7 @@ __global__ void selectIDs(Batch *data, const int *raw, int *selected, int n) {
 // When both lists reach a stack, process the entire left group in order,
 // then the unmatched entries on the right. Equal coordinates alone do not
 // imply that the mutation is homozygous.
-template<bool filtered, bool mapped=false>
+template<bool filtered, bool mapped=false, bool tokens=false>
 __global__ void fitness(Batch *data, int n, int runs, const int *list, double *out, int map) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
@@ -62,6 +67,8 @@ __global__ void fitness(Batch *data, int n, int runs, const int *list, double *o
                 if (mapped) {
                     range = slot & 0x8000u ? data->ranges[slot & 0x7fffu] : data->maps[1-map][slot];
                     data->maps[map][j] = range;
+                    if (tokens)
+                        data->tokens[map][j] = slot & 0x8000u ? data->fresh[slot & 0x7fffu] : data->tokens[1-map][slot];
                 } else range = data->ranges[slot];
                 p.start[side] = range.start;
                 p.end[side] = range.start+range.length;
@@ -173,11 +180,15 @@ void runTally(int runs, int entries, int offset, int ids) {
 #endif
 }
 
-const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map) {
+const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map, bool tokens, int patchCount) {
     auto &b = buffers();
     check(cudaMemcpy(b.device->initial, b.host->initial, n*sizeof(double), cudaMemcpyHostToDevice));
     if (filteredRuns >= 0) {
-        check(cudaMemcpy(b.device->slots, b.host->slots, 2*n*sizeof(uint16_t), cudaMemcpyHostToDevice));
+        if (tokens && map >= 0)
+            check(cudaMemcpy(b.device->fresh, b.host->fresh, filteredRuns*sizeof(uintptr_t), cudaMemcpyHostToDevice));
+        if (patchCount >= 0)
+            check(cudaMemcpy(b.device->patches, b.host->patches, patchCount*sizeof(Patch), cudaMemcpyHostToDevice));
+        else check(cudaMemcpy(b.device->slots, b.host->slots, 2*n*sizeof(uint16_t), cudaMemcpyHostToDevice));
         check(cudaMemcpy(b.device->ranges, b.host->ranges, filteredRuns*sizeof(Range), cudaMemcpyHostToDevice));
         if (ids) check(cudaMemcpy(tallyBuffers().resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice));
     } else {
@@ -196,12 +207,15 @@ const double *runBatch(int n, int runs, int entries, int ids, int offset, int fi
 #ifdef SLIM_GPU_TIMING
         check(cudaEventRecord(filtering.start));
 #endif
-        if (filteredRuns) selectIDs<<<(filteredRuns+7)/8,256>>>(b.device, tallyBuffers().resident, b.resident, filteredRuns);
+        int warps = filteredRuns > patchCount ? filteredRuns : patchCount;
+        if (warps) selectIDs<<<(warps+7)/8,256>>>(b.device, tallyBuffers().resident, b.resident, filteredRuns, patchCount);
         check(cudaGetLastError());
 #ifdef SLIM_GPU_TIMING
         check(cudaEventRecord(filtering.end));
 #endif
-        if (map >= 0)
+        if (tokens && map >= 0)
+            fitness<true,true,true><<<(n+127)/128,128>>>(b.device, n, runs, b.resident, b.out, map);
+        else if (map >= 0)
             fitness<true,true><<<(n+127)/128,128>>>(b.device, n, runs, b.resident, b.out, map);
         else fitness<true><<<(n+127)/128,128>>>(b.device, n, runs, b.resident, b.out, map);
     } else {
@@ -254,32 +268,41 @@ void verifyMap(int map, const Range *ranges) {
 namespace {
 struct ParentBuffers {
     ParentDraws *host, *device;
+    uintptr_t *result, *out;
     ParentBuffers() {
+        check(cudaMallocHost(&result, 2*Batch::maxN*sizeof(uintptr_t)));
+        check(cudaMalloc(&out, 2*Batch::maxN*sizeof(uintptr_t)));
         check(cudaMallocHost(&host, sizeof(ParentDraws)));
         check(cudaMalloc(&device, sizeof(ParentDraws)));
     }
-    ~ParentBuffers() { cudaFreeHost(host); cudaFree(device); }
+    ~ParentBuffers() { cudaFreeHost(result); cudaFree(out); cudaFreeHost(host); cudaFree(device); }
 };
 ParentBuffers &parentBuffers() { static ParentBuffers b; return b; }
 
 // GSL's KNUTH_CONVENTION. Each row of the inheritance matrix selects
 // one of two parental indices and one strand.
-__global__ void chooseParents(const ParentDraws *p, uint16_t *sources) {
+__global__ void chooseParents(const ParentDraws *p, uint16_t *slots, uintptr_t *out, const uintptr_t *runs) {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     if (j >= 2*Batch::maxN) return;
     double u = p->uniform[j];
     int c = int(u*Batch::maxN);
     int parent = u < p->threshold[c] ? c : int(p->alias[c]);
-    sources[j] = 2*parent + (p->flags[j] & 1);
+    int source = 2*parent + (p->flags[j] & 1);
+    slots[j] = source;
+    if (runs) out[j] = runs[source];
 }
 }
 
 ParentDraws *parentDraws() { return parentBuffers().host; }
-void resolveParents(uint16_t *sources) {
+const uintptr_t *resolveParents(uint16_t *sources, int map) {
     auto &p = parentBuffers();
     auto &b = buffers();
     check(cudaMemcpy(p.device, p.host, sizeof(ParentDraws), cudaMemcpyHostToDevice));
-    chooseParents<<<(2*Batch::maxN+127)/128,128>>>(p.device, b.device->slots);
+    chooseParents<<<(2*Batch::maxN+127)/128,128>>>(p.device, b.device->slots, p.out, map >= 0 ? b.device->tokens[map] : nullptr);
     check(cudaGetLastError());
-    check(cudaMemcpy(sources, b.device->slots, sizeof(Batch::slots), cudaMemcpyDeviceToHost));
+    if (sources)
+        check(cudaMemcpy(sources, b.device->slots, sizeof(Batch::slots), cudaMemcpyDeviceToHost));
+    if (map < 0) return nullptr;
+    check(cudaMemcpy(p.result, p.out, 2*Batch::maxN*sizeof(uintptr_t), cudaMemcpyDeviceToHost));
+    return p.result;
 }

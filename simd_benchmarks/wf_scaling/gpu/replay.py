@@ -19,13 +19,13 @@ parser.add_argument("--seed", type=int, choices=(41, 42, 43), help="run one comp
 parser.add_argument("--paired", action="store_true", help="compare stock CPU and combined GPU in both orders twice")
 parser.add_argument("--stages", action="store_true", help="measure one combined replay per seed with the --profile executable")
 parser.add_argument("--gametes", action="store_true", help="read gamete counts from a --profile --gametes build")
-parser.add_argument("--candidate", choices=["filter", "map", "parents"], help="compare filter against both, or map and parents against filter")
+parser.add_argument("--candidate", choices=["filter", "map", "parents", "tokens"], help="compare filter against both, map and parents against filter, or tokens against parents")
 args = parser.parse_args()
 if args.candidate:
-    if (args.previous and args.candidate not in ("map", "parents")) or args.paired:
+    if (args.previous and args.candidate not in ("map", "parents", "tokens")) or args.paired:
         parser.error("--candidate selects its own comparison")
     args.resident = True
-if args.gametes and args.candidate == "parents":
+if args.gametes and args.candidate in ("parents", "tokens"):
     parser.error("The HaplosomeCrossed counter excludes batched copies")
 if args.gametes and not args.stages:
     parser.error("--gametes requires --stages")
@@ -44,9 +44,10 @@ prefix = "late" if args.late else "seed"
 binaries = dict(original=args.reference, optimized=args.optimized, gpu=args.gpu, verify=args.gpu)
 if args.resident:
     binaries.update(persist=args.gpu, tally=args.gpu, both=args.gpu, filter=args.gpu)
-if args.candidate in ("map", "parents"):
+if args.candidate in ("map", "parents", "tokens"):
     binaries[args.candidate] = args.gpu
-    binaries["filter"] = args.previous or args.gpu
+    control = "parents" if args.candidate == "tokens" else "filter"
+    binaries[control] = args.previous or args.gpu
 elif args.previous:
     binaries["gpu"] = args.previous
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
@@ -116,7 +117,7 @@ with args.out.open("w") as f:
         base = ["original", "optimized", "gpu"]
         trials = [(0, "verify")]
         if args.candidate:
-            base = ["filter" if args.candidate in ("map", "parents") else "both", args.candidate]
+            base = ["both" if args.candidate == "filter" else control, args.candidate]
             trials.append((0, "original"))
         elif args.paired:
             base = ["original", "both"]
@@ -139,15 +140,18 @@ with args.out.open("w") as f:
             env.pop("SLIM_GPU_FILTER", None)
             candidate = args.candidate if which == "verify" else which
             env.pop("SLIM_GPU_MAP", None)
+            env.pop("SLIM_GPU_TOKENS", None)
+            if candidate == "tokens":
+                env["SLIM_GPU_TOKENS"] = "1"
             env.pop("SLIM_GPU_PARENTS", None)
-            if candidate == "parents":
+            if candidate in ("parents", "tokens"):
                 env["SLIM_GPU_PARENTS"] = "1"
-            if candidate in ("map", "parents"):
+            if candidate in ("map", "parents", "tokens"):
                 env["SLIM_GPU_MAP"] = "1"
-            if candidate in ("filter", "map", "parents"):
+            if candidate in ("filter", "map", "parents", "tokens"):
                 env["SLIM_GPU_FILTER"] = "1"
-            persist = args.resident and which in ("persist", "both", "verify", "filter", "map", "parents")
-            tally = args.resident and which in ("tally", "both", "verify", "filter", "map", "parents")
+            persist = args.resident and which in ("persist", "both", "verify", "filter", "map", "parents", "tokens")
+            tally = args.resident and which in ("tally", "both", "verify", "filter", "map", "parents", "tokens")
             if persist:
                 env["SLIM_GPU_PERSIST"] = "1"
             if tally:
@@ -168,11 +172,11 @@ with args.out.open("w") as f:
                 expected = end
             if end != expected:
                 raise ValueError(f"Replay mismatch at {seed} {which}")
-            if candidate in ("map", "parents"):
+            if candidate in ("map", "parents", "tokens"):
                 inherited, = [int(r.split()[2]) for r in p.stderr.splitlines() if r.startswith("MAPPED 400 ")]
                 if inherited <= 0:
                     raise ValueError("No mapped inheritance in replay")
-            if candidate == "parents" and "PARENTS 300 " not in p.stderr:
+            if candidate in ("parents", "tokens") and f"{candidate.upper()} 300 " not in p.stderr:
                 raise ValueError("Parent sampling batch missing")
             costs = [""]*4
             if which not in ("optimized", "original"):

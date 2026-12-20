@@ -7,7 +7,9 @@ import subprocess
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("stock", type=Path)
 parser.add_argument("gpu", type=Path)
+parser.add_argument("--tokens", action="store_true", help="also gather mutation run identities on the GPU")
 args = parser.parse_args()
+marker = b"TOKENS 100 " if args.tokens else b"PARENTS 100 "
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
 setup = setup.replace("initializeRecombinationRate(1e-8)", "initializeRecombinationRate(1e-6)")
 setup = setup.replace('initializeSLiMModelType("WF");', '''initializeSLiMModelType("WF");
@@ -29,11 +31,13 @@ for reject in ("F", "T"):
         if gpu:
             for flag in ("", "_PERSIST", "_TALLY", "_FILTER", "_MAP", "_PARENTS", "_VERIFY"):
                 env["SLIM_GPU" + flag] = "1"
+            if args.tokens:
+                env["SLIM_GPU_TOKENS"] = "1"
         proc = subprocess.run([binary.resolve(), "-s", "41", "-d", f"REJECT={reject}"],
                               input=model.encode(), capture_output=True, env=env)
         if proc.returncode:
             raise RuntimeError(proc.stderr[-2000:].decode())
-        if gpu and (b"PARENTS 100 " in proc.stderr) != (reject == "F"):
+        if gpu and (marker in proc.stderr) != (reject == "F"):
             raise ValueError("Unexpected parent batch coverage")
         outputs.append(proc.stdout)
     if outputs[0] != outputs[1]:

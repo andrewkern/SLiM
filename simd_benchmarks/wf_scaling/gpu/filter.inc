@@ -13,6 +13,9 @@ if (mapEnabled() && !species->UserWantsMutrunExperiments() &&
 const int size = 2*individuals_count;
 const bool reuse = map >= 0 && plan.tick == tick-1 && plan.generation == all.generation &&
                    plan.recorded == size;
+// Parent indices remain in device slots until fitness. On invalidation
+// rebuild every slot instead of consuming a stale partial patch list.
+if (reuse && plan.deviceSources) patchCount = plan.patches;
 plan.invalidate();
 plan.recorded = 0;
 for (int i=0; i<individuals_count; ++i) {
@@ -23,7 +26,7 @@ for (int i=0; i<individuals_count; ++i) {
 // fresh range for a changed gamete or a full rebuild after invalidation.
 static_assert(2*Batch::maxN < 0x8000, "16-bit instruction overflow");
 if (reuse) {
-    std::memcpy(batch->slots, plan.sources, size*sizeof(uint16_t));
+    if (patchCount < 0) std::memcpy(batch->slots, plan.sources, size*sizeof(uint16_t));
     arena.hits += size-plan.patches;
 }
 for (int k=0; k<(reuse ? plan.patches : size); ++k) {
@@ -36,10 +39,13 @@ for (int k=0; k<(reuse ? plan.patches : size); ++k) {
                                     batch->ids, Batch::maxEntries);
         if (startIndex < 0) { all.reset(); return false; }
         run->gpu_selected_ = (uint64_t(arena.generation) << 32) | uint32_t(filteredRuns);
+        if (tokensEnabled()) batch->fresh[filteredRuns] = reinterpret_cast<uintptr_t>(run);
         batch->ranges[filteredRuns++] = {startIndex, run->size()};
         ++arena.misses;
     } else ++arena.hits;
-    batch->slots[j] = uint16_t(run->gpu_selected_) | (map >= 0 ? 0x8000u : 0u);
+    uint16_t slot = uint16_t(run->gpu_selected_) | (map >= 0 ? 0x8000u : 0u);
+    if (patchCount >= 0) batch->patches[k] = {uint16_t(j), slot};
+    else batch->slots[j] = slot;
 }
 used = all.used;
 if (map >= 0) {
