@@ -1,0 +1,41 @@
+"""Check batched draws from a fresh population, including selfing fallback."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("stock", type=Path)
+parser.add_argument("gpu", type=Path)
+args = parser.parse_args()
+setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
+setup = setup.replace("initializeRecombinationRate(1e-8)", "initializeRecombinationRate(1e-6)")
+setup = setup.replace('initializeSLiMModelType("WF");', '''initializeSLiMModelType("WF");
+    initializeSLiMOptions(doMutationRunExperiments=F, preventIncidentalSelfing=REJECT);''')
+model = setup + '''
+1 early() { sim.addSubpop("p1", 10000); }
+1 late() { p1.haplosomes[0:9999].addNewMutation(m2, -0.05, 100); }
+60 late() { sim.mutationsOfType(m2).setDominanceForTrait(0, 0.35); }
+110 first() {
+    catn(format("%.17g", p1.cachedFitness(NULL)));
+    sim.outputFull();
+    catn(format("%.17g", runif(32)));
+}
+'''
+for reject in ("F", "T"):
+    outputs = []
+    for gpu, binary in enumerate([args.stock, args.gpu]):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")}
+        if gpu:
+            for flag in ("", "_PERSIST", "_TALLY", "_FILTER", "_MAP", "_PARENTS", "_VERIFY"):
+                env["SLIM_GPU" + flag] = "1"
+        proc = subprocess.run([binary.resolve(), "-s", "41", "-d", f"REJECT={reject}"],
+                              input=model.encode(), capture_output=True, env=env)
+        if proc.returncode:
+            raise RuntimeError(proc.stderr[-2000:].decode())
+        if gpu and (b"PARENTS 100 " in proc.stderr) != (reject == "F"):
+            raise ValueError("Unexpected parent batch coverage")
+        outputs.append(proc.stdout)
+    if outputs[0] != outputs[1]:
+        raise ValueError(f"Stock mismatch with preventIncidentalSelfing={reject}")
+    print(f"preventIncidentalSelfing={reject}", len(outputs[0]), "identical bytes")

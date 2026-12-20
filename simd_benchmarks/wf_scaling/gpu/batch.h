@@ -12,9 +12,11 @@ struct Batch {
     Entry entries[maxIDs];
     Range ranges[2*maxN];
     uint16_t slots[2*maxN];
+    Range maps[2][2*maxN];
 };
 Batch *getBatch();
-const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns);
+const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map);
+void verifyMap(int map, const Range *ranges);
 
 struct WeightedRun { int start, length, copies; };
 struct Tally {
@@ -69,5 +71,53 @@ inline bool filterEnabled() {
 #else
     return false;
 #endif
+}
+#endif
+
+#ifndef __CUDACC__
+// Only armed inside the serial, no-callback, single-source WF child loop.
+struct Inheritance {
+    static constexpr int size = 2*Batch::maxN;
+    uint16_t sources[size], changed[size];
+    int recorded = 0, patches = 0, tick = -1;
+    uint32_t generation = 0;
+    bool active = false;
+    void invalidate() { tick = -1; active = false; }
+    void record(int parent) {
+        if (recorded >= size) { invalidate(); return; }
+        if (parent < 0 || parent >= size) {
+            changed[patches++] = recorded;
+        } else sources[recorded] = parent;
+        ++recorded;
+    }
+};
+inline Inheritance &inheritance() { static Inheritance state; return state; }
+inline bool mapEnabled() {
+    static const bool enabled = filterEnabled() && std::getenv("SLIM_GPU_MAP");
+    return enabled;
+}
+#endif
+
+// Input to the batched GSL alias lookup. Use the same double thresholds,
+// size_t aliases, and uniforms as gsl/randist/discrete.c.
+#include <cstddef>
+struct ParentDraws {
+    double uniform[2*Batch::maxN], threshold[Batch::maxN];
+    size_t alias[Batch::maxN];
+    uint8_t flags[2*Batch::maxN]; // low bit is strand, next bit marks a CPU event
+};
+ParentDraws *parentDraws();
+void resolveParents(uint16_t *sources);
+
+#ifndef __CUDACC__
+struct ParentState {
+    const void *table = nullptr;
+    int mutations = 0, breaks = 0;
+    bool supplied = false;
+};
+inline ParentState &parentState() { static ParentState state; return state; }
+inline bool parentsEnabled() {
+    static const bool enabled = mapEnabled() && std::getenv("SLIM_GPU_PARENTS");
+    return enabled;
 }
 #endif

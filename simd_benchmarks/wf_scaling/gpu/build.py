@@ -55,9 +55,17 @@ def replace_object(name):
     link[link.index(f'CMakeFiles/slim.dir/core/{name}.cpp.o')] = out / (name+".o")
 
 
-if args.profile:
-    (out / "subpopulation.cpp").write_text((root / "core/subpopulation.cpp").read_text())
+if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
+    src = (root / "core/subpopulation.cpp").read_text()
+    # Borrow the current GSL table only until its owner frees it.
+    src = src.replace("gsl_ran_discrete_free(lookup_parent_);",
+                      "{ parentState().table = nullptr; gsl_ran_discrete_free(lookup_parent_); }")
+    pos = src.index(";", src.index("lookup_parent_ = gsl_ran_discrete_preproc("))+1
+    src = src[:pos] + "\n            parentState().table = lookup_parent_;" + src[pos:]
+    (out / "subpopulation.cpp").write_text('#include "batch.h"\n' + src)
     replace_object("subpopulation")
+
+if args.profile:
     src = (root / "core/community.cpp").read_text()
     start = src.index("bool Community::_RunOneTickWF(void)")
     pos = src.index("{", start) + 1
@@ -83,6 +91,14 @@ if args.profile:
         std::cerr << std::endl;
 """
         src = src[:pos] + code + src[pos:]
+elif "-DSLIM_GPU_RUN_CACHE" in flags:
+    src = (root / "core/community.cpp").read_text()
+
+if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
+    start = src.index("bool Community::_RunOneTickWF(void)")
+    for stage in ("first", "early", "late"):
+        pos = src.index(f"for (SLiMEidosBlock *script_block : {stage}_blocks)", start)
+        src = src[:pos] + f"if (!{stage}_blocks.empty()) inheritance().invalidate();\n        " + src[pos:]
     (out / "community.cpp").write_text('#include "batch.h"\n#include <chrono>\n' + src)
     replace_object("community")
 
@@ -99,6 +115,44 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     (out / "species.cpp").write_text(src)
     replace_object("species")
     src = (root / "core/population.cpp").read_text()
+    # Capture instructions only in the simple hermaphrodite loop. SLiM
+    # still consumes all random draws in stock order.
+    draw = src.index("slim_popsize_t parent1 = source_subpop.DrawParentUsingFitness(parallel_rng_state);")
+    pos = src.rindex("#pragma omp parallel", 0, draw)
+    end = src.index("EIDOS_BENCHMARK_END", draw)
+    src = src[:pos] + """
+        auto &plan = inheritance();
+        plan.recorded = plan.patches = 0;
+        plan.active = mapEnabled() && plan.tick == community_.Tick()-1 &&
+            &source_subpop == &p_subpop && base_child_count == 0 &&
+            migrants_to_generate == Batch::maxN && subpops_.size() == 1;
+#include "parents.inc"
+""" + src[pos:end] + "plan.active = false;\n" + src[end:]
+    start = src.index("void Population::HaplosomeCrossed(")
+    # The event path supplies an already oriented pair and the joint counts.
+    pos = src.index("if (Eidos_RandomBool(", start)
+    src = src[:pos] + "if (!parentState().supplied && " + src[pos+4:]
+    pos = src.index("p_chromosome.DrawMutationAndBreakpointCounts(parent_sex,", start)
+    src = src[:pos] + """
+        if (parentState().supplied) {
+            num_mutations = parentState().mutations;
+            num_breakpoints = parentState().breaks;
+        } else """ + src[pos:]
+    pos = src.index("slim_position_t *breakpoints_ptr = nullptr;", start)
+    src = src[:pos] + """
+        if (inheritance().active) {
+            int source = -1;
+            if (!num_mutations && !num_breakpoints)
+                source = parent_individual->index_*2 + (parent_individual->haplosomes_[1] == parent_haplosome_1);
+            inheritance().record(source);
+        }
+        """ + src[pos:]
+    for marker in ("// We remove fixed mutations from each MutationRun just once",
+                   "void Population::UniqueMutationRuns(void)"):
+        pos = src.index(marker)
+        if marker.startswith("void"):
+            pos = src.index("{", pos)+1
+        src = src[:pos] + "\n    inheritance().invalidate();\n" + src[pos:]
     if args.gametes:
         start = src.index("void Population::HaplosomeCrossed(")
         pos = src.index("slim_position_t *breakpoints_ptr = nullptr;", start)

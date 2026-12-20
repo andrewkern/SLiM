@@ -47,8 +47,8 @@ __global__ void selectIDs(Batch *data, const int *raw, int *selected, int n) {
 // When both lists reach a stack, process the entire left group in order,
 // then the unmatched entries on the right. Equal coordinates alone do not
 // imply that the mutation is homozygous.
-template<bool filtered>
-__global__ void fitness(const Batch *data, int n, int runs, const int *list, double *out) {
+template<bool filtered, bool mapped=false>
+__global__ void fitness(Batch *data, int n, int runs, const int *list, double *out, int map) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     double w = data->initial[i];
@@ -56,7 +56,13 @@ __global__ void fitness(const Batch *data, int n, int runs, const int *list, dou
         Pair p;
         if (filtered) {
             for (int side=0; side<2; ++side) {
-                Range range = data->ranges[data->slots[2*i+side]];
+                int j = 2*i+side;
+                unsigned slot = data->slots[j];
+                Range range;
+                if (mapped) {
+                    range = slot & 0x8000u ? data->ranges[slot & 0x7fffu] : data->maps[1-map][slot];
+                    data->maps[map][j] = range;
+                } else range = data->ranges[slot];
                 p.start[side] = range.start;
                 p.end[side] = range.start+range.length;
             }
@@ -167,7 +173,7 @@ void runTally(int runs, int entries, int offset, int ids) {
 #endif
 }
 
-const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns) {
+const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map) {
     auto &b = buffers();
     check(cudaMemcpy(b.device->initial, b.host->initial, n*sizeof(double), cudaMemcpyHostToDevice));
     if (filteredRuns >= 0) {
@@ -190,14 +196,16 @@ const double *runBatch(int n, int runs, int entries, int ids, int offset, int fi
 #ifdef SLIM_GPU_TIMING
         check(cudaEventRecord(filtering.start));
 #endif
-        selectIDs<<<(filteredRuns+7)/8,256>>>(b.device, tallyBuffers().resident, b.resident, filteredRuns);
+        if (filteredRuns) selectIDs<<<(filteredRuns+7)/8,256>>>(b.device, tallyBuffers().resident, b.resident, filteredRuns);
         check(cudaGetLastError());
 #ifdef SLIM_GPU_TIMING
         check(cudaEventRecord(filtering.end));
 #endif
-        fitness<true><<<(n+127)/128,128>>>(b.device, n, runs, b.resident, b.out);
+        if (map >= 0)
+            fitness<true,true><<<(n+127)/128,128>>>(b.device, n, runs, b.resident, b.out, map);
+        else fitness<true><<<(n+127)/128,128>>>(b.device, n, runs, b.resident, b.out, map);
     } else {
-        fitness<false><<<(n+127)/128,128>>>(b.device, n, runs, b.resident, b.out);
+        fitness<false><<<(n+127)/128,128>>>(b.device, n, runs, b.resident, b.out, map);
     }
     check(cudaGetLastError());
 #ifdef SLIM_GPU_TIMING
@@ -209,4 +217,69 @@ const double *runBatch(int n, int runs, int entries, int ids, int offset, int fi
     if (filteredRuns >= 0) filtering.report("filter");
 #endif
     return b.result;
+}
+
+// Independently check each inherited range against the CPU's full run in
+// the tally arena. Reuse scratch space only after the batch has finished.
+__global__ void auditMap(Batch *data, int map, const int *raw, const int *selected, int *error) {
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= 2*Batch::maxN) return;
+    Range full = data->ranges[j], got = data->maps[map][j];
+    int count = 0;
+    for (int i=0; i<full.length; ++i) {
+        int id = raw[full.start+i];
+        if (data->entries[id].id < 0) continue;
+        if (count >= got.length || selected[got.start+count] != id) {
+            atomicMin(error, j); return;
+        }
+        ++count;
+    }
+    if (got.length != count) atomicMin(error, j);
+}
+
+void verifyMap(int map, const Range *ranges) {
+    auto &b = buffers();
+    int error = 2*Batch::maxN;
+    check(cudaMemcpy(b.device->ranges, ranges, sizeof(Batch::ranges), cudaMemcpyHostToDevice));
+    check(cudaMemcpy(b.device->ids, &error, sizeof(int), cudaMemcpyHostToDevice));
+    auditMap<<<(2*Batch::maxN+127)/128,128>>>(b.device, map, tallyBuffers().resident, b.resident, b.device->ids);
+    check(cudaGetLastError());
+    check(cudaMemcpy(&error, b.device->ids, sizeof(int), cudaMemcpyDeviceToHost));
+    if (error != 2*Batch::maxN) {
+        fprintf(stderr, "Inherited list mismatch at haplosome %d\n", error);
+        std::abort();
+    }
+}
+
+namespace {
+struct ParentBuffers {
+    ParentDraws *host, *device;
+    ParentBuffers() {
+        check(cudaMallocHost(&host, sizeof(ParentDraws)));
+        check(cudaMalloc(&device, sizeof(ParentDraws)));
+    }
+    ~ParentBuffers() { cudaFreeHost(host); cudaFree(device); }
+};
+ParentBuffers &parentBuffers() { static ParentBuffers b; return b; }
+
+// GSL's KNUTH_CONVENTION. Each row of the inheritance matrix selects
+// one of two parental indices and one strand.
+__global__ void chooseParents(const ParentDraws *p, uint16_t *sources) {
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= 2*Batch::maxN) return;
+    double u = p->uniform[j];
+    int c = int(u*Batch::maxN);
+    int parent = u < p->threshold[c] ? c : int(p->alias[c]);
+    sources[j] = 2*parent + (p->flags[j] & 1);
+}
+}
+
+ParentDraws *parentDraws() { return parentBuffers().host; }
+void resolveParents(uint16_t *sources) {
+    auto &p = parentBuffers();
+    auto &b = buffers();
+    check(cudaMemcpy(p.device, p.host, sizeof(ParentDraws), cudaMemcpyHostToDevice));
+    chooseParents<<<(2*Batch::maxN+127)/128,128>>>(p.device, b.device->slots);
+    check(cudaGetLastError());
+    check(cudaMemcpy(sources, b.device->slots, sizeof(Batch::slots), cudaMemcpyDeviceToHost));
 }

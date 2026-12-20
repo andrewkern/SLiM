@@ -7,7 +7,7 @@ import sys
 def report(path):
     with open(path, newline="") as source:
         rows = list(csv.DictReader(source))
-    if not rows or any(row["build"] != "filter" for row in rows):
+    if len({row["build"] for row in rows}) != 1 or any(row["build"] not in ("filter", "map", "parents") for row in rows):
         raise ValueError("Expected filtered stage replays")
     t = {k[:-2]: statistics.fmean(float(r[k]) for r in rows) * 1e6 / 400
          for k in rows[0] if k.endswith("_s")}

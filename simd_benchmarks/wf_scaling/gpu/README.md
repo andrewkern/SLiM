@@ -11,7 +11,9 @@ for the second experiment, its additional build flag and measurements.
 
 See the [GPU-only profile](PROFILE.md) for current timing and targets.
 
-See the [GPU fitness filtering experiment](FITNESS.md) for the latest candidates.
+See the [GPU fitness filtering experiment](FITNESS.md) and the opt-in
+[inheritance map experiment](INHERITANCE.md).
+See [batched parent sampling](PARENTS.md) for the fastest tested combination.
 
 ## Scope
 

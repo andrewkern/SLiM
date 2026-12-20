@@ -1,28 +1,52 @@
-// One run per haplosome. Reuse full ID lists from the tally arena and append
-// any replacements created by fixation removal since the tally.
+// One run per haplosome. Reuse full lists from the tally arena.
 auto &all = tallyArena();
 all.begin(Batch::maxEntries);
-arena.reset();  // selected handles here are dense, batch-local run ordinals
+arena.reset();
 filteredRuns = 0;
+auto &plan = inheritance();
+const int tick = species->community_.Tick();
+if (mapEnabled() && !species->UserWantsMutrunExperiments() &&
+    species->community_.AllSpecies().size() == 1 &&
+    species->community_.CycleStage() == SLiMCycleStage::kWFStage6CalculateFitness &&
+    species->population_.subpops_.size() == 1)
+    map = tick & 1;
+const int size = 2*individuals_count;
+const bool reuse = map >= 0 && plan.tick == tick-1 && plan.generation == all.generation &&
+                   plan.recorded == size;
+plan.invalidate();
+plan.recorded = 0;
 for (int i=0; i<individuals_count; ++i) {
     if (!f_force_recalc && !recalc_decisions[i]) { all.reset(); return false; }
-    auto *ind = individuals_buffer[i];
-    batch->initial[i] = ind->trait_info_[trait_index].phenotype_;
-    for (int side=0; side<2; ++side) {
-        auto *h = ind->haplosomes_[side];
-        if (h->mutrun_count_ != 1) { all.reset(); return false; }
-        const MutationRun *run = h->mutruns_[0];
-        if (uint32_t(run->gpu_selected_ >> 32) != arena.generation) {
-            int startIndex = all.append(run->gpu_all_, run->begin_pointer_const(), run->size(),
-                                        batch->ids, Batch::maxEntries);
-            if (startIndex < 0) { all.reset(); return false; }
-            run->gpu_selected_ = (uint64_t(arena.generation) << 32) | uint32_t(filteredRuns);
-            batch->ranges[filteredRuns++] = {startIndex, run->size()};
-            ++arena.misses;
-        } else {
-            ++arena.hits;
-        }
-        batch->slots[2*i+side] = uint16_t(run->gpu_selected_);
-    }
+    batch->initial[i] = individuals_buffer[i]->trait_info_[trait_index].phenotype_;
+}
+// Direct inheritance uses a parent haplosome index. The high bit tags a
+// fresh range for a changed gamete or a full rebuild after invalidation.
+static_assert(2*Batch::maxN < 0x8000, "16-bit instruction overflow");
+if (reuse) {
+    std::memcpy(batch->slots, plan.sources, size*sizeof(uint16_t));
+    arena.hits += size-plan.patches;
+}
+for (int k=0; k<(reuse ? plan.patches : size); ++k) {
+    int j = reuse ? plan.changed[k] : k;
+    auto *h = individuals_buffer[j/2]->haplosomes_[j%2];
+    if (h->mutrun_count_ != 1) { all.reset(); return false; }
+    const MutationRun *run = h->mutruns_[0];
+    if (uint32_t(run->gpu_selected_ >> 32) != arena.generation) {
+        int startIndex = all.append(run->gpu_all_, run->begin_pointer_const(), run->size(),
+                                    batch->ids, Batch::maxEntries);
+        if (startIndex < 0) { all.reset(); return false; }
+        run->gpu_selected_ = (uint64_t(arena.generation) << 32) | uint32_t(filteredRuns);
+        batch->ranges[filteredRuns++] = {startIndex, run->size()};
+        ++arena.misses;
+    } else ++arena.hits;
+    batch->slots[j] = uint16_t(run->gpu_selected_) | (map >= 0 ? 0x8000u : 0u);
 }
 used = all.used;
+if (map >= 0) {
+    plan.tick = tick;
+    plan.generation = all.generation;
+    static uint64_t batchesMapped = 0, inherited = 0;
+    if (reuse) inherited += size-plan.patches;
+    if (++batchesMapped % 400 == 0)
+        std::cerr << "MAPPED " << batchesMapped << " " << inherited << std::endl;
+}

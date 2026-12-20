@@ -8,16 +8,24 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("cpu", type=Path)
 parser.add_argument("gpu", type=Path)
 parser.add_argument("snapshots", type=Path)
-parser.add_argument("--candidate", choices=["filter"])
+parser.add_argument("--candidate", choices=["filter", "map", "parents"])
 parser.add_argument("--production-path", action="store_true", help="compare complete outputs with per-kernel CPU verification disabled")
+parser.add_argument("--seed", type=int, default=41, choices=(41,42,43))
+parser.add_argument("--parents", action="store_true", help="also sample all parent IDs at fitness checkpoints")
 args = parser.parse_args()
+if args.parents and args.candidate == "parents":
+    parser.error("Pedigree tracking disables batched parent draws")
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
 setup = setup.replace('initializeSLiMModelType("WF");',
                       'initializeSLiMModelType("WF"); initializeSLiMOptions(doMutationRunExperiments=F);')
+parents = ""
+if args.parents:
+    setup = setup.replace("doMutationRunExperiments=F", "keepPedigrees=T, doMutationRunExperiments=F")
+    parents = "catn(p1.individuals.pedigreeParentIDs);"
 script = setup + '''
-1 late() { sim.readFromPopulationFile(FILE); setSeed(41); }
+1 late() { sim.readFromPopulationFile(FILE); setSeed(SEED); }
 ''' + ''.join(
-    f'{tick} first() {{ catn(format("%.17g", p1.cachedFitness(NULL))); }}\n'
+    f'{tick} first() {{ catn(format("%.17g", p1.cachedFitness(NULL))); {parents} }}\n'
     for tick in range(80001, 82602, 100)
 ) + '''
 82601 first() {
@@ -25,7 +33,7 @@ script = setup + '''
     catn(format("%.17g", runif(16)));
 }
 '''
-snapshot = (args.snapshots / "late41.bin").resolve()
+snapshot = (args.snapshots / f"late{args.seed}.bin").resolve()
 outputs = []
 for gpu, binary in enumerate([args.cpu, args.gpu]):
     env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
@@ -35,13 +43,24 @@ for gpu, binary in enumerate([args.cpu, args.gpu]):
             env.pop("SLIM_GPU_VERIFY")
         if args.candidate:
             env["SLIM_GPU_FILTER"] = "1"
-    p = subprocess.run([binary.resolve(), "-s", "41", "-d", f"FILE='{snapshot}'"],
+        if args.candidate in ("map", "parents"):
+            env["SLIM_GPU_MAP"] = "1"
+        if args.candidate == "parents":
+            env["SLIM_GPU_PARENTS"] = "1"
+    p = subprocess.run([binary.resolve(), "-s", str(args.seed), "-d", f"SEED={args.seed}", "-d", f"FILE='{snapshot}'"],
                        input=script.encode(), capture_output=True, env=env)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:].decode())
     outputs.append(p.stdout)
     if gpu:
         lines = p.stderr.decode().splitlines()
+        if args.candidate in ("map", "parents"):
+            mapped = [int(line.split()[2]) for line in lines if line.startswith("MAPPED ")]
+            if len(mapped) != 6 or mapped[-1] < 0.9*2400*20000:
+                raise ValueError(f"Insufficient mapped inheritance: {mapped}")
+            print("Inherited haplosomes through batch 2400", mapped[-1])
+        if args.candidate == "parents" and "PARENTS 2300 " not in p.stderr.decode():
+            raise ValueError("Insufficient parent batches")
         if args.production_path:
             if not any(line.startswith("COST 2400 ") for line in lines):
                 raise ValueError("Missing GPU batches")

@@ -14,17 +14,19 @@ parser.add_argument("out", type=Path)
 parser.add_argument("--cpu", type=int, required=True)
 parser.add_argument("--late", action="store_true")
 parser.add_argument("--resident", action="store_true", help="compare compact, persistent, tally and combined CUDA paths")
-parser.add_argument("--previous", type=Path, help="with --resident, compare both CPU builds, previous CUDA and combined")
+parser.add_argument("--previous", type=Path, help="previous CUDA executable for map, parents or --resident")
 parser.add_argument("--seed", type=int, choices=(41, 42, 43), help="run one complete seed separately")
 parser.add_argument("--paired", action="store_true", help="compare stock CPU and combined GPU in both orders twice")
 parser.add_argument("--stages", action="store_true", help="measure one combined replay per seed with the --profile executable")
 parser.add_argument("--gametes", action="store_true", help="read gamete counts from a --profile --gametes build")
-parser.add_argument("--candidate", choices=["filter"], help="compare a GPU candidate to the preceding GPU mode")
+parser.add_argument("--candidate", choices=["filter", "map", "parents"], help="compare filter against both, or map and parents against filter")
 args = parser.parse_args()
 if args.candidate:
-    if args.previous or args.paired:
+    if (args.previous and args.candidate not in ("map", "parents")) or args.paired:
         parser.error("--candidate selects its own comparison")
     args.resident = True
+if args.gametes and args.candidate == "parents":
+    parser.error("The HaplosomeCrossed counter excludes batched copies")
 if args.gametes and not args.stages:
     parser.error("--gametes requires --stages")
 if args.stages:
@@ -42,7 +44,10 @@ prefix = "late" if args.late else "seed"
 binaries = dict(original=args.reference, optimized=args.optimized, gpu=args.gpu, verify=args.gpu)
 if args.resident:
     binaries.update(persist=args.gpu, tally=args.gpu, both=args.gpu, filter=args.gpu)
-if args.previous:
+if args.candidate in ("map", "parents"):
+    binaries[args.candidate] = args.gpu
+    binaries["filter"] = args.previous or args.gpu
+elif args.previous:
     binaries["gpu"] = args.previous
 setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
 setup = setup.replace('initializeSLiMModelType("WF");',
@@ -111,7 +116,7 @@ with args.out.open("w") as f:
         base = ["original", "optimized", "gpu"]
         trials = [(0, "verify")]
         if args.candidate:
-            base = ["both", args.candidate]
+            base = ["filter" if args.candidate in ("map", "parents") else "both", args.candidate]
             trials.append((0, "original"))
         elif args.paired:
             base = ["original", "both"]
@@ -133,10 +138,16 @@ with args.out.open("w") as f:
             env.pop("SLIM_GPU_TALLY", None)
             env.pop("SLIM_GPU_FILTER", None)
             candidate = args.candidate if which == "verify" else which
-            if candidate == "filter":
+            env.pop("SLIM_GPU_MAP", None)
+            env.pop("SLIM_GPU_PARENTS", None)
+            if candidate == "parents":
+                env["SLIM_GPU_PARENTS"] = "1"
+            if candidate in ("map", "parents"):
+                env["SLIM_GPU_MAP"] = "1"
+            if candidate in ("filter", "map", "parents"):
                 env["SLIM_GPU_FILTER"] = "1"
-            persist = args.resident and which in ("persist", "both", "verify", "filter")
-            tally = args.resident and which in ("tally", "both", "verify", "filter")
+            persist = args.resident and which in ("persist", "both", "verify", "filter", "map", "parents")
+            tally = args.resident and which in ("tally", "both", "verify", "filter", "map", "parents")
             if persist:
                 env["SLIM_GPU_PERSIST"] = "1"
             if tally:
@@ -157,6 +168,12 @@ with args.out.open("w") as f:
                 expected = end
             if end != expected:
                 raise ValueError(f"Replay mismatch at {seed} {which}")
+            if candidate in ("map", "parents"):
+                inherited, = [int(r.split()[2]) for r in p.stderr.splitlines() if r.startswith("MAPPED 400 ")]
+                if inherited <= 0:
+                    raise ValueError("No mapped inheritance in replay")
+            if candidate == "parents" and "PARENTS 300 " not in p.stderr:
+                raise ValueError("Parent sampling batch missing")
             costs = [""]*4
             if which not in ("optimized", "original"):
                 rows = [s.split()[2:] for s in p.stderr.splitlines() if s.startswith("COST 400 ")]

@@ -45,7 +45,7 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
         fitnessTimers().registry += std::chrono::duration<double>(Clock::now()-start).count();
 #endif
         arena.begin(Batch::maxEntries);
-        int used = 0, filteredRuns = -1;
+        int used = 0, filteredRuns = -1, map = -1;
 #ifdef SLIM_GPU_RUN_CACHE
         if (filter) {
 #include "filter.inc"
@@ -92,11 +92,22 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             if (persist) used = arena.used;
         }
         const auto packed = Clock::now();
-        const double *out = runBatch(individuals_count, runs, tableSize, used, filter ? tallyArena().offset : arena.offset, filteredRuns);
+        const double *out = runBatch(individuals_count, runs, tableSize, used, filter ? tallyArena().offset : arena.offset, filteredRuns, map);
         if (filter) tallyArena().commit();
         if (persist) arena.commit();
         const auto copied = Clock::now();
         const bool verify = std::getenv("SLIM_GPU_VERIFY") != nullptr;
+#ifdef SLIM_GPU_RUN_CACHE
+        if (verify && map >= 0) {
+            for (int j=0; j<2*individuals_count; ++j) {
+                auto *run = individuals_buffer[j/2]->haplosomes_[j%2]->mutruns_[0];
+                if (run->size() && uint32_t(run->gpu_all_ >> 32) != tallyArena().generation)
+                    std::abort();
+                batch->ranges[j] = {int(uint32_t(run->gpu_all_)), run->size()};
+            }
+            verifyMap(map, batch->ranges);
+        }
+#endif
         for (int i=0; i<individuals_count; ++i) {
             auto *ind = individuals_buffer[i];
             if (verify) {
