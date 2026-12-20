@@ -1,0 +1,25 @@
+// N=10,000, continuous WF benchmark with one marker per 2,000 generations.
+initialize() {
+    initializeSLiMModelType("WF");
+    initializeMutationRate(1e-8);
+    initializeRecombinationRate(1e-8);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeMutationType("m2", 0.5, "g", -0.01, 0.2);
+    initializeGenomicElementType("g1", c(m1, m2), c(0.7, 0.3));
+    initializeGenomicElement(g1, 0, 999999);
+}
+
+1 early() { sim.addSubpop("p1", 10000); }
+
+1:102001 first() {
+    if ((community.tick - 1) % 2000 == 0) {
+        wall = clock("mono");
+        cpu = clock();
+        if (community.tick > 1)
+            catn("BLOCK " + (community.tick - 1) + " " + format("%.9f", wall) +
+                 " " + format("%.9f", cpu) + " " + size(sim.mutations) +
+                 " " + sim.countOfMutationsOfType(m2));
+        else
+            catn("BLOCK 0 " + format("%.9f", wall) + " " + format("%.9f", cpu) + " 0 0");
+    }
+}

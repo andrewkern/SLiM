@@ -1,0 +1,66 @@
+# Experimental CUDA fitness batch
+
+This builds a local benchmark executable, leaving the normal CMake targets
+free of CUDA dependencies. The build script inserts [hook.inc](hook.inc)
+into a temporary copy of the subpopulation phenotype loop. It reuses the
+other objects and compiler flags from a current serial Linux Release build
+with Unix Makefiles. Tested with GCC 11.4, CUDA 12.2 and an A100 PCIe 80 GB.
+
+See [persistent run storage and GPU reference tallying](RESIDENT.md)
+for the second experiment, its additional build flag and measurements.
+
+## Scope
+
+Use only for the [WF benchmark](../long.slim). The hook expects a complete
+mutation registry at fitness evaluation, 10,000 diploids, one autosome,
+one multiplicative trait, no active mutation callbacks, full recomputation,
+32-bit positions, at most 16 runs per haplosome, fewer than 65,536 as the
+largest mutation index and at most two million packed indices. The CPU
+handles batches outside the hook's guards. The guards do not validate all
+possible SLiM model configurations. The buffers assume serial execution.
+
+Each tick the host refreshes a mutation table indexed by SLiM mutation
+index, packs nonneutral index lists once per cached run, and sends offsets
+for each diploid. Hash collisions cause extra copies. A CUDA thread per
+individual multiplies effects in order, checks mutation identity within
+same-position groups, and returns one double. The CPU handles offspring,
+bookkeeping, callbacks and random draws. In the original configuration only the buffers persist across
+generations. Unset both environment variables to disable the hook.
+Setting SLIM_GPU_VERIFY also recalculates each eligible phenotype on the CPU
+and aborts on a bit mismatch. Verification is excluded from performance data.
+
+## Reproduce
+
+Start at the repository root. The replay tools accept two CPU binaries
+for historical comparisons. Both slots below use the stock CPU algorithm.
+The second slot, labeled `optimized` in historical CSVs, uses the CPU
+executable from the build with GPU run handles enabled.
+Select available hardware for the two example CPU numbers and GPU index.
+
+```sh
+d=simd_benchmarks/wf_scaling
+export CUDA_VISIBLE_DEVICES=1
+work=$(mktemp -d)
+cmake -G "Unix Makefiles" -S . -B "$work/base" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$work/base" --target slim -j 12
+cmake -G "Unix Makefiles" -S . -B "$work/resident" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-DSLIM_GPU_RUN_CACHE
+cmake --build "$work/resident" --target slim -j 12
+python3 "$d/gpu/build.py" "$work/base" "$work/cuda" --nvcc nvcc --arch sm_80
+a="$work/base/slim"
+i="$work/resident/slim"
+g="$work/cuda/slim_gpu"
+SLIM_GPU=1 SLIM_GPU_VERIFY=1 python3 "$d/validate_merge.py" "$a" "$g"
+python3 "$d/gpu/snapshots.py" "$a" "$i" "$work"
+python3 "$d/gpu/replay.py" "$a" "$i" "$g" "$work" "$work/compact_2n.csv" --cpu 55
+python3 "$d/gpu/replay.py" "$a" "$i" "$g" "$work" "$work/compact_8n.csv" --cpu 55 --late
+SLIM_GPU=1 taskset -c 29 "$g" -s 51 "$d/long.slim" > "$work/gpu.log" 2> "$work/cost.log"
+taskset -c 29 "$i" -s 51 "$d/long.slim" > "$work/cpu.log"
+python3 "$d/gpu/summary.py" "$work"/compact_*.csv --continuous "$work/cpu.log" "$work/gpu.log" "$work/continuous.csv"
+```
+
+The replay script restores each snapshot in a late event, resets the seed,
+and disables mutation-run experiments. It requires a complete set of 400
+timed GPU batches following the initialization batch and checks final counts
+and the next random variate. The continuous run includes initialization and
+normal mutation-run tuning. Check the diagnostic batch progression in
+`cost.log` for CPU fallbacks.

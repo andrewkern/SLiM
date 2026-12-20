@@ -390,6 +390,9 @@ void MutationRun::_RemoveFixedMutations(Mutation *p_mut_block_ptr)
 	if (haplosome_backfill_iter != nullptr)
 	{
 		mutation_count_ -= (haplosome_iter - haplosome_backfill_iter);
+#ifdef SLIM_GPU_RUN_CACHE
+		gpu_selected_ = gpu_all_ = 0;
+#endif
 		
 #if SLIM_USE_NONNEUTRAL_CACHES()
 		// NONNEUTRAL CACHE INVALIDATION: The nonneutral cache is invalidated when fixed mutations are removed

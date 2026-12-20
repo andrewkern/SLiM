@@ -1,0 +1,46 @@
+"""Exercise arena rollover and compare the snapshot continuation to CPU SLiM."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("cpu", type=Path)
+parser.add_argument("gpu", type=Path)
+parser.add_argument("snapshots", type=Path)
+args = parser.parse_args()
+setup = (Path(__file__).parents[1] / "selection.slim").read_text().split("1 early()")[0]
+setup = setup.replace('initializeSLiMModelType("WF");',
+                      'initializeSLiMModelType("WF"); initializeSLiMOptions(doMutationRunExperiments=F);')
+script = setup + '''
+1 late() { sim.readFromPopulationFile(FILE); setSeed(41); }
+80001:82601 first() {
+    if (community.tick % 100 == 1)
+        catn(format("%.17g", p1.cachedFitness(NULL)));
+}
+82601 first() {
+    sim.outputFull();
+    catn(format("%.17g", runif(16)));
+}
+'''
+snapshot = (args.snapshots / "late41.bin").resolve()
+outputs = []
+for gpu, binary in enumerate([args.cpu, args.gpu]):
+    env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
+    if gpu:
+        env.update(SLIM_GPU="1", SLIM_GPU_PERSIST="1", SLIM_GPU_TALLY="1", SLIM_GPU_VERIFY="1")
+    p = subprocess.run([binary.resolve(), "-s", "41", "-d", f"FILE='{snapshot}'"],
+                       input=script.encode(), capture_output=True, env=env)
+    if p.returncode:
+        raise RuntimeError(p.stderr[-2000:].decode())
+    outputs.append(p.stdout)
+    if gpu:
+        lines = p.stderr.decode().splitlines()
+        for label in ("FIT_ARENA 2400 ", "TALLY_ARENA 2401 "):
+            generation, = [int(line.split()[2]) for line in lines if line.startswith(label)]
+            if generation < 2:
+                raise ValueError(f"Did not exercise rollover in {label}")
+            print(label, "generation", generation)
+if outputs[0] != outputs[1]:
+    raise ValueError("CPU and GPU continuation differed")
+print(len(outputs[0]), "identical bytes")

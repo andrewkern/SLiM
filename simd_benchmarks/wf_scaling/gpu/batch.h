@@ -1,0 +1,60 @@
+// Experimental single-autosome WF benchmark. One launch per population.
+#pragma once
+#include <cstdint>
+struct Pair { int start[2], end[2]; };
+struct Entry { int position, id; float het, hom; };
+struct Batch {
+    static constexpr int maxN = 10000, maxRuns = 16, maxEntries = 2000000, maxIDs = 65536;
+    double initial[maxN];
+    Pair pairs[maxN * maxRuns];
+    int ids[maxEntries];
+    Entry entries[maxIDs];
+};
+Batch *getBatch();
+const double *runBatch(int n, int runs, int entries, int ids, int offset);
+
+struct WeightedRun { int start, length, copies; };
+struct Tally {
+    static constexpr int maxRuns = 2*Batch::maxN*Batch::maxRuns, maxEntries = 8000000;
+    WeightedRun runs[maxRuns];
+    int ids[maxEntries];
+    int counts[Batch::maxIDs];
+};
+Tally *getTally();
+void runTally(int runs, int entries, int offset, int ids);
+constexpr int arenaSize = 1 << 24;
+
+#ifndef __CUDACC__
+#include <cstdlib>
+#include <cstring>
+// Serial append-only storage. Reserve enough space for an entire batch before
+// exposing offsets. An abandoned batch invalidates even its uncommitted handles.
+struct RunArena {
+    uint32_t generation = 1;
+    int offset = 0, used = 0;
+    uint64_t hits = 0, misses = 0;
+
+    void reset() {
+        if (++generation == 0) std::abort();
+        offset = 0;
+    }
+    void begin(int capacity) {
+        if (arenaSize-offset < capacity) reset();
+        hits = misses = used = 0;
+    }
+    int append(uint64_t &handle, const int *src, int n, int *staging, int capacity) {
+        if (uint32_t(handle >> 32) == generation) {
+            ++hits;
+            return int(uint32_t(handle));
+        }
+        if (n > capacity-used) return -1;
+        ++misses;
+        int index = offset+used;
+        handle = (uint64_t(generation) << 32) | uint32_t(index);
+        if (n) std::memcpy(staging+used, src, n*sizeof(int));
+        used += n;
+        return index;
+    }
+    void commit() { offset += used; }
+};
+#endif

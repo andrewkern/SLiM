@@ -198,6 +198,10 @@ public:
 	
 	// These bits of the operation ID mechanism are public.  This state is here to optimize the class layout.
 	mutable slim_operation_id_t operation_id_ = 0;
+#ifdef SLIM_GPU_RUN_CACHE
+	// Serial CUDA benchmark only. Each handle encodes an arena generation and offset.
+	mutable uint64_t gpu_selected_ = 0, gpu_all_ = 0;
+#endif
 	
 	static inline slim_operation_id_t GetNextOperationID(void)
 	{
@@ -557,6 +561,9 @@ public:
 		// We are given a pointer to a const MutationRun, but the fact that we're freeing it means it is
 		// unused by Haplosomes, and so we can cast away the const (see comment at the header top about this).
 		MutationRun *freed_run = const_cast<MutationRun *>(p_run);
+#ifdef SLIM_GPU_RUN_CACHE
+		freed_run->gpu_selected_ = freed_run->gpu_all_ = 0;
+#endif
 		
 		freed_run->mutation_count_ = 0;						// empty the mutation buffer
 		
@@ -633,6 +640,9 @@ public:
 	}
 	
 	inline __attribute__((always_inline)) void will_modify_run(void) {
+#ifdef SLIM_GPU_RUN_CACHE
+		gpu_selected_ = gpu_all_ = 0;
+#endif
 #if SLIM_USE_NONNEUTRAL_CACHES()
 		// NONNEUTRAL CACHE INVALIDATION: The nonneutral cache is invalidated when a mutation run is modified
 		if (nonneutral_cache_)
@@ -967,10 +977,16 @@ public:
 		
 		// empty out the current buffer contents
 		nonneutral_cache_->nonneutral_count_ = 0;
+#ifdef SLIM_GPU_RUN_CACHE
+		gpu_selected_ = 0;
+#endif
 	}
 	
 	inline __attribute__((always_inline)) void zero_out_nonneutral_cache_NOALLOC(void) const
 	{
+#ifdef SLIM_GPU_RUN_CACHE
+		gpu_selected_ = 0;
+#endif
 		// This variant of zero_out_nonneutral_cache() empties an existing buffer, but does not allocate a new
 		// buffer if one does not already exist.  See cache_nonneutral_mutations_REGIME_kPureNeutral().
 		if (nonneutral_cache_)
@@ -1005,6 +1021,9 @@ public:
 		
 		// empty out the current buffer contents
 		nonneutral_cache_->nonneutral_count_ = 0;
+#ifdef SLIM_GPU_RUN_CACHE
+		gpu_selected_ = 0;
+#endif
 	}
 	
 	inline __attribute__((always_inline)) void expand_nonneutral_buffer(MutRunInternalCacheIndex inddom_cache_count) const

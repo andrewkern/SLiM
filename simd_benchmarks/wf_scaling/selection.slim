@@ -1,0 +1,29 @@
+// N diploids, BURN warm-up ticks, STEPS measured ticks.
+initialize() {
+    initializeSLiMModelType("WF");
+    initializeMutationRate(1e-8);
+    initializeRecombinationRate(1e-8);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeMutationType("m2", 0.5, "g", -0.01, 0.2);
+    initializeGenomicElementType("g1", c(m1, m2), c(0.7, 0.3));
+    initializeGenomicElement(g1, 0, 999999);
+}
+
+1 early() {
+    sim.addSubpop("p1", N);
+    community.rescheduleScriptBlock(s1, start=BURN+1, end=BURN+1);
+    community.rescheduleScriptBlock(s2, start=BURN+STEPS+1, end=BURN+STEPS+1);
+}
+
+s1 2 first() {
+    defineGlobal("startCPU", clock());
+    defineGlobal("startWall", clock("mono"));
+}
+
+s2 3 first() {
+    wall = clock("mono") - startWall;
+    cpu = clock() - startCPU;
+    catn("RESULT " + format("%.9f", wall) + " " + format("%.9f", cpu) +
+        " " + size(sim.mutations) + " " + sim.countOfMutationsOfType(m2));
+    sim.simulationFinished();
+}
