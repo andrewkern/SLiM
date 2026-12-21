@@ -3,6 +3,11 @@
 Start with the [GPU-resident WF generation loop](WF_LOOP.md) for fixed-size
 selection and recombination models. The [measurements and validation](../results/gpu_wf_loop/README.md)
 cover fresh simulations, older populations and tree recording.
+Use [the comparison harness](WF_EQUIVALENCE.md) after changes to the GPU
+build. The `--fast` preset runs 12 comparisons with one N = 1,000 binary.
+The [full results](../results/gpu_wf_fuzz/README.md) also cover
+[two migrating populations](wf_two_pop.slim), unequal sizes, and leaving
+and re-entering the resident loop.
 
 See the [GPU mutation-run reference counts and timings](../results/gpu_run_counts/README.md).
 

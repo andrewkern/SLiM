@@ -628,3 +628,9 @@ add_test(
   NAME testEidosEidos
   COMMAND ${TARGET_NAME_EIDOS} -testEidos
 )
+
+# Optional developer tools. Ordinary SLiM installations and tests do not
+# require Python, tskit, a second SLiM executable or a CUDA device.
+if(NOT CMAKE_VERSION VERSION_LESS "3.6")
+  include(simd_benchmarks/wf_scaling/gpu/equivalence.cmake)
+endif()

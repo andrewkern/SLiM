@@ -11,6 +11,7 @@ import tskit
 
 import stock_cache
 import wf_loop
+from wf_fuzz_models import benchmark_script
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("stock", type=Path)
@@ -114,20 +115,7 @@ if args.prune:
     args.trees = True
 if args.stress and (not args.record_only or args.steps < 200):
     parser.error("--stress requires --record-only and at least 200 ticks")
-setup = (Path(__file__).parents[1]/"selection.slim").read_text().split("1 early()")[0]
-setup = setup.replace('initializeSLiMModelType("WF");', '''initializeSLiMModelType("WF");
-    initializeSLiMOptions(doMutationRunExperiments=F);
-    if (RECORD) initializeTreeSeq();''')
-script = setup + f'''
-1 early() {{ sim.addSubpop("p1", N); }}
-{args.steps+1} first() {{
-    catn("END " + size(sim.mutations) + " " + sim.countOfMutationsOfType(m2));
-    catn(format("%.17g", p1.cachedFitness(NULL)));
-    catn(format("%.17g", runif(16)));
-    if (RECORD) sim.treeSeqOutput("final.trees");
-    sim.simulationFinished();
-}}
-'''
+script = benchmark_script(args.steps)
 if args.stress:
     script = script.replace("doMutationRunExperiments=F", "keepPedigrees=T, doMutationRunExperiments=F")
     script = script.replace("999999", "99").replace("1e-8", "1e-4")

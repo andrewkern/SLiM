@@ -137,3 +137,34 @@ The transition test changes maps, size, selfing, fixation policy and
 fitness scaling. It checks full population dumps across repeated exits
 and re-entry. See the [test and timing commands](../results/gpu_wf_loop/README.md)
 for larger models, saved stock runs and the standalone alias check.
+
+## Comparing with stock
+
+The [comparison guide](WF_EQUIVALENCE.md) includes the packaged command,
+the 12-case `--fast` check and the full regression suite.
+
+[fuzz_wf.py](fuzz_wf.py) compares the same model and seed on serial stock
+SLiM and a matching GPU build. By default it runs with recording off and on,
+each in normal and audit modes. It checks the population, mutation order,
+fitness, future random draws and encoded tree tables, excluding provenance.
+It saves the model, definitions and both outputs if a comparison fails.
+
+The [two-population model](wf_two_pop.slim) starts with 1,000 diploids per
+deme. In this model the build size is **per deme**. During migration the
+resident loop pauses. The ordinary CUDA fitness path can still process
+each deme of the compiled size. The `two` scenario maintains both demes.
+In `mixed` they trade sizes. In `split` the second deme splits off at tick
+24 and disappears after an admixture pulse, exercising resident re-entry.
+Pass `--steps 5000` to extend a two-population run beyond the default
+140 ticks. This leaves the split, migration and resizing schedule intact.
+
+Use the 1,000-diploid build above and a fresh output directory. A single
+case index covers both recording modes and both GPU modes.
+
+```sh
+python3 "$g/fuzz_wf.py" "$stock" "$work/small/slim_gpu" "$work/migration" \
+    --population 1000 --cpu 54 --scenario two --cases 1
+```
+
+See the [full matrix and replay commands](../results/gpu_wf_fuzz/README.md)
+for the parameter ranges, archive location and short-chromosome regression.

@@ -1,0 +1,85 @@
+// N is the size of each deme. Set SPLIT=T to start and finish with p1
+// alone and pass through a period of bidirectional gene flow.
+initialize() {
+    if (!exists("N")) defineConstant("N", 1000);
+    if (!exists("SPLIT")) defineConstant("SPLIT", F);
+    if (!exists("RECORD")) defineConstant("RECORD", F);
+    if (!exists("M12")) defineConstant("M12", 0.015);
+    if (!exists("M21")) defineConstant("M21", 0.045);
+    if (!exists("MU")) defineConstant("MU", 2e-8);
+    if (!exists("RR")) defineConstant("RR", 1e-8);
+    if (!exists("INTERVAL")) defineConstant("INTERVAL", 17);
+    initializeSLiMModelType("WF");
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    if (RECORD) initializeTreeSeq(simplificationInterval=INTERVAL);
+    initializeMutationRate(MU);
+    initializeRecombinationRate(RR);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeMutationType("m2", 0.35, "g", -0.02, 0.25);
+    initializeMutationType("m3", 0.2, "f", 0.08);
+    initializeGenomicElementType("g1", c(m1, m2, m3), c(0.7, 0.29, 0.01));
+    initializeGenomicElement(g1, 0, 999999);
+}
+
+function (void) inspectDemes(void) {
+    catn("SNAP " + community.tick);
+    sim.outputFull();
+    catn(sim.mutations.id);
+    if (size(sim.mutations))
+        catn(format("%.17g", sim.mutations.effectSizeForTrait()));
+    catn(sim.substitutions.id);
+    catn(sim.substitutions.fixationTick);
+    for (deme in sim.subpopulations) {
+        catn("DEME " + deme.id + " " + deme.individualCount + " " + sum(deme.individuals.migrant));
+        catn(sim.mutationCounts(deme));
+        catn(format("%.17g", deme.cachedFitness(NULL)));
+    }
+}
+
+1 early() {
+    sim.addSubpop("p1", N);
+    if (!SPLIT) {
+        sim.addSubpop("p2", N);
+        p1.setMigrationRates(p2, M21);
+        p2.setMigrationRates(p1, M12);
+    }
+}
+
+24 first() { inspectDemes(); }
+24 early() {
+    if (SPLIT) {
+        sim.addSubpopSplit("p2", N, p1);
+        p1.setMigrationRates(p2, M21);
+        p2.setMigrationRates(p1, M12);
+    }
+}
+
+50 first() { inspectDemes(); }
+50 early() {
+    p1.setMigrationRates(p2, M12);
+    p2.setMigrationRates(p1, M21);
+}
+
+85 early() {
+    if (SPLIT) p1.setMigrationRates(p2, 0.5);
+}
+
+86 first() { inspectDemes(); }
+86 early() {
+    if (SPLIT) {
+        p1.setMigrationRates(p2, 0.0);
+        p2.setMigrationRates(p1, 0.0);
+        p2.setSubpopulationSize(0);
+    }
+}
+
+87 first() { catn("DEMES " + size(sim.subpopulations)); }
+
+141 first() {
+    inspectDemes();
+    catn(format("%.17g", runif(64)));
+    catn(rdunif(32, max=1000003));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    catn("COMPLETE");
+    sim.simulationFinished();
+}

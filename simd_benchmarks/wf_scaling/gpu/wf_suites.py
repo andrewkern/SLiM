@@ -1,0 +1,126 @@
+"""Deterministic WF comparison plans. Safe to import without CUDA or tskit."""
+from dataclasses import dataclass
+
+from check_wf_models import short_models
+from wf_fuzz_models import Case, benchmark_script, generate, two_populations
+
+
+SIZES = (1, 7, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 257, 511,
+         512, 513, 1000, 1023, 1024, 1025, 10000, 16383, 16384, 100000)
+HISTORIES = ("two", "mixed", "split")
+SUITES = ("fast", "smoke", "standard", "full")
+
+# Short, distinct cases from the full sweep. One production-mode comparison
+# per case keeps process startup bounded. Half exercise tree recording.
+# (scenario, generator seed, case index, record)
+FAST_CASES = (
+    ("resident", 7301, 15, False),    # strong selection
+    ("resident", 51719, 1, True),     # hotspots, ancestry without mutations
+    ("resident", 51719, 35, True),    # mutation stacks
+    ("resident", 51719, 36, False),   # high crossover rate
+    ("resident", 51719, 38, False),   # forced fixations
+    ("resident", 7301, 7, False),     # individual and population fitness scaling
+    ("resident", 51719, 8, True),     # changing maps
+    ("resident", 51719, 41, False),   # resizing and selfing
+    ("resident", 7301, 26, True),     # remembered samples, frequent simplification
+    ("two", 7301, 10, True),
+    ("mixed", 7301, 6, False),
+    ("split", 7301, 13, True),
+)
+
+
+@dataclass(frozen=True)
+class Trial:
+    scenario: str
+    n: int
+    master: int
+    index: int
+    case: Case
+    padded: bool = False
+    recordings: tuple = (False, True)
+
+    @property
+    def name(self):
+        return f"{self.scenario}-n{self.n}-s{self.master}-i{self.index}-t{self.case.ticks}"
+
+    @property
+    def stock_script(self):
+        if self.padded:
+            return self.case.script.replace("doMutationRunExperiments=F", "doMutationRunExperiments=T")
+        return self.case.script
+
+    @property
+    def archive(self):
+        """Subdirectory used by the original, pre-suite stock archives."""
+        if self.scenario == "short":
+            return "fuzz-short-06e1585c"
+        if self.scenario == "benchmark":
+            return "runs"
+        if self.scenario in HISTORIES and self.case.ticks == 5000:
+            return "fuzz-long-06e1585c"
+        return "fuzz-06e1585c"
+
+    def arguments(self, record):
+        args = ["-s", str(self.case.seed), "-d", f"N={self.n}", "-d", f"RECORD={'T' if record else 'F'}"]
+        for definition in self.case.defines:
+            args.extend(["-d", definition])
+        return args
+
+    def modes(self, mode):
+        if mode != "both":
+            return (mode,)
+        # The published short-chromosome and benchmark runs were audit-only.
+        return ("audit",) if self.scenario in ("short", "benchmark") else ("fast", "audit")
+
+    def records(self, record):
+        if record is None:
+            return self.recordings
+        return (False, True) if record == "both" else (record == "on",)
+
+
+def randomized(scenario, n, master, index, steps=140, recordings=(False, True)):
+    case = (generate(master, index, n) if scenario == "resident"
+            else two_populations(master, index, n, scenario, steps))
+    return Trial(scenario, n, master, index, case, recordings=recordings)
+
+
+def suite(name):
+    """Each entry runs once per recording setting. Preserve the original seeds."""
+    if name == "fast":
+        for scenario, master, i, record in FAST_CASES:
+            yield randomized(scenario, 1000, master, i, recordings=(record,))
+        return
+    if name in ("smoke", "standard"):
+        # One binary suffices. Smoke covers dense recombination and all
+        # migration histories. Standard adds every single-deme family.
+        indices = (5,) if name == "smoke" else range(16)
+        for i in indices:
+            yield randomized("resident", 1000, 7301, i)
+        for scenario in HISTORIES:
+            for i in range(1 if name == "smoke" else 2):
+                yield randomized(scenario, 1000, 7301, i)
+        return
+    if name != "full":
+        raise ValueError(f"Unknown suite {name}")
+
+    # The initial sweep covers array, tile and sampling-table boundaries.
+    # A second set of independently generated cases revisits selected sizes.
+    first = {n: 16 for n in SIZES}
+    first.update({100: 48, 1000: 32, 10000: 24})
+    second = {33: 32, 100: 64, 1000: 48, 1025: 32}
+    for master, counts in ((7301, first), (51719, second)):
+        for n, count in counts.items():
+            for i in range(count):
+                yield randomized("resident", n, master, i)
+    for scenario in HISTORIES:
+        for n, steps, count in ((1000, 140, 16), (10000, 140, 12 if scenario == "mixed" else 8),
+                                (1000, 5000, 2)):
+            for i in range(count):
+                yield randomized(scenario, n, 7301, i, steps)
+    for n, seeds in ((100, range(631, 635)), (1000, (619,))):
+        for seed in seeds:
+            for i, (family, script, padded) in enumerate(short_models()):
+                yield Trial("short", n, seed, i, Case(family, seed, 10, 159, script), padded)
+    for n in (10000, 100000):
+        for seed in (41, 42):
+            yield Trial("benchmark", n, seed, 0, Case("benchmark", seed, 2, 5000, benchmark_script(5000)))

@@ -157,6 +157,9 @@ and recombination rate 0.12 crashed the archived **stock** executable in
 failed at N = 100 and 1,000, with recording off and on. Equivalence is
 unverified for that case. The matrix includes the 16-base version with
 both rates unchanged and the eight-base version with recombination off.
+The [follow-up tests](../gpu_wf_fuzz/README.md#short-chromosomes)
+identified the crossover error and checked the corrected GPU build
+against stock with its default mutation-run padding.
 
 ## Reproduce
 

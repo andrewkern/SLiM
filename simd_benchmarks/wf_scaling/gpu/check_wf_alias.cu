@@ -3,6 +3,7 @@
 #include <cuda_runtime.h>
 #include <cstdio>
 #include <cstdlib>
+#include <climits>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -17,6 +18,34 @@ static void check(cudaError_t status) {
     }
 }
 #include "wf_alias.cuh"
+
+// Exercise both the parallel pairing conditions and their boundaries.
+// Each vector has a separate seed so a mismatch can be replayed alone.
+static void fuzzWeights(std::vector<double> &v, unsigned long long seed) {
+    std::mt19937_64 gen(seed);
+    int offset = int(gen()%v.size());
+    int scale = int(gen()%2001)-1000;
+    int shift = int(gen()%53)+1;
+    int width = 1+int(gen()%257);
+    for (int i=0;i<int(v.size());++i) {
+        auto r = gen();
+        double u = double(r>>11)*0x1p-53;
+        double a = 0.;
+        switch (seed%10) {
+            case 0: a = std::ldexp(1.+u, int(gen()%2050)-1074); break;
+            case 1: a = i==offset ? 1. : std::ldexp(double(1+2*(r%17)), -53); break;
+            case 2: a = std::ldexp(double((r%65535)+1), -1074); break;
+            case 3: a = i==offset || r%width==0 ? 1.+u : 0.; break;
+            case 4: a = std::ldexp(1.+std::ldexp(u,-shift), scale); break;
+            case 5: a = 1.+std::ldexp(double(int(r%3)-1), -shift); break;
+            case 6: a = std::ldexp(1.+u, (i/width)%65-32); break;
+            case 7: a = i==offset ? 1. : 1.-0.03*u; break;
+            case 8: a = i==offset ? 1. : double(r%9)/8.; break;
+            case 9: a = std::ldexp(1.+u, int(2000LL*i/v.size())-1000); break;
+        }
+        v[i] = a;
+    }
+}
 
 int main(int argc,char **argv) {
     using namespace wf_alias;
@@ -66,7 +95,21 @@ int main(int argc,char **argv) {
         ++runs;
     };
     std::printf("N,case,serial,microseconds\n");
-    for (int i=1;i<argc;++i) {
+    if (argc>1 && !std::strcmp(argv[1],"--fuzz")) {
+        if (argc!=4) {
+            std::fprintf(stderr,"Usage: %s --fuzz count first_seed\n",argv[0]);
+            return 2;
+        }
+        char *end;
+        long count = std::strtol(argv[2],&end,10);
+        if (*end || count<=0 || count>INT_MAX-161) return 2;
+        unsigned long long seed = std::strtoull(argv[3],&end,10);
+        if (*end || end==argv[3] || *argv[3]=='-') return 2;
+        for (int j=0;j<count;++j) {
+            fuzzWeights(weights,seed+j);
+            compare(false);
+        }
+    } else for (int i=1;i<argc;++i) {
         auto *f = std::fopen(argv[i],"rb");
         if (!f) return 2;
         size_t n;

@@ -75,3 +75,20 @@ Compilation of SLiM from Source
 ----------------------------------
 
 You can build both SLiM and SLiMgui from sources.  This can be useful, in particular, if you wish to run a recent development version of SLiM, rather than the last released version.  See chapter 2 of the SLiM manual for more information on building from sources on various platforms.
+
+Comparing the experimental CUDA WF build with stock
+---------------------------------------------------
+
+The [WF comparison harness](simd_benchmarks/wf_scaling/gpu/WF_EQUIVALENCE.md)
+checks population state, fitness, random draws and recorded tree tables.
+Use `--fast` for 12 short cases with one N = 1,000 build, or `--suite full`
+to replay the complete matrix. The optional `wf-equivalence` CMake component
+installs the same tool as `slim-wf-compare`.
+
+```sh
+python3 simd_benchmarks/wf_scaling/gpu/fuzz_wf.py "$stock" "$gpu1000" "$out" --fast
+```
+
+Supply the serial stock executable, the 1,000-diploid GPU executable and a
+new output directory. See the [recorded validation results](simd_benchmarks/wf_scaling/results/gpu_wf_fuzz/README.md)
+for the model coverage and known limits.

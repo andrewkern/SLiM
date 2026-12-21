@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Compare CUDA Wright–Fisher simulations with an independent serial SLiM."""
+import argparse
+from collections import Counter
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+
+import stock_cache
+import wf_loop
+import wf_suites
+
+try:
+    import _tskit
+    import tskit
+    TREE_ERRORS = (OSError, ValueError, tskit.FileFormatError, tskit.LibraryError)
+except ImportError:
+    tskit = None  # Plan inspection and unrecorded runs need only the standard library.
+
+
+def tables(path):
+    # Compare metadata as encoded by SLiM, including codecs unknown to Python.
+    ts = tskit.load(path)
+    result = _tskit.TableCollection(ts.sequence_length)
+    ts._ll_tree_sequence.dump_tables(result)
+    return result
+
+
+def tree_difference(expected, actual):
+    for name in ("nodes", "edges", "sites", "mutations", "individuals", "populations", "migrations"):
+        a, b = getattr(expected, name), getattr(actual, name)
+        if not a.equals(b):
+            if a.num_rows != b.num_rows:
+                return f"{name} row count differs, stock {a.num_rows} GPU {b.num_rows}"
+            return f"{name} content differs at equal row count {a.num_rows}"
+    return "Tree sequence metadata or sequence length differs"
+
+
+def first_difference(a, b):
+    offset = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    start = max(0, offset - 35)
+    return (f"line {a.count(chr(10), 0, offset)+1} offset {offset} "
+            f"stock {a[start:offset+45]!r} GPU {b[start:offset+45]!r}")
+
+
+def counters(stderr):
+    stats = wf_loop.report(stderr)
+    counts = re.findall(r"^WF_SIMPLIFY (\d+) (\d+)$", stderr, re.M)
+    records = re.findall(r"^WF_RECORDS (\d+) ", stderr, re.M)
+    return dict(steps=stats.resident_steps, verified=stats.verified_generations,
+                ordinary_gpu_fitness=stats.seed_fitness_batches,
+                entries=stats.entries_to_loop, longest=stats.longest_residency,
+                graph=stats.longest_graph, fixed=stats.fixations, serial=stats.serial_alias,
+                resident_simplified=int(records[-1]) if records else 0,
+                gpu_simplified=int(counts[-1][0]) if counts else 0,
+                simplified=int(counts[-1][1]) if counts else 0)
+
+
+def coverage(trial, mode, record, result, stderr):
+    case = trial.case
+    steps = result["steps"]
+    if result["verified"] != (steps if mode == "audit" else 0):
+        return "Incomplete resident audit"
+    if case.family in ("two", "mixed"):
+        # Two demes preclude residency. Only demes matching the fixed N
+        # use CUDA for fitness. In mixed, one is a different size on 2..98.
+        expected = 2 * case.ticks - (97 if case.family == "mixed" else 0)
+        if steps or result["ordinary_gpu_fitness"] != expected:
+            return f"Expected {expected} CUDA fitness batches and no resident steps"
+    elif case.family == "split":
+        # The five first() observations bracket the split and removal.
+        samples = [int(x) for x in re.findall(r"^WF_LOOP (\d+) ", stderr, re.M)]
+        if (samples != [22, 22, 22, 22, 22 + case.ticks - 87] or result["entries"] != 2 or
+                result["ordinary_gpu_fitness"] != 127):
+            return f"Expected residency only before and after migration, saw {samples}"
+    elif trial.scenario == "short":
+        if steps != 156:
+            return f"Expected 156 resident generations, saw {steps}"
+    elif trial.scenario == "benchmark":
+        report = wf_loop.report(stderr)
+        if (steps != case.ticks - 1 or report.entries_to_loop != 1 or not report.graph_launches or
+                report.seed_fitness_batches + report.resident_fitness_batches != case.ticks):
+            return f"Interrupted benchmark loop {report}"
+        if record and not (result["resident_simplified"] and result["gpu_simplified"]):
+            return "Expected resident tree simplification"
+    elif not steps:
+        return "No resident steps"
+    return ""
+
+
+def invoke(args, gpu, trial, record, mode, path):
+    path.mkdir()
+    case = trial.case
+    stock = mode == "stock"
+    audit = mode == "audit"
+    env = ({k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")} if stock
+           else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth))
+    if audit and case.family in ("two", "mixed"):
+        # Compare every ordinary GPU phenotype to SLiM's CPU implementation.
+        env["SLIM_GPU_VERIFY"] = "1"
+    cmd = ["taskset", "-c", str(args.cpu), args.stock if stock else gpu, *trial.arguments(record)]
+    script = trial.stock_script if stock else case.script
+    try:
+        run, _ = stock_cache.run(args, cmd, script, env, stock=stock, cwd=path, trees=record,
+                                 timeout=args.timeout, legacy=trial.archive,
+                                 complete=lambda proc: not issue(proc, trial))
+    except subprocess.TimeoutExpired as exc:
+        run = subprocess.CompletedProcess(cmd, None, (exc.stdout or b"").decode(errors="replace"),
+                                          (exc.stderr or b"").decode(errors="replace"))
+    return run
+
+
+def issue(run, trial):
+    if run.returncode is None:
+        return "timeout"
+    if run.returncode < 0:
+        return f"signal_{-run.returncode}"
+    if run.returncode:
+        return f"exit_{run.returncode}"
+    # Preserve the exact scripts used for the published references.
+    if trial.scenario == "short":
+        if "#OUT: 160 160 A\n" not in run.stdout or len(run.stdout.rstrip().rsplit("\n", 1)[-1].split()) != 64:
+            return "incomplete"
+    elif trial.scenario == "benchmark":
+        tail = run.stdout.rstrip().rsplit("\n", 3)
+        if (len(tail) != 4 or not re.fullmatch(r"END \d+ \d+", tail[-3]) or
+                len(tail[-2].split()) != trial.n or len(tail[-1].split()) != 16):
+            return "incomplete"
+    elif run.stdout.rstrip().rsplit("\n", 1)[-1] != "COMPLETE":
+        return "incomplete"
+    return ""
+
+
+def save_failure(path, root, trial, runs, row, detail):
+    case = trial.case
+    dest = root / "failures" / f"{trial.name}-r{row['record']}-{row['mode']}"
+    dest.mkdir(parents=True)
+    (dest / "model.slim").write_text(case.script)
+    if trial.padded:
+        (dest / "stock.slim").write_text(trial.stock_script)
+    info = dict(row, defines=case.defines, arguments=trial.arguments(row["record"]), detail=detail)
+    (dest / "failure.json").write_text(json.dumps(info, indent=2) + "\n")
+    for mode, run in runs.items():
+        (dest / f"{mode}.stdout").write_text(run.stdout)
+        (dest / f"{mode}.stderr").write_text(run.stderr)
+        tree = path / mode / "final.trees"
+        if tree.is_file():
+            shutil.copyfile(tree, dest / f"{mode}.trees")
+    print(dest, row["result"], detail[:240], flush=True)
+
+
+def compare(args, gpu, trial, record, directory):
+    case = trial.case
+    row = dict(N=trial.n, case=trial.index, family=case.family, seed=case.seed, record=int(record),
+               depth=case.depth, ticks=case.ticks, mode="stock", master=trial.master,
+               scenario=trial.scenario, case_id=trial.name, stock_padding=int(trial.padded))
+    try:
+        ref = invoke(args, gpu, trial, record, "stock", directory / "stock")
+    except (OSError, ValueError) as exc:
+        # An inaccessible reference or corrupted archive is a setup error.
+        # Report the specific case and stop before starting more processes.
+        row["result"] = "stock_error"
+        save_failure(directory, args.out, trial, {}, row, str(exc))
+        yield row
+        return
+    failed = issue(ref, trial)
+    if failed:
+        row["result"] = "stock_" + failed
+        save_failure(directory, args.out, trial, {"stock": ref}, row, ref.stderr[-600:])
+        yield row
+        return
+    if record:
+        try:
+            expected = tables(directory / "stock/final.trees")
+        except TREE_ERRORS as exc:
+            row["result"] = "stock_invalid_trees"
+            save_failure(directory, args.out, trial, {"stock": ref}, row, str(exc))
+            yield row
+            return
+    row["stdout_sha256"] = hashlib.sha256(ref.stdout.encode()).hexdigest()
+    for mode in trial.modes(args.mode):
+        run = invoke(args, gpu, trial, record, mode, directory / mode)
+        result = dict(row, mode=mode)
+        failed = issue(run, trial)
+        detail = run.stderr[-600:]
+        if failed:
+            failed = "gpu_" + failed
+        else:
+            try:
+                result.update(counters(run.stderr))
+            except (TypeError, ValueError) as exc:
+                failed, detail = "missing_report", str(exc)
+            if ref.stdout != run.stdout:
+                failed, detail = "stdout", first_difference(ref.stdout, run.stdout)
+            elif record:
+                try:
+                    actual = tables(directory / mode / "final.trees")
+                    if not expected.equals(actual, ignore_provenance=True):
+                        failed, detail = "trees", tree_difference(expected, actual)
+                except TREE_ERRORS as exc:
+                    failed, detail = "invalid_trees", str(exc)
+            if not failed:
+                problem = coverage(trial, mode, record, result, run.stderr)
+                if problem:
+                    failed, detail = "coverage", problem
+        result["result"] = failed or "ok"
+        if failed:
+            save_failure(directory, args.out, trial, {"stock": ref, mode: run}, result, detail)
+        yield result
+
+
+def select_trials(parser, args):
+    if args.population is not None:
+        if len(set(args.population)) != len(args.population) or not all(1 <= n <= 100000 for n in args.population):
+            parser.error("Population sizes must be distinct and between 1 and 100000")
+    if args.suite:
+        if any(value is not None for value in (args.seed, args.start, args.cases, args.scenario, args.steps)):
+            parser.error("Use --population or --only to filter a fixed suite. Omit --suite for custom models.")
+        trials = list(wf_suites.suite(args.suite))
+        if args.population:
+            missing = set(args.population) - {trial.n for trial in trials}
+            if missing:
+                parser.error(f"Sizes absent from {args.suite}: {sorted(missing)}")
+            trials = [trial for trial in trials if trial.n in args.population]
+        if args.only:
+            trials = [trial for trial in trials if trial.name == args.only]
+            if not trials:
+                parser.error(f"No matching case in this selection: {args.only}")
+        return trials
+
+    if args.only:
+        parser.error("Use --only with a named suite")
+    args.scenario = args.scenario or "resident"
+    if args.population is None:
+        args.population = [100 if args.scenario == "resident" else 1000]
+    if args.scenario == "resident" and args.steps is not None:
+        parser.error("The resident generator chooses a duration for each model")
+    if args.steps is None:
+        args.steps = 140
+    elif args.steps < 99:
+        parser.error("Two-population models need at least 99 ticks to complete the demographic events")
+    args.seed = 7301 if args.seed is None else args.seed
+    args.start = 0 if args.start is None else args.start
+    args.cases = 16 if args.cases is None else args.cases
+    if args.cases < 1 or args.start < 0:
+        parser.error("Use a positive case count and nonnegative start")
+    return [wf_suites.randomized(args.scenario, n, args.seed, i, args.steps)
+            for i in range(args.start, args.start + args.cases) for n in args.population]
+
+
+def main(argv=None):
+    start_time = time.perf_counter()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stock", type=Path, nargs="?", help="serial stock executable")
+    parser.add_argument("gpu", type=Path, nargs="?", help="directory with <N>/slim_gpu builds or one executable")
+    parser.add_argument("out", type=Path, nargs="?", help="new directory for results and failure artifacts")
+    preset = parser.add_mutually_exclusive_group()
+    preset.add_argument("--suite", choices=wf_suites.SUITES, help="replay a fixed comparison plan")
+    preset.add_argument("--fast", dest="suite", action="store_const", const="fast",
+                        help="12 diverse short comparisons at N=1000, equivalent to --suite fast")
+    preview = parser.add_mutually_exclusive_group()
+    preview.add_argument("--list", action="store_true", help="show the plan without running SLiM or requiring binaries")
+    preview.add_argument("--list-sizes", action="store_true", help="print just the required GPU build sizes")
+    parser.add_argument("--only", metavar="CASE_ID", help="select a named suite case from results.csv")
+    parser.add_argument("--population", type=int, nargs="+", help="diploids per deme or size filter for --suite")
+    parser.add_argument("--cpu", type=int, help="CPU for both binaries (default first available)")
+    parser.add_argument("--mode", choices=["both", "fast", "audit"],
+                        help="GPU execution mode, fast disables internal audits without reducing the model set")
+    parser.add_argument("--record", choices=["both", "off", "on"],
+                        help="override the recording settings in the plan")
+    parser.add_argument("--timeout", type=int, help="seconds per process (default 120, full suite 1800)")
+    custom = parser.add_argument_group("custom models without --suite")
+    custom.add_argument("--seed", type=int, help="generator seed (default 7301)")
+    custom.add_argument("--start", type=int, help="first case index (default 0)")
+    custom.add_argument("--cases", type=int, help="case count per population (default 16)")
+    custom.add_argument("--scenario", choices=("resident", *wf_suites.HISTORIES),
+                        help="one deme (default), equal or changing deme sizes, or split and rejoin")
+    custom.add_argument("--steps", type=int, help="duration of two-population models in ticks (default 140)")
+    stock_cache.add_options(parser, incremental=True)
+    args = parser.parse_args(argv)
+    trials = select_trials(parser, args)
+    populations = sorted({trial.n for trial in trials})
+    if args.list_sizes:
+        print(*populations)
+        return 0
+    if args.mode is None:
+        args.mode = "fast" if args.suite == "fast" else "both"
+    plan = Counter()
+    references = 0
+    recorded = 0
+    for trial in trials:
+        records = trial.records(args.record)
+        modes = trial.modes(args.mode)
+        references += len(records)
+        recorded += sum(records) * len(modes)
+        plan["padded" if trial.padded else "same_settings"] += len(records) * len(modes)
+    planned = dict(stock_runs=references, same_settings=plan["same_settings"],
+                   padded=plan["padded"], recorded_comparisons=recorded)
+    print("Population sizes", *populations)
+    print("Planned", planned, flush=True)
+    if args.list:
+        print("Models", dict(Counter(trial.case.family for trial in trials)))
+        print("case_id family record mode")
+        try:
+            for trial in trials:
+                recordings = ",".join("on" if r else "off" for r in trial.records(args.record))
+                print(trial.name, trial.case.family, recordings, ",".join(trial.modes(args.mode)))
+        except BrokenPipeError:
+            return 0  # A reader such as head finished early.
+        return 0
+
+    if not (args.stock and args.gpu and args.out):
+        parser.error("Supply STOCK GPU OUT, or use --list to inspect the plan")
+    if recorded and tskit is None:
+        parser.error("Install Python tskit to compare tree tables, or use --record off")
+    if not hasattr(os, "sched_getaffinity") or not shutil.which("taskset"):
+        parser.error("Running simulations requires Linux with taskset")
+    available = os.sched_getaffinity(0)
+    if args.cpu is None:
+        args.cpu = min(available)
+    if args.cpu not in available:
+        parser.error("CPU unavailable to this process")
+    if args.timeout is None:
+        args.timeout = 1800 if args.suite == "full" else 120
+    if args.timeout < 1:
+        parser.error("Use a positive timeout")
+    if args.gpu.is_file() and len(populations) != 1:
+        parser.error("Multiple sizes require a directory of builds")
+    args.stock = args.stock.resolve()
+    builds = {n: (args.gpu / str(n) / "slim_gpu" if args.gpu.is_dir() else args.gpu).resolve()
+              for n in populations}
+    for path in [args.stock, *builds.values()]:
+        if not path.is_file() or not os.access(path, os.X_OK):
+            parser.error(f"Missing executable {path}")
+    metadata = dict(vars(args), population=populations, gpu_device=os.environ.get("CUDA_VISIBLE_DEVICES"),
+                    stock_sha256=stock_cache.digest(args.stock), tskit_version=getattr(tskit, "__version__", None),
+                    gpu_sha256={n: stock_cache.digest(path) for n, path in builds.items()}, planned=planned)
+    if metadata["stock_sha256"] in metadata["gpu_sha256"].values():
+        parser.error("Use an independent serial stock binary as the reference")
+    if args.out.exists():
+        parser.error(f"Choose a new output directory, {args.out} exists")
+    args.out.mkdir(parents=True)
+    print("Results", args.out.resolve(), flush=True)
+    (args.out / "config.json").write_text(json.dumps(metadata, indent=2, default=str) + "\n")
+    fields = ("case_id master scenario N case family seed record depth ticks mode result stock_padding "
+              "steps verified entries longest graph fixed serial resident_simplified gpu_simplified "
+              "simplified stdout_sha256 ordinary_gpu_fitness").split()
+    counts = Counter()
+    passed = Counter()
+    with (args.out / "results.csv").open("w", newline="") as out:
+        writer = csv.DictWriter(out, fields, lineterminator="\n")
+        writer.writeheader()
+        for i, trial in enumerate(trials, 1):
+            for record in trial.records(args.record):
+                with tempfile.TemporaryDirectory() as tmp:
+                    for row in compare(args, builds[trial.n], trial, record, Path(tmp)):
+                        counts[row["result"]] += 1
+                        if row["result"] == "ok":
+                            passed["padded" if trial.padded else "same_settings"] += 1
+                        writer.writerow(row)
+                        out.flush()
+                if counts["stock_error"]:
+                    break
+            if counts["stock_error"]:
+                break
+            if i % 8 == 0:
+                print(f"Through model {i}/{len(trials)}", dict(counts), flush=True)
+    success = counts["ok"] == sum(plan.values()) and set(counts) == {"ok"}
+    summary = dict(success=success, planned=planned, passed=dict(passed), results=dict(counts),
+                   elapsed_s=round(time.perf_counter() - start_time, 3))
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print("Final", summary)
+    return int(not success)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
