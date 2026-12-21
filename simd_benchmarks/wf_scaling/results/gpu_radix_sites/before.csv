@@ -1,0 +1,5 @@
+N,generations,record,seed,order,build,wall_s,mutations,selected,fitness_batches,tally_batches,parent_batches,early_batches,nodes,edges,trees,gpu_simplifications,simplifications,stock_source
+100000,5000,1,41,1,gpu,68.345298,28988,7269,5000,4801,4900,4900,388906,477422,30145,243,243,archive
+100000,5000,1,41,2,stock,874.291858,28988,7269,0,0,0,0,388906,477422,30145,,,archive
+100000,5000,1,42,1,gpu,74.408145,29485,7554,5000,4801,4900,4900,389291,479546,30614,243,243,archive
+100000,5000,1,42,2,stock,923.658772,29485,7554,0,0,0,0,389291,479546,30614,,,archive

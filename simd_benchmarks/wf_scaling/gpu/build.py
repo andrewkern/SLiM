@@ -204,6 +204,18 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
         return 0;
     }
     """ + src[pos:]
+    # Defer site ordering until CUDA has mapped mutations to descendants.
+    start = src.index("void Species::_SimplifyTreeSequence(")
+    pos = src.index("// sort the table collection", start)
+    src = src[:pos] + '#include "wf_sites.inc"\n    ' + src[pos:]
+    pos = src.index("ret = tsk_table_sorter_run(&sorter, NULL);", start)
+    src = src[:pos] + """
+            tsk_bookmark_t skip{};
+            skip.sites = tsinfo.tables_.sites.num_rows;
+            skip.mutations = tsinfo.tables_.mutations.num_rows;
+            ret = tsk_table_sorter_run(&sorter, deferSites ? &skip : nullptr);""" + src[src.index(";",pos)+1:]
+    pos = src.index("{", src.index("// remove redundant sites we added", start))
+    src = src[:pos] + "if (!deferSites) " + src[pos:]
     pos = src.index("// remove redundant sites we added", src.index("void Species::_SimplifyTreeSequence("))
     src = src[:pos] + '#include "tree_prune.inc"\n    ' + src[pos:]
     pos = src.index("int ret = tsk_table_collection_simplify(", src.index("void Species::_SimplifyTreeSequence("))

@@ -44,8 +44,13 @@ counts are exact.
   labels, retains coalescences, samples, input roots and requested unary
   individuals, remaps mutations and squashes adjacent edges. Input roots
   preserve tskit's separate edge-flush boundary.
-* The CPU schedules levels, filters variable-length site and mutation
-  columns with tskit and performs SLiM's shared node and individual table
+* With buffered recording, [eligible sites](wf_sites.inc) can skip the
+  initial tskit sort and deduplication. After mapping mutations, the
+  GPU performs a stable radix sort on integer positions, putting lost
+  mutations last. The [host writer](wf_emit_sites.inc) restores tskit's
+  order within each original site, merges equal positions and emits
+  surviving states. See the [100k results](../results/gpu_radix_sites/README.md).
+* The CPU schedules levels and performs SLiM's shared node and individual table
   updates. It also runs file output and provenance handling. The GPU
   replaces the ancestry merge inside the simplification call.
 * The [table adapter](wf_tables.inc) accepts integer coordinates, one

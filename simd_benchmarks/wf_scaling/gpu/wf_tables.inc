@@ -27,9 +27,10 @@ auto tryWF = [&]() -> bool {
         if (int(pos) != pos) return false;
         mapped[i] = {mutations.node[i],int(pos)};
     }
+    std::vector<int> siteOrder(deferSites ? mapped.size() : 0);
     int size = 0;
     if (!simplifyWF(nodes.num_rows, int(tables.sequence_length), mode.data(), rows.size(),
-                    rows.data(), size, mapped.size(), mapped.data())) return false;
+                    rows.data(), size, mapped.size(), mapped.data(), deferSites ? siteOrder.data() : nullptr)) return false;
 
     for (int i=0; i<size; ++i) {
         auto e = rows[i];
@@ -40,7 +41,9 @@ auto tryWF = [&]() -> bool {
     }
     int err = tsk_edge_table_truncate(&edges, size);
     if (err < 0) handle_error("tsk_edge_table_truncate", err);
-    if (sites.num_rows) {
+    if (deferSites) {
+#include "wf_emit_sites.inc"
+    } else if (sites.num_rows) {
         std::vector<tsk_bool_t> keepSite(sites.num_rows), keepMut(mutations.num_rows);
         std::vector<tsk_id_t> siteMap(sites.num_rows);
         for (size_t i=0; i<mapped.size(); ++i) {
@@ -69,6 +72,7 @@ if (std::getenv("SLIM_GPU_SIMPLIFY")) {
     if (audit) {
         int err = tsk_table_collection_copy(&tables, &reference, 0);
         if (err < 0) handle_error("tsk_table_collection_copy",err);
+        if (deferSites) normalizeSites(reference);
         err = tsk_table_collection_simplify(&reference, samples.data(), samples.size(), flags, nullptr);
         if (err < 0) handle_error("reference simplification",err);
     }
@@ -82,4 +86,5 @@ if (std::getenv("SLIM_GPU_SIMPLIFY")) {
     accelerated += done;
     std::cerr << "WF_SIMPLIFY " << accelerated << " " << ++calls << std::endl;
     if (done) return 0;
+    if (deferSites) normalizeSites(tables);
 }

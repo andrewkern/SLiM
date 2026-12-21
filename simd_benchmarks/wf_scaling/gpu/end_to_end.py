@@ -34,12 +34,19 @@ parser.add_argument("--window-stress", action="store_true", help="stress buffere
 parser.add_argument("--tree-timing", action="store_true", help="report nested tree stage times in seconds")
 parser.add_argument("--scalar-states", action="store_true", help="use the original per-event derived-state recorder for comparison")
 parser.add_argument("--require-deep-stack", action="store_true", help="require at least one GPU edit with multiple inherited alleles at its site")
+sites = parser.add_mutually_exclusive_group()
+sites.add_argument("--stock-sites", action="store_true", help="use tskit site sorting and deduplication as a control")
+sites.add_argument("--require-radix-sites", action="store_true", help="verify that at least one simplification used CUDA site sorting")
 stock_cache.add_options(parser)
 args = parser.parse_args()
 if args.require_deep_stack and (not args.window_stress or args.scalar_states or args.ancestry_only):
     parser.error("--require-deep-stack needs --window-stress with batched mutation recording")
 if args.window_stress:
     args.window = args.stress = True
+if args.require_radix_sites:
+    if not args.window or args.ancestry_only:
+        parser.error("--require-radix-sites needs --window with mutation recording")
+    args.tree_timing = True
 if args.require_full_fitness and (args.steps < 100 or args.steps % 100):
     parser.error("--require-full-fitness needs a positive multiple of 100 ticks for batch markers")
 if args.check_trees or args.window:
@@ -113,6 +120,8 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                     env.update({"SLIM_GPU"+flag:"1" for flag in flags})
                     if args.tree_timing or args.window_stress:
                         env["SLIM_GPU_TREE_TIMING"] = "1"
+                    if args.stock_sites:
+                        env["SLIM_GPU_STOCK_SITES"] = "1"
                     if args.scalar_states:
                         env["SLIM_GPU_SCALAR_STATES"] = "1"
                     if args.window:
@@ -146,6 +155,8 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                         totals[stage] = totals.get(stage, 0) + float(seconds)
                     for stage, seconds in totals.items():
                         print("TREE_TIME", seed, int(record), stage, f"{seconds:.6f}", flush=True)
+                    if record and args.require_radix_sites and "site_emit" not in totals:
+                        raise ValueError("No CUDA site sorts during simplification")
                     # Total mutation rows, single and deeper inherited stacks, CPU fallback rows.
                     states = re.findall(r"^STATE_ROWS (\d+) (\d+) (\d+) (\d+)$", result.stderr, re.M)
                     if states:

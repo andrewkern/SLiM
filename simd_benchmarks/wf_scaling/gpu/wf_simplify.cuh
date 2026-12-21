@@ -134,6 +134,15 @@ __global__ void wfMapMutations(WFWork w, int count, int length) {
     }
 }
 
+// The input follows original site ID order. A stable position sort
+// preserves tskit's ordering among distinct sites with equal positions.
+__global__ void wfSiteKeys(const WFMutation *mapped, int *order, uint64_t *keys, int n) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= n) return;
+    order[i] = i;
+    keys[i] = mapped[i].node < 0 ? UINT32_MAX : uint32_t(mapped[i].position);
+}
+
 __global__ void wfSortKeys(WFWork w, int *order, uint64_t *keys, int n, int pass) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i >= n) return;
@@ -170,7 +179,7 @@ __global__ void wfSquash(WFWork w, const int *order, int n) {
 }
 
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
-                int &output, int mutations, WFMutation *sites) {
+                int &output, int mutations, WFMutation *sites, int *siteOrder) {
     // Edges arrive sorted by parent time. Count dependency levels in a
     // single pass, including cross-generation links from prior simplification.
     std::vector<int> level(n), order, offsets(2);
@@ -211,7 +220,7 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
     output = sizes[0];
     if (sizes[2] || !output) return false;
     auto &sort = edgeWorkspace();
-    sort.reserve(output);
+    sort.reserve(siteOrder ? std::max(output,mutations) : output);
     int *ids = sort.a, *next = sort.b;
     for (int pass=0; pass<2; ++pass) {
         wfSortKeys<<<(output+255)/256,256>>>(w,ids,sort.keys,output,pass);
@@ -225,6 +234,14 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
     check(cub::DeviceSelect::If(storage.scratch,bytes,w.edges,w.result,w.sizes,output,KeepEdge{}));
     check(cudaMemcpy(&output,w.sizes,sizeof(int),cudaMemcpyDeviceToHost));
     if (output > count) return false;
+    if (siteOrder) {
+        wfSiteKeys<<<(mutations+255)/256,256>>>(w.mut,sort.a,sort.keys,mutations);
+        check(cudaGetLastError());
+        size_t temp = sort.bytes;
+        check(cub::DeviceRadixSort::SortPairs(sort.scratch,temp,sort.keys,sort.sorted,
+                                              sort.a,sort.b,mutations,0,32));
+        check(cudaMemcpy(siteOrder,sort.b,mutations*sizeof(int),cudaMemcpyDeviceToHost));
+    }
     check(cudaMemcpy(edges,w.result,output*sizeof(WFEdge),cudaMemcpyDeviceToHost));
     if (mutations) check(cudaMemcpy(sites,w.mut,mutations*sizeof(WFMutation),cudaMemcpyDeviceToHost));
     return true;
