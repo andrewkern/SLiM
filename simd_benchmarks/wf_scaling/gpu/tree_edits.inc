@@ -8,29 +8,13 @@ if (recordTrees && ++stamp == 0) {
     std::memset(seenPosition, 0, sizeof(seenPosition));
     ++stamp;
 }
-auto &window = treeWindow();
-const bool bufferedTrees = recordTrees && residentEdits && !species_.PedigreesEnabledByUser() &&
-    std::getenv("SLIM_GPU_WINDOW") && std::getenv("SLIM_GPU_SIMPLIFY");
-if (!bufferedTrees || window.rows.size()==windowGenerations) window.flush();
-treeRequest().window = bufferedTrees;
-if (bufferedTrees && window.rows.empty()) {
-    window.end = int(chr.last_position_)+1;
-    window.bases.resize(Batch::maxN);
-    window.basePids.resize(Batch::maxN);
-    for (int i=0;i<Batch::maxN;++i) {
-        auto *p = source_subpop.parent_individuals_[i];
-        window.bases[i] = p->TskitNodeIdBase();
-        window.basePids[i] = p->PedigreeID();
-    }
-}
+#include "window_begin.inc"
 static int treeCuts[Inheritance::size];
 static WindowCut sparseCuts[Inheritance::size];
 int cutCount = 0;
 tsk_size_t edgeStart = 0;
 if (recordTrees) {
     if (!bufferedTrees) std::fill_n(treeCuts, Inheritance::size, -1);
-    treeRequest().children = p_subpop.child_individuals_.data();
-    species_.SetCurrentNewIndividual(p_subpop.child_individuals_[0]);
     edgeStart = static_cast<tsk_edge_table_t *>(treeRequest().edges)->num_rows;
 }
 const bool batchStates = bufferedTrees && species_.RecordingTreeSequenceMutations() &&

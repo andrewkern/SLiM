@@ -2,7 +2,7 @@ if (request.window) {
     auto &w = treeWindow();
     auto &tables = treeseq_[0].tables_;
     if (w.rows.empty()) {
-        w.first = shared_node_table.num_rows;
+        w.first = wfRecords().active() ? wfRecords().nodes : shared_node_table.num_rows;
         w.firstMutation = tables.mutations.num_rows;
         w.write = [this](bool simplify) {
 #include "window_write.inc"

@@ -1,7 +1,13 @@
+view.countedPool = view.weightedPool = 0;
 if (editCount) {
     auto &raw = tallyArena();
     int base = residentEdits && outputSize <= arenaCapacity()-raw.offset ? raw.offset : -1;
     buildGametes(editCount, outputSize, base, audit, plan.tick & 1, batchStates, deviceInputs);
+    static const bool hostCounts = std::getenv("SLIM_GPU_HOST_COUNTS") != nullptr;
+    if (deviceInputs && !hostCounts) {
+        const auto &pool = chr.ChromosomeMutationRunContextForThread(0).in_use_pool_;
+        if (queueRunCounts(pool.data(),pool.size(),plan.tick & 1)) view.countedPool = int(pool.size());
+    }
     if (base >= 0) {
         int used = deviceInputs ? edits->used : outputSize;
         raw.offset += used;

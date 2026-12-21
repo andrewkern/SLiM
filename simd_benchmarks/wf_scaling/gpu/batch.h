@@ -1,6 +1,7 @@
 // Experimental single-autosome WF benchmark. One launch per population.
 #pragma once
 #include <cstdint>
+#include <cstddef>
 struct Pair { int start[2], end[2]; };
 struct Entry { int position, id; float het, hom; };
 struct Range { int start, length; };
@@ -49,7 +50,9 @@ struct Tally {
 };
 Tally *getTally();
 void finishTally();
-void runTally(int runs, int entries, int offset, int ids);
+void runTally(int runs, int entries, int offset, int ids, int inherited);
+bool queueRunCounts(const void *pool, size_t size, int map);
+const int *inheritedCounts(const void *pool, int n);
 // Leave the original arenas unchanged for the other benchmark modes.
 // Reserve enough space for a typical 100-tick interval between deduplication.
 #include <cstdlib>
@@ -116,7 +119,9 @@ struct FlatGeneration {
     const double *fitness = nullptr;
     int previousCount = 0;
     bool pending = false;
+    int countedPool = 0, weightedPool = 0;
     void flush() {
+        countedPool = weightedPool = 0;
         if (pending) { finishFitness(); pending = false; }
         if (runs) restore(individuals, runs);
         runs = nullptr;
@@ -148,7 +153,6 @@ inline bool mapEnabled() {
 #endif
 
 // Keep GSL thresholds and uniforms at double precision.
-#include <cstddef>
 struct ParentSeed { uint64_t low, high; };
 struct ParentDraws {
     union {
@@ -305,13 +309,15 @@ const WindowLink *compactWindow(int generations, bool simplify, int first,
 #ifndef __CUDACC__
 #include <vector>
 #include <functional>
+#endif
+#include "wf_records.h"
+#ifndef __CUDACC__
 // Only the most recent fixed-size cohort is externally observable. Scripts
 // and departures from the eligible WF loop flush all pending generations.
 // Only a scheduled simplification can request lossy compaction.
 struct TreeWindow {
     static constexpr int n = Inheritance::size;
-    struct Generation { double time; int64_t pid; int pop; uint8_t vacant[2]; };
-    std::vector<Generation> rows;
+    std::vector<WFGeneration> rows;
     // Extra intervals use a relative strand in parent and a virtual
     // node offset in child. They are ordered by child, then coordinate.
     std::vector<WFEdge> extra;
@@ -323,8 +329,12 @@ struct TreeWindow {
     int parent(int i) const { return rows.size()==1 ? bases[i] : base()-n+2*i; }
     std::function<void(bool)> write;
     void flush(bool simplify=false) {
+        wfRecords().flush();
         if (rows.empty()) return;
         write(simplify);
+        clear();
+    }
+    void clear() {
         rows.clear();
         extra.clear();
         edgeCount = 0;
@@ -334,3 +344,5 @@ struct TreeWindow {
 };
 inline TreeWindow &treeWindow() { static TreeWindow window; return window; }
 #endif
+
+#include "wf_loop.h"

@@ -156,12 +156,17 @@ if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
     start = src.index("bool Community::_RunOneTickWF(void)")
     for stage in ("first", "early", "late"):
         pos = src.index(f"for (SLiMEidosBlock *script_block : {stage}_blocks)", start)
-        src = src[:pos] + f"if (!{stage}_blocks.empty()) {{ treeWindow().flush(); inheritance().invalidate(); }}\n        " + src[pos:]
+        src = src[:pos] + f"if (!{stage}_blocks.empty()) {{ generationLoop().flush(); treeWindow().flush(); inheritance().invalidate(); }}\n        " + src[pos:]
+    pos = src.index("for (SLiMEidosBlock *script_block : first_blocks)",start)
+    src = src[:pos] + "if (loopRequested() && !first_blocks.empty()) generationLoop().report();\n        " + src[pos:]
     # Restore before falling back to a normal tick if fitness skipped a batch.
     pos = src.index("cycle_stage_ = SLiMCycleStage::kWFStage2", start)
     src = src[:pos] + """
-        if (inheritance().tick != tick_-1 || !parentState().table)
+        generationLoop().allowed = log_file_registry_.empty();
+        if (!generationLoop().allowed || inheritance().tick != tick_-1 || !parentState().table) {
+            generationLoop().flush();
             flatGeneration().flush();
+        }
         """ + src[pos:]
     (out / "community.cpp").write_text('#include "batch.h"\n#include <chrono>\n' + src)
     replace_object("community")
@@ -180,10 +185,18 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
         pos = src.index("{", src.index("void Species::"+method+"("))+1
         src = src[:pos] + f'\n    TreeClock treeClock("{tag}");\n' + src[pos:]
     pos = src.index("{", src.index("void Species::SimplifyAllTreeSequences("))+1
-    src = src[:pos] + "\n    treeWindow().flush(true);\n" + src[pos:]
+    src = src[:pos] + '\n    generationLoop().drain();\n#include "wf_record.inc"\n    treeWindow().flush(true);\n' + src[pos:]
+    pos = src.index("population_.UniqueMutationRuns();", src.index("void Species::MaintainMutationRegistry("))
+    src = src[:pos] + "if (!generationLoop().active) " + src[pos:]
+    pos = src.index("RecalculateOptimizationFlags(/* p_sweep_registry */ true);",src.index("void Species::PrepareForCycle("))
+    src = src[:pos] + "generationLoop().drain();\n        " + src[pos:]
     # Include deferred rows in the adaptive simplification schedule.
     pos = src.index("uint64_t old_table_size = 0;", src.index("void Species::CheckAutoSimplification("))
-    src = src[:pos] + "uint64_t old_table_size = treeWindow().rows.size()*TreeWindow::n + treeWindow().edgeCount;" + src[src.index(";",pos)+1:]
+    src = src[:pos] + "generationLoop().drain();\n            uint64_t old_table_size = treeWindow().rows.size()*TreeWindow::n + treeWindow().edgeCount;" + src[src.index(";",pos)+1:]
+    for phase in ("old", "new"):
+        for table in ("nodes", "edges"):
+            term = f"{phase}_table_size += (uint64_t)tsinfo.tables_.{table}.num_rows;"
+            src = src.replace(term, f"{phase}_table_size += wfRecords().active() ? wfRecords().{table} : (uint64_t)tsinfo.tables_.{table}.num_rows;")
     # Pending mutation rows use virtual node IDs until the next flush.
     pos = src.index("if (time < tsinfo0.tables_.nodes.time[haplosomeTSKID])", src.index("void Species::RecordNewDerivedState("))
     src = src[:pos] + """
@@ -222,7 +235,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     pos = src.index("int ret = tsk_table_collection_simplify(", src.index("void Species::_SimplifyTreeSequence("))
     src = src[:pos] + '#include "tree_simplify.inc"\n' + src[src.index(";", pos)+1:]
     pos = src.index("{", src.index("void Species::CrosscheckTreeSeqIntegrity("))+1
-    src = src[:pos] + "\n    treeWindow().flush(); inheritance().invalidate();\n" + src[pos:]
+    src = src[:pos] + "\n    generationLoop().flush(); treeWindow().flush(); inheritance().invalidate();\n" + src[pos:]
     (out / "species.cpp").write_text(src)
     replace_object("species")
     src = (root / "core/population.cpp").read_text()
@@ -238,7 +251,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
             &source_subpop == &p_subpop && base_child_count == 0 &&
             migrants_to_generate == Batch::maxN && subpops_.size() == 1;
 #include "parents.inc"
-""" + "{ treeWindow().flush(); flatGeneration().flush();\n" + src[pos:end] + "} plan.active = false;\n" + src[end:]
+""" + "{ generationLoop().flush(); treeWindow().flush(); flatGeneration().flush();\n" + src[pos:end] + "} plan.active = false;\n" + src[end:]
     start = src.index("void Population::HaplosomeCrossed(")
     # The event path supplies an already oriented pair and the joint counts.
     pos = src.index("if (Eidos_RandomBool(", start)
@@ -258,12 +271,47 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
             inheritance().record(source);
         }
         """ + src[pos:]
-    for marker in ("// We remove fixed mutations from each MutationRun just once",
-                   "void Population::UniqueMutationRuns(void)"):
-        pos = src.index(marker)
-        if marker.startswith("void"):
-            pos = src.index("{", pos)+1
-        src = src[:pos] + "\n    inheritance().invalidate();\n" + src[pos:]
+    pos = src.index("{", src.index("void Population::UniqueMutationRuns(void)"))+1
+    src = src[:pos] + "\n    generationLoop().flush(); inheritance().invalidate();\n" + src[pos:]
+    # Retire complete groups with SLiM's original swap/pop ordering and
+    # retained-mutation bookkeeping. Fixed IDs are purged by device GC.
+    start = src.index("void Population::RemoveAllFixedMutations(")
+    pos = src.index("for (int registry_index",start)
+    src = src[:pos] + "WFRemoved removed{generationLoop().removed};\n        " + src[pos:]
+    pos = src.index("MutationIndex mutation_index = registry[registry_index];",start)
+    src = src[:pos] + """
+            if (removed.mask) {
+                registry_index = removed.next(registry_size);
+                if (registry_index>=registry_size) break;
+            }
+            """ + src[pos:]
+    pos = src.index("*(refcount_block_ptr + mutation_index);",start)
+    src = src[:pos] + "generationLoop().retiring ? generationLoop().reference(mutation_index) : " + src[pos:]
+    pos = src.index("// We remove fixed mutations from each MutationRun just once",start)
+    end = src.index("slim_tick_t tick = community_.Tick();",pos)
+    src = src[:pos] + "if (!generationLoop().retiring) {\n    inheritance().invalidate();\n" + src[pos:end] + """
+        }
+        slim_tick_t tick = generationLoop().retiring ? generationLoop().tick : community_.Tick();
+        """ + src[src.index(";",end)+1:]
+    pos = src.index("{",src.index("void Population::MaintainMutationRegistry("))+1
+    src = src[:pos] + """
+    if (generationLoop().active) {
+        auto *chr = species_.Chromosomes()[0];
+        chr->total_haplosome_count_ = chr->tallied_haplosome_count_ = Inheritance::size;
+        InvalidateMutationReferencesCache();
+        if (generationLoop().pending==wfDepth) generationLoop().drain();
+        return;
+    }
+    """ + src[pos:]
+    pos = src.index("{",src.index("void Population::RecalculateFitness("))+1
+    src = src[:pos] + """
+    if (generationLoop().active) {
+        species_.all_trait_values_NAN_ = false;
+        generationLoop().fitnessReady = true;
+        ++generationLoop().tables;
+        return;
+    }
+    """ + src[pos:]
     if args.gametes:
         start = src.index("void Population::HaplosomeCrossed(")
         pos = src.index("slim_position_t *breakpoints_ptr = nullptr;", start)
@@ -283,16 +331,14 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     src = src[:pos] + """
         if (auto *runs = flatGeneration().runs) {
             auto &pool = p_chromosome->ChromosomeMutationRunContextForThread(0).in_use_pool_;
-            for (auto *run : pool) run->zero_use_count();
-            for (int j=0; j<Inheritance::size; ++j)
-                reinterpret_cast<const MutationRun *>(runs[j])->increment_use_count();
+#include "run_counts.inc"
             p_chromosome->tallied_haplosome_count_ = Inheritance::size;
             return;
         }
         """ + src[pos:]
     start = src.index("void Population::_TallyMutationReferences_FAST_FromMutationRunUsage(")
     pos = src.index("// each thread does its own tallying", start)
-    src = '#include "batch.h"\n#include <chrono>\n#include <cstring>\n' + src[:pos] + '#include "tally.inc"\n' + src[pos:]
+    src = '#include "batch.h"\n#include <chrono>\n#include <cstring>\n#include <unordered_map>\n' + src[:pos] + '#include "tally.inc"\n' + src[pos:]
     (out / "population.cpp").write_text(src)
     replace_object("population")
 replace_object("individual")

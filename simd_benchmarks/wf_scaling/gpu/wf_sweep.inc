@@ -1,0 +1,46 @@
+// Trackers are block indices but the tree stores permanent 64-bit IDs.
+// Reproduce the release order, including the replacement from the tail.
+auto sweep = [&]() -> bool {
+    TreeClock sweepClock("resident_sweep");
+    auto &tracked = chromosomes_[0]->muts_tracked_by_treeseq_;
+    if (tracked.empty()) return true;
+    size_t derived = mutations.derived_state_length/sizeof(slim_mutationid_t);
+    if (tracked.size()>(1u<<24) || derived>(1u<<24) ||
+        mutations.derived_state_length%sizeof(slim_mutationid_t) ||
+        std::getenv("SLIM_GPU_HOST_TRACKED")) return false;
+    auto *block = mutation_block_->mutation_buffer_;
+    static std::vector<slim_mutationid_t> ids;
+    static std::vector<int> keep;
+    size_t n = tracked.size();
+    ids.resize(n);
+    keep.resize(n+1);
+    for (size_t i=0;i<n;++i) {
+        const auto &mutation = block[tracked[i]];
+        if (!mutation.retained_by_treeseq_ || mutation.mutation_id_<0) return false;
+        ids[i] = mutation.mutation_id_;
+    }
+    if (!wfMarkTracked(int(n),ids.data(),int(derived),mutations.derived_state,keep.data())) return false;
+    if (check) {
+        std::vector<slim_mutationid_t> referenceIDs(derived);
+        if (derived) std::memcpy(referenceIDs.data(),mutations.derived_state,mutations.derived_state_length);
+        std::sort(referenceIDs.begin(),referenceIDs.end());
+        for (size_t i=0;i<n;++i)
+            if (std::binary_search(referenceIDs.begin(),referenceIDs.end(),ids[i])!=bool(keep[i]))
+                EIDOS_TERMINATION << "GPU WF tracked mutation mismatch at tick " << community_.Tick() << EidosTerminate();
+    }
+    for (size_t i=0;i<n;) {
+        auto *m = block+tracked[i];
+        m->scratch_ = keep[i];
+        if (keep[i]) ++i;
+        else {
+            --n;
+            tracked[i] = tracked[n];
+            keep[i] = keep[n];
+            m->retained_by_treeseq_ = false;
+            m->Release();
+        }
+    }
+    tracked.resize(n);
+    return true;
+};
+if (!sweep()) _MarkAndSweepTrackedMutations();

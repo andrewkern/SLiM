@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 
+import stock_cache
+import wf_loop
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("cpu", type=Path)
 parser.add_argument("gpu", type=Path)
@@ -14,7 +17,14 @@ parser.add_argument("--seed", type=int, default=41, choices=(41,42,43))
 parser.add_argument("--parents", action="store_true", help="also sample all parent IDs at fitness checkpoints")
 parser.add_argument("--inherit", choices=("flat", "edits", "combined", "resident"), help="defer run installation, batch edits, combine both, or keep edited lists on device")
 parser.add_argument("--fast", action="store_true", help="check striped tally, direct fitness and packed GPU tables against stock and GSL")
+parser.add_argument("--resident-loop", action="store_true", help="check the resident loop at every script boundary")
+parser.add_argument("--cpu", dest="core", type=int, help="pin the two processes to the same CPU")
+stock_cache.add_options(parser)
 args = parser.parse_args()
+if (args.save_stock or args.reuse_stock) and args.core is None:
+    parser.error("Archiving requires --cpu")
+if args.resident_loop and (args.candidate or args.inherit or args.fast or args.parents):
+    parser.error("--resident-loop selects its own audit configuration")
 if args.fast and (args.inherit != "resident" or not args.production_path):
     parser.error("--fast requires --inherit resident --production-path")
 if args.inherit and args.candidate != "tokens":
@@ -43,7 +53,9 @@ snapshot = (args.snapshots / f"late{args.seed}.bin").resolve()
 outputs = []
 for gpu, binary in enumerate([args.cpu, args.gpu]):
     env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
-    if gpu:
+    if gpu and args.resident_loop:
+        env = wf_loop.environment(check=not args.production_path)
+    elif gpu:
         env.update(SLIM_GPU="1", SLIM_GPU_PERSIST="1", SLIM_GPU_TALLY="1", SLIM_GPU_VERIFY="1")
         if args.production_path:
             env.pop("SLIM_GPU_VERIFY")
@@ -63,13 +75,27 @@ for gpu, binary in enumerate([args.cpu, args.gpu]):
             env["SLIM_GPU_RESIDENT_EDITS"] = "1"
             if args.fast:
                 env.update(SLIM_GPU_STRIPED="1", SLIM_GPU_DIRECT="1", SLIM_GPU_PACKED="1", SLIM_GPU_OVERLAP="1", SLIM_GPU_WIDE="1", SLIM_GPU_CHECK_PACKED="1")
-    p = subprocess.run([binary.resolve(), "-s", str(args.seed), "-d", f"SEED={args.seed}", "-d", f"FILE='{snapshot}'"],
-                       input=script.encode(), capture_output=True, env=env)
+    cmd = [binary.resolve(), "-s", str(args.seed), "-d", f"SEED={args.seed}", "-d", f"FILE='{snapshot}'"]
+    if args.core is not None:
+        cmd = ["taskset", "-c", str(args.core), *cmd]
+    if args.save_stock or args.reuse_stock:
+        p, _ = stock_cache.run(args, cmd, script, env, stock=not gpu, snapshot=snapshot)
+        p.stdout, p.stderr = p.stdout.encode(), p.stderr.encode()
+    else:
+        p = subprocess.run(cmd, input=script.encode(), capture_output=True, env=env)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:].decode())
     outputs.append(p.stdout)
     if gpu:
         lines = p.stderr.decode().splitlines()
+        if args.resident_loop:
+            stats = wf_loop.report(p.stderr.decode())
+            if stats.resident_steps != 26*99 or stats.entries_to_loop != 26 or stats.longest_residency != 99:
+                raise ValueError(f"Missing WF script boundary: {stats}")
+            if not args.production_path and stats.verified_generations != stats.resident_steps:
+                raise ValueError(f"Incomplete WF audit: {stats}")
+            print(stats)
+            continue
         if args.candidate in ("map", "parents", "tokens"):
             mapped = [int(line.split()[2]) for line in lines if line.startswith("MAPPED ")]
             if len(mapped) != 6 or mapped[-1] < 0.9*2400*20000:

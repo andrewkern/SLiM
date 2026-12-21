@@ -24,18 +24,28 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
     Tally *data = getTally();
     int n = 0;
     bool valid = true;
-    for (const MutationRun *run : pool) {
-        if (!run->use_count() || !runLength(run)) continue;
+    auto &flat = flatGeneration();
+    int inherited = flat.weightedPool;
+    flat.weightedPool = 0;
+    // The device prefix accounts for all unedited children. Each changed
+    // slot contributes one copy even if stock reused another run.
+    auto &sources = inheritance();
+    int items = inherited ? sources.patches : int(pool.size());
+    for (int k=0; k<items; ++k) {
+        const MutationRun *run = inherited ?
+            reinterpret_cast<const MutationRun *>(flat.runs[sources.changed[k]]) : pool[k];
+        int copies = inherited ? 1 : int(run->use_count());
+        if (!copies || !runLength(run)) continue;
         if (run->gpu_all_ & deviceOnly) {
-            if (n == Tally::maxRuns) { valid = false; break; }
-            data->runs[n++] = {int(uint32_t(run->gpu_all_)), runLength(run), int(run->use_count())};
+            if (inherited+n == Tally::maxRuns) { valid = false; break; }
+            data->runs[n++] = {int(uint32_t(run->gpu_all_)), runLength(run), copies};
             ++arena.hits;
             continue;
         }
         int index = arena.append(run->gpu_all_, run->begin_pointer_const(), run->size(),
                                  data->ids, Tally::maxEntries);
-        if (index < 0 || n == Tally::maxRuns) { valid = false; break; }
-        data->runs[n++] = {index, run->size(), int(run->use_count())};
+        if (index < 0 || inherited+n == Tally::maxRuns) { valid = false; break; }
+        data->runs[n++] = {index, run->size(), copies};
     }
     if (!valid) {
         if (traceTally) std::cerr << "TALLY_FULL " << community_.Tick() << " " << n << " " << arena.used << std::endl;
@@ -43,11 +53,27 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
         arena.reset();
     } else {
         const auto packed = Clock::now();
-        runTally(n, entries, arena.offset, arena.used);
+        runTally(n, entries, arena.offset, arena.used, inherited);
         arena.commit();
+        static const bool checkCounts = std::getenv("SLIM_GPU_CHECK_COUNTS") != nullptr;
+        static uint64_t countBatches = 0;
+        if (inherited) ++countBatches;
 #include "early.inc"
         finishTally();
         const auto returned = Clock::now();
+        if (inherited && checkCounts) {
+            std::vector<int> actual(data->counts,data->counts+entries);
+            int live = 0;
+            for (const auto *run : pool)
+                if (run->use_count() && runLength(run))
+                    data->runs[live++] = {int(uint32_t(run->gpu_all_)),runLength(run),int(run->use_count())};
+            runTally(live,entries,0,0,0);
+            finishTally();
+            if (!std::equal(actual.begin(),actual.end(),data->counts)) {
+                std::cerr << "Mutation count mismatch at tick " << community_.Tick() << std::endl;
+                std::abort();
+            }
+        }
         if (std::getenv("SLIM_GPU_VERIFY")) {
             // Independent full scan of the original CPU lists, including neutral mutations.
             std::vector<int> expected(entries);
@@ -64,12 +90,15 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
         std::memcpy(refcount_block_ptr, data->counts, entries*sizeof(int));
         static uint64_t calls = 0, bytes = 0, hits = 0, misses = 0;
         static double packing = 0, device = 0;
+        ++generationLoop().tally;
         if (calls++) {
             packing += std::chrono::duration<double>(packed-start).count();
             device += std::chrono::duration<double>(returned-packed).count();
             bytes += n*sizeof(WeightedRun)+(entries+arena.used)*sizeof(int);
             hits += arena.hits; misses += arena.misses;
         }
+        if (calls % 100 == 0 && countBatches)
+            std::cerr << "RUN_COUNTS " << countBatches << std::endl;
         if (calls % 400 == 1 && std::getenv("SLIM_GPU_VERIFY"))
             std::cerr << "TALLY_ARENA " << calls << " " << arena.generation << std::endl;
         if (calls % 400 == 0 || calls % 400 == 1)

@@ -1,0 +1,9 @@
+N,generations,record,seed,order,build,wall_s,mutations,selected,fitness_batches,tally_batches,parent_batches,early_batches,nodes,edges,trees,gpu_simplifications,simplifications,stock_source,resident_steps,entries_to_loop,longest_residency,seed_fitness_batches,resident_fitness_batches,serial_alias,verified_generations,registry_drains,max_pending,fixations,rng_spans,other_tallies,other_parents,graph_launches,longest_graph,resident_simplifications,device_mutation_positions,device_crossovers
+100000,5000,0,41,1,stock,499.482376,28988,7269,0,0,0,0,,,,,,archive,,,,,,,,,,,,,,,,,,
+100000,5000,0,41,2,gpu,5.751432,28988,7269,5000,5000,4999,0,,,,,,archive,4999,1,4999,1,4999,10,0,1192,10,0,34854468,1,0,2780,2,0,8450271,8451550
+100000,5000,1,41,1,gpu,9.308696,28988,7269,5000,5000,4999,0,388906,477422,30145,243,243,archive,4999,1,4999,1,4999,10,0,1283,10,0,34854468,1,0,2785,2,242,8450271,8451550
+100000,5000,1,41,2,stock,874.291858,28988,7269,0,0,0,0,388906,477422,30145,,,archive,,,,,,,,,,,,,,,,,,
+100000,5000,0,42,1,gpu,5.141127,29485,7554,5000,5000,4999,0,,,,,,archive,4999,1,4999,1,4999,7,0,1194,10,0,34862467,1,0,2785,2,0,8457432,8453639
+100000,5000,0,42,2,stock,471.423073,29485,7554,0,0,0,0,,,,,,archive,,,,,,,,,,,,,,,,,,
+100000,5000,1,42,1,stock,923.658772,29485,7554,0,0,0,0,389291,479546,30614,,,archive,,,,,,,,,,,,,,,,,,
+100000,5000,1,42,2,gpu,9.283029,29485,7554,5000,5000,4999,0,389291,479546,30614,243,243,archive,4999,1,4999,1,4999,7,0,1330,10,0,34862467,1,0,2873,2,242,8457432,8453639

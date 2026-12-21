@@ -5,7 +5,8 @@ TreeClock emitClock("site_emit");
 auto precedes = [&](int a, int b) {
     if (mutations.time[a] != mutations.time[b]) return mutations.time[a] > mutations.time[b];
     int x = mutations.node[a], y = mutations.node[b];
-    if (nodes.time[x] != nodes.time[y]) return nodes.time[x] > nodes.time[y];
+    // In chronological WF order, node ID alone breaks the tie.
+    if (nodeTimes && nodeTimes[x] != nodeTimes[y]) return nodeTimes[x] > nodeTimes[y];
     return x != y ? x < y : a < b;
 };
 static std::vector<char> states;

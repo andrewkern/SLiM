@@ -1,5 +1,11 @@
 # Experimental CUDA fitness batch
 
+Start with the [GPU-resident WF generation loop](WF_LOOP.md) for fixed-size
+selection and recombination models. The [measurements and validation](../results/gpu_wf_loop/README.md)
+cover fresh simulations, older populations and tree recording.
+
+See the [GPU mutation-run reference counts and timings](../results/gpu_run_counts/README.md).
+
 See the [CUDA parent draws and 100k timings](../results/gpu_parent_draws/README.md).
 
 See the [GPU parent lookup and reproduction results](../results/gpu_reproduction/README.md).

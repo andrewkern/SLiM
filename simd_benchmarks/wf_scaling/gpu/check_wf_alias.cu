@@ -1,0 +1,119 @@
+// Build with the same SLIM_GPU_POPULATION as the target WF executable.
+// Each input file consists of consecutive vectors of N binary64 weights.
+#include <cuda_runtime.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cmath>
+#include <random>
+#include <vector>
+#include <cstring>
+#include "gsl_randist.h"
+#include "batch.h"
+
+static void check(cudaError_t status) {
+    if (status!=cudaSuccess) {
+        std::fprintf(stderr,"%s\n",cudaGetErrorString(status));
+        std::exit(1);
+    }
+}
+#include "wf_alias.cuh"
+
+int main(int argc,char **argv) {
+    using namespace wf_alias;
+    std::vector<double> weights(N);
+    Table *results = new Table, *out;
+    Work *w;
+    double *fitness;
+    check(cudaMalloc(&fitness,N*sizeof(double)));
+    check(cudaMalloc(&w,sizeof(*w)));
+    check(cudaMalloc(&out,sizeof(*out)));
+    cudaEvent_t start,stop;
+    check(cudaEventCreate(&start));
+    check(cudaEventCreate(&stop));
+    int runs=0, slow=0;
+    auto compare = [&](bool time) {
+        check(cudaMemcpy(fitness,weights.data(),N*sizeof(double),cudaMemcpyHostToDevice));
+        prepare(fitness,w,out);
+        double total=0.,device;
+        for (double v : weights) total+=v;
+        check(cudaMemcpy(&device,&w->total,sizeof(double),cudaMemcpyDeviceToHost));
+        if (device!=total) {
+            std::fprintf(stderr,"case %d, total %.17g vs %.17g\n",runs,total,device);
+            std::exit(1);
+        }
+        check(cudaMemcpy(results,out,sizeof(*out),cudaMemcpyDeviceToHost));
+        int serial;
+        check(cudaMemcpy(&serial,&w->serial,sizeof(int),cudaMemcpyDeviceToHost));
+        slow+=serial;
+        auto *ref=gsl_ran_discrete_preproc(N,weights.data());
+        for (int i=0;i<N;++i)
+            if (results->alias[i]!=int(ref->A[i]) || std::memcmp(&ref->F[i],&results->threshold[i],sizeof(double))) {
+                std::fprintf(stderr,"case %d serial %d column %d: %zu %.17g vs %d %.17g\n",
+                    runs,serial,i,ref->A[i],ref->F[i],results->alias[i],results->threshold[i]);
+                std::exit(1);
+            }
+        gsl_ran_discrete_free(ref);
+        if (time) {
+            int reps=serial ? 1 : 200;
+            check(cudaEventRecord(start));
+            for (int j=0;j<reps;++j) prepare(fitness,w,out);
+            check(cudaEventRecord(stop));
+            check(cudaEventSynchronize(stop));
+            float ms;
+            check(cudaEventElapsedTime(&ms,start,stop));
+            std::printf("%d,%d,%d,%.3f\n",N,runs,serial,ms*1000/reps);
+        }
+        ++runs;
+    };
+    std::printf("N,case,serial,microseconds\n");
+    for (int i=1;i<argc;++i) {
+        auto *f = std::fopen(argv[i],"rb");
+        if (!f) return 2;
+        size_t n;
+        while ((n=std::fread(weights.data(),sizeof(double),N,f))) {
+            if (n!=N) return 2;
+            compare(true);
+        }
+        std::fclose(f);
+    }
+    std::mt19937_64 random(41);
+    for (int k=0;k<100;++k) {
+        for (int i=0;i<N;++i) {
+            double x=std::generate_canonical<double,53>(random);
+            if (k<8) weights[i]=i==0 ? 1. : (k%2 ? 0. : x);
+            else if (k<24) weights[i]=1.+std::ldexp(double((i+k)%3-1),-k);
+            else if (k<36) weights[i]=1.+std::ldexp(double(int(random()%3)-1),-50);
+            else if (k<64) weights[i]=1.+std::ldexp(x,-k%15);
+            else if (k<86) weights[i]=1.-0.05*x;
+            else weights[i]=std::ldexp(1.-x*.01, (k-93)*100);
+        }
+        compare(false);
+    }
+    // Exact exhaustion, repeated zero-surplus donors, half-ulp ties,
+    // partial final tiles, subnormals and more than 16 exponent groups.
+    for (int k=0;k<60;++k) {
+        for (int i=0;i<N;++i) {
+            if (k<12) {
+                int v = int(random()%5);
+                weights[i] = 1.+std::ldexp(double(v-2),-3-k);
+            } else if (k<24) {
+                int phase = (i+k)%6;
+                weights[i] = phase==0 ? 1.25 : phase==5 ? 0.75 : 1.;
+            } else if (k<36) {
+                weights[i] = i==0 ? 1. : std::ldexp(double(1+2*(random()%7)),-53+k%3);
+            } else if (k<48) {
+                weights[i] = std::ldexp(double(1+random()%32),-1074+k%12);
+            } else {
+                int e = int(1800LL*i/N)-900;
+                weights[i] = std::ldexp(1.+std::ldexp(double(random()%1024),-10),e);
+            }
+        }
+        compare(false);
+    }
+    std::fill(weights.begin(),weights.end(),1.);
+    compare(true);
+    std::fprintf(stderr,"GSL matches %d/%d, serial %d\n",runs,runs,slow);
+    cudaEventDestroy(start); cudaEventDestroy(stop);
+    cudaFree(fitness); cudaFree(w); cudaFree(out);
+    delete results;
+}

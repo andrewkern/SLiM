@@ -1,0 +1,48 @@
+// Stock equivalence probe. Requires N >= 32 and the RECORD logical.
+initialize() {
+    initializeSLiMModelType("WF");
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    if (RECORD) initializeTreeSeq(simplificationInterval=7);
+    initializeMutationRate(5e-4);
+    initializeRecombinationRate(0.004);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeMutationType("m2", 0.5, "g", -0.01, 0.2);
+    initializeMutationType("m3", 0.5, "f", 0.75);
+    initializeGenomicElementType("g1", c(m1, m2, m3), c(0.65, 0.34, 0.01));
+    initializeGenomicElement(g1, 0, 255);
+}
+1 early() { sim.addSubpop("p1", N); }
+13 early() {
+    sim.chromosomes.setMutationRate(c(0.0, 0.003), c(127, 255));
+    sim.chromosomes.setRecombinationRate(c(0.008, 0.0), c(127, 255));
+}
+24 late() {
+    sim.outputFull();
+    sim.chromosomes.setMutationRate(0.0);
+    sim.chromosomes.setRecombinationRate(0.0);
+}
+37 first() {
+    sim.outputFull();
+    sim.chromosomes.setMutationRate(0.0001);
+    sim.chromosomes.setRecombinationRate(0.0002);
+}
+41 early() { p1.setSubpopulationSize(N-17); }
+55 early() { p1.setSubpopulationSize(N); }
+69 early() { p1.setSelfingRate(0.25); }
+84 early() { p1.setSelfingRate(0.0); }
+92 early() { m1.convertToSubstitution = F; }
+103 early() { m1.convertToSubstitution = T; }
+111 late() { p1.individuals[0].fitnessScaling = 0.75; }
+119 early() { sim.outputFull(); }
+131 first() {
+    sim.outputFull();
+    catn(sim.mutations.id);
+    catn(sim.mutationCounts(NULL));
+    catn(sim.substitutions.id);
+    catn(sim.substitutions.fixationTick);
+    catn("END " + size(sim.mutations) + " " + sim.countOfMutationsOfType(m2));
+    catn(format("%.17g", p1.cachedFitness(NULL)));
+    catn(format("%.17g", runif(16)));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    sim.simulationFinished();
+}

@@ -191,6 +191,8 @@ __global__ void wfAdvance(WFWork w, int n, int depth, int length) {
     }
 }
 
+#include "wf_warp.cuh"
+
 __global__ void wfMapMutations(WFWork w, int count, int length) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i < count) {
@@ -243,6 +245,8 @@ __global__ void wfSquash(WFWork w, const int *order, int n) {
 }
 }
 
+static WFStorage &wfStorage() { static WFStorage storage; return storage; }
+
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
                 int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident) {
     // Edges arrive sorted by parent time. Count dependency levels in a
@@ -267,12 +271,18 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
             if (!i || edges[i-1].parent != edges[i].parent)
                 order[cursor[level[edges[i].parent]]++] = edges[i].parent;
     }
-    static WFStorage storage;
+    auto &storage = wfStorage();
     storage.reserve(std::max(n,std::max(count,mutations)));
     WFWork w = storage.w;
     check(cudaMemset(w.nodes,0xff,n*sizeof(WFNode)));
     check(cudaMemset(w.sizes,0,3*sizeof(int)));
-    check(cudaMemcpy(w.flags,flags,n,cudaMemcpyHostToDevice));
+    if (flags) check(cudaMemcpy(w.flags,flags,n,cudaMemcpyHostToDevice));
+    else {
+        // The resident recorder has no remembered or linked individuals.
+        int first = n-2*Batch::maxN;
+        check(cudaMemsetAsync(w.flags,0,first));
+        check(cudaMemsetAsync(w.flags+first,1,n-first));
+    }
     if (resident) {
         check(cudaMemset(w.counts,0,(maxDepth+1)*sizeof(int)));
         wfPack<<<(count+255)/256,256>>>(w,edgeWorkspace().out,count,length);
@@ -288,9 +298,15 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
         // generation. An empty frontier leaves all later counters at zero.
         int active = n;
         for (int depth=0; depth<maxDepth && active; depth+=16) {
-            int blocks = std::min(512,(active+127)/128);
-            for (int j=0; j<16; ++j)
-                wfAdvance<<<blocks,128>>>(w,n,depth+j,length);
+            if (depth>=16) {
+                int blocks = std::min(512,(active+3)/4);
+                for (int j=0; j<16; ++j)
+                    wfWarpAdvance<<<blocks,128>>>(w,n,depth+j,length);
+            } else {
+                int blocks = std::min(512,(active+127)/128);
+                for (int j=0; j<16; ++j)
+                    wfAdvance<<<blocks,128>>>(w,n,depth+j,length);
+            }
             check(cudaGetLastError());
             check(cudaMemcpy(&active,w.counts+depth+16,sizeof(int),cudaMemcpyDeviceToHost));
         }
@@ -328,6 +344,7 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
                                               sort.a,sort.b,mutations,0,32));
         check(cudaMemcpy(siteOrder,sort.b,mutations*sizeof(int),cudaMemcpyDeviceToHost));
     }
+    if (!edges) return true;  // Stable device node filtering follows.
     check(cudaMemcpy(edges,w.result,output*sizeof(WFEdge),cudaMemcpyDeviceToHost));
     if (mutations) check(cudaMemcpy(sites,w.mut,mutations*sizeof(WFMutation),cudaMemcpyDeviceToHost));
     return true;

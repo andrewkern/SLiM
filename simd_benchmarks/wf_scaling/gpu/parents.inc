@@ -21,6 +21,35 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     auto begin = Clock::now();
 #endif
 #include "gametes.inc"
+    bool useLoop = false;
+#if !DEBUG && !defined(SLIM_GPU_TIMING)
+    if (loopRequested() && generationLoop().allowed && residentEdits && tokensEnabled() &&
+        fixed1 && !view.runs && !view.pending && !std::getenv("SLIM_GPU_VERIFY") &&
+        p_subpop.cached_parental_fitness_ && p_subpop.cached_fitness_size_==Batch::maxN &&
+        !species_.PedigreesEnabledByUser() && !species_.SexEnabled() &&
+        (!recordTrees || (std::getenv("SLIM_GPU_WINDOW") && std::getenv("SLIM_GPU_SIMPLIFY"))) &&
+        chr.UsingSingleRecombinationMap() && chr.UsingSingleMutationMap() &&
+        !p_subpop.individual_cached_fitness_OVERRIDE_ && p_subpop.subpop_fitness_scaling_==1. &&
+        !Individual::s_any_individual_fitness_scaling_set_ && species_.Traits().size()==1 &&
+        plan.generation==tallyArena().generation) {
+        auto *trait = species_.Traits()[0];
+        useLoop = species_.HasImplicitTrait() && !trait->SubstitutionAccumulationEnabled() &&
+            trait->Type()==TraitType::kMultiplicative && trait->HasDirectFitnessEffect() &&
+            trait->CompositeOffset_H()==1. && !trait->HasLogisticPostTransform() &&
+            !trait->is_pure_neutral_now_ && !trait->is_pure_independent_dominance_now_ &&
+            species_.current_trait_calculation_regime_DIPLOID_==TraitCalculationRegime::kAllNonNeutralNoIndDomCaches;
+        for (auto *type : species_.MutationTypes())
+            if (!type->convert_to_substitution_ || type->LoggingOn() ||
+                !std::isfinite(type->DefaultDominanceForTrait(0))) useLoop = false;
+    }
+#endif
+    if (useLoop) {
+#include "wf_step.inc"
+    } else {
+    if (generationLoop().active) {
+        generationLoop().flush();
+        table = static_cast<const gsl_ran_discrete_t *>(state.table);
+    }
 #include "tree_edits.inc"
     static const bool directRequested = std::getenv("SLIM_GPU_DIRECT") && !std::getenv("SLIM_GPU_VERIFY");
     bool unitChildren = residentEdits && fixed1 && directRequested;
@@ -242,6 +271,8 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         std::cerr << "RESIDENT_EDITS " << parentBatches+1 << " " << traffic.edits << " "
                   << traffic.reserved << " " << traffic.restored << std::endl;
     }
+    ++generationLoop().parents;
     if (++parentBatches % 100 == 0)
         std::cerr << (runs ? "TOKENS " : "PARENTS ") << parentBatches << " " << community_.Tick() << std::endl;
+    }
 } else

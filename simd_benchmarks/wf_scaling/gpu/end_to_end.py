@@ -10,6 +10,7 @@ import _tskit
 import tskit
 
 import stock_cache
+import wf_loop
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("stock", type=Path)
@@ -20,7 +21,9 @@ parser.add_argument("--cpu", type=int, required=True)
 parser.add_argument("--steps", type=int, default=5000)
 parser.add_argument("--seeds", type=int, nargs="+", default=[41, 42])
 parser.add_argument("--trees", action="store_true", help="enable GPU inheritance with tree recording")
-parser.add_argument("--record-only", action="store_true", help="run only the recording arm")
+arms = parser.add_mutually_exclusive_group()
+arms.add_argument("--record-only", action="store_true", help="run only the recording arm")
+arms.add_argument("--off-only", action="store_true", help="run only the arm without tree recording")
 parser.add_argument("--prune", action="store_true", help="discard edges unreachable from simplification samples")
 parser.add_argument("--compact", action="store_true", help="use a dense working node table for simplification")
 parser.add_argument("--stress", action="store_true", help="test high crossover counts, stacks, remembered ancestors and script access")
@@ -46,8 +49,43 @@ inputs.add_argument("--require-device-inputs", action="store_true", help="requir
 pairs = parser.add_mutually_exclusive_group()
 pairs.add_argument("--host-parent-draws", action="store_true", help="generate parent uniforms on the host as a control")
 pairs.add_argument("--check-parent-draws", action="store_true", help="compare CUDA parent uniforms with the bundled CPU generator")
+run_counts = parser.add_mutually_exclusive_group()
+run_counts.add_argument("--host-run-counts", action="store_true", help="force the host run-count loop")
+run_counts.add_argument("--check-run-counts", action="store_true", help="compare GPU run counts and allele tallies with the previous path")
+run_counts.add_argument("--require-run-counts", action="store_true", help="require GPU run counts in at least one reported batch")
+parser.add_argument("--resident-loop", action="store_true", help="keep populations, fitness and parent tables on CUDA between WF ticks")
+parser.add_argument("--check-loop", action="store_true", help="compare every resident parent table with bundled GSL (untimed)")
+parser.add_argument("--loop-depth", type=int, choices=range(1,11), help="maximum consecutive generations per CUDA graph")
+parser.add_argument("--host-scan", action="store_true", help="use the scalar count-draw scan inside the resident loop")
+parser.add_argument("--loop-stress", action="store_true", help="compare whole populations and mutation counts across script and fixation boundaries")
+parser.add_argument("--loop-transitions", action="store_true", help="change rates, population size, selfing and fixation policy in a 130-tick WF model")
+records = parser.add_mutually_exclusive_group()
+records.add_argument("--host-records", action="store_true", help="materialize nodes and edges at every scheduled simplification")
+records.add_argument("--require-records", action="store_true", help="require device-resident node and edge simplification")
 stock_cache.add_options(parser)
 args = parser.parse_args()
+if args.loop_transitions:
+    if args.population < 32 or args.stress or args.window_stress or args.loop_stress or args.ancestry_only:
+        parser.error("--loop-transitions requires N >= 32 and its own model")
+    args.steps = 130
+    args.check_loop = True
+if args.loop_stress:
+    if args.steps < 110 or args.stress or args.window_stress:
+        parser.error("--loop-stress needs at least 110 steps and its own model")
+    args.check_loop = True
+if args.check_loop or args.loop_depth or args.host_scan or args.host_records or args.require_records:
+    args.resident_loop = True
+if args.resident_loop:
+    if (args.host_inputs or args.require_device_inputs or args.check_run_counts or args.host_run_counts
+            or args.require_run_counts or args.host_parent_draws or args.check_parent_draws or args.scalar_states):
+        parser.error("--resident-loop owns its parent, tally and mutation assembly paths")
+    args.window = True
+    if args.require_records and (args.off_only or args.stock_sites or args.host_schedule):
+        parser.error("--require-records needs recording with device scheduling and site ordering")
+    if args.stress and (args.check_loop or args.require_records):
+        parser.error("--stress uses explicit pedigrees and tests loop fallback. Use --window-stress for a loop audit.")
+if (args.check_run_counts or args.require_run_counts) and args.host_inputs:
+    parser.error("GPU run counting needs device parent ranges")
 if args.check_parent_draws and args.host_inputs:
     parser.error("--check-parent-draws needs device parent ranges")
 if args.require_device_inputs:
@@ -64,7 +102,7 @@ if args.require_radix_sites:
     if not args.window or args.ancestry_only:
         parser.error("--require-radix-sites needs --window with mutation recording")
     args.tree_timing = True
-if args.require_full_fitness and (args.steps < 100 or args.steps % 100):
+if args.require_full_fitness and not args.resident_loop and (args.steps < 100 or args.steps % 100):
     parser.error("--require-full-fitness needs a positive multiple of 100 ticks for batch markers")
 if args.check_trees or args.window:
     args.simplify = True
@@ -110,23 +148,47 @@ if args.window_stress:
     script = script.replace("keepPedigrees=T, ", "")
     script = script.replace("p1.individuals.pedigreeParentIDs", "p1.cachedFitness(NULL)")
     script = script.replace("p1.individuals.pedigreeID", "size(sim.mutations)")
+if args.loop_stress:
+    # Force selected and neutral fixation, stack at a common coordinate,
+    # inspect all three script stages, then change the next PCG checkpoint.
+    script = script.replace("999999", "99").replace("1e-8", "1e-4")
+    script = script.replace("initializeRecombinationRate(1e-4)", "initializeRecombinationRate(0.002)")
+    script = script.replace("initializeTreeSeq();", "initializeTreeSeq(simplificationInterval=12);")
+    script += """
+1 late() {
+    p1.haplosomes.addNewMutation(m2, -0.005, 50);
+    p1.haplosomes[0:(N-1)].addNewMutation(m1, 0.0, 50);
+}
+14 late() { sim.outputFull(); catn(sim.mutationCounts(NULL)); }
+31 early() { sim.outputFull(); catn(sim.mutations.id); setSeed(298); }
+53 first() { sim.outputFull(); catn(format("%.17g", p1.cachedFitness(NULL))); }
+81 late() { p1.haplosomes.addNewMutation(m1, 0.0, 60); }
+109 first() {
+    catn(sim.substitutions.id);
+    catn(sim.substitutions.fixationTick);
+    catn(sim.mutations.id);
+    catn(sim.mutationCounts(NULL));
+    sim.outputFull();
+}
+"""
+if args.loop_transitions:
+    script = Path(__file__).with_name("wf_transitions.slim").read_text()
 if args.ancestry_only:
     script = script.replace("initializeTreeSeq();", "initializeTreeSeq(recordMutations=F, retainCoalescentOnly=F);")
     script = script.replace("initializeTreeSeq(simplificationInterval=12)",
                             "initializeTreeSeq(recordMutations=F, simplificationInterval=12, retainCoalescentOnly=F)")
     script = script.replace("treeSeqRememberIndividuals(p1.individuals[0:19])",
                             "treeSeqRememberIndividuals(p1.individuals[0:19], permanent=F)")
-flags = ("", "_PERSIST", "_TALLY", "_FILTER", "_MAP", "_PARENTS", "_TOKENS",
-         "_EDITS", "_FLAT", "_RESIDENT_EDITS", "_STRIPED", "_DIRECT", "_PACKED",
-         "_WIDE", "_OVERLAP")
+loop_fields = [*wf_loop.Report._fields, "resident_simplifications",
+               "device_mutation_positions", "device_crossovers"] if args.resident_loop else []
 args.out.parent.mkdir(parents=True, exist_ok=True)
 with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(["N","generations","record","seed","order","build","wall_s","mutations","selected",
                      "fitness_batches","tally_batches","parent_batches","early_batches","nodes","edges","trees","gpu_simplifications","simplifications",
-                     "stock_source"])
+                     "stock_source", *loop_fields])
     for rep, seed in enumerate(args.seeds):
-        for record in ((True,) if args.record_only else (False, True)):
+        for record in ((True,) if args.record_only else (False,) if args.off_only else (False, True)):
             rows, outputs, tables = [], [], []
             order = ["stock", "gpu"]
             if (rep + record) % 2:
@@ -134,9 +196,13 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
             for idx, name in enumerate(order):
                 env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
                 if name == "gpu":
-                    env.update({"SLIM_GPU"+flag:"1" for flag in flags})
+                    env.update({"SLIM_GPU"+flag:"1" for flag in wf_loop.BASE_FLAGS})
                     if args.tree_timing or args.window_stress:
                         env["SLIM_GPU_TREE_TIMING"] = "1"
+                    if args.host_run_counts:
+                        env["SLIM_GPU_HOST_COUNTS"] = "1"
+                    if args.check_run_counts:
+                        env["SLIM_GPU_CHECK_COUNTS"] = "1"
                     if args.host_parent_draws:
                         env["SLIM_GPU_HOST_PAIRS"] = "1"
                     if args.check_parent_draws:
@@ -149,6 +215,16 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                         env["SLIM_GPU_STOCK_SITES"] = "1"
                     if args.scalar_states:
                         env["SLIM_GPU_SCALAR_STATES"] = "1"
+                    if args.resident_loop:
+                        env["SLIM_GPU_LOOP"] = "1"
+                    if args.host_records:
+                        env["SLIM_GPU_HOST_RECORDS"] = "1"
+                    if args.host_scan:
+                        env["SLIM_GPU_HOST_SCAN"] = "1"
+                    if args.loop_depth:
+                        env["SLIM_GPU_LOOP_DEPTH"] = str(args.loop_depth)
+                    if args.check_loop:
+                        env["SLIM_GPU_CHECK_LOOP"] = "1"
                     if args.window:
                         env["SLIM_GPU_WINDOW"] = "1"
                     if args.trace_fallback:
@@ -174,6 +250,37 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 def marker(tag):
                     return max(map(int, re.findall(rf"^{tag} (\d+)", result.stderr, re.M)), default=0)
                 counts = [marker(k) for k in ("GPU","TALLY","TOKENS","EARLY_GPU")]
+                wf_stats = [""]*len(loop_fields)
+                if name == "gpu" and args.resident_loop:
+                    wf_stats = list(wf_loop.report(result.stderr))
+                    (steps, starts, longest, ordinary, tables_built, serial, checks, fences, depth,
+                     fixed, spans, tallies, parents, launches, graph_depth) = wf_stats
+                    if args.stress and not args.window_stress:
+                        # Explicit pedigrees must use the previous reproduction path.
+                        if steps or starts or launches or not parents:
+                            raise ValueError(f"Missing explicit pedigree fallback: {wf_stats}")
+                    elif not launches or not 0 < graph_depth <= depth <= 10 or not fences <= launches <= steps:
+                        raise ValueError(f"Invalid WF queue coverage: {wf_stats}")
+                    if args.loop_stress and (starts<5 or fixed<2):
+                        raise ValueError(f"Missing WF restart or fixation coverage: {wf_stats}")
+                    if args.loop_transitions and (starts<5 or not 30<steps<args.steps-30):
+                        raise ValueError(f"Missing loop departures and re-entry: {wf_stats}")
+                    if not (args.stress or args.loop_stress or args.loop_transitions) and (steps!=args.steps-1 or starts!=1):
+                        raise ValueError(f"Interrupted WF loop: {wf_stats}")
+                    if args.check_loop and checks != steps:
+                        raise ValueError(f"Resident loop did not run or failed audit: {wf_stats}\n{result.stderr[-600:]}")
+                    counts = [ordinary + tables_built, tallies + steps, parents + steps, counts[3]]
+                    wf_stats.append(marker("WF_RECORDS"))
+                    positions = re.findall(r"^WF_POSITIONS (\d+) (\d+)$", result.stderr, re.M)
+                    wf_stats.extend(positions[-1] if positions else ["", ""])
+                    if positions:
+                        print("WF_POSITIONS", seed, int(record), *positions[-1], flush=True)
+                    print("WF_LOOP", seed, int(record), wf_stats, flush=True)
+                if name == "gpu" and (args.check_run_counts or args.require_run_counts):
+                    batches = marker("RUN_COUNTS")
+                    if not batches:
+                        raise ValueError("No device run counts through last 100-tally marker")
+                    print("RUN_COUNTS", seed, int(record), batches, flush=True)
                 if name == "gpu" and args.check_parent_draws:
                     checked = sum(map(int, re.findall(r"^CHECK_PAIRS (\d+)$", result.stderr, re.M)))
                     if not checked:
@@ -221,7 +328,12 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                     reports = re.findall(r"^WF_SIMPLIFY (\d+) (\d+)$", result.stderr, re.M)
                     if not reports or not int(reports[-1][0]):
                         raise ValueError("Missing GPU simplification")
-                    if args.require_resident_edges:
+                    records = marker("WF_RECORDS")
+                    if args.require_records and not records:
+                        raise ValueError("No resident node and edge simplifications")
+                    if records:
+                        print("WF_RECORDS", seed, records, flush=True)
+                    if args.require_resident_edges and not records:
                         # A device sort may still lead to a capacity fallback.
                         # Match the sort with the next cumulative result marker.
                         previous = 0
@@ -253,9 +365,11 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 rows.append([args.population,args.steps,int(record),seed,idx+1,name,f"{wall:.6f}",
                              mutations,selected,*counts,*sizes,*simplifies])
                 print(*rows[-1],flush=True)
+                rows[-1].extend(["archive" if args.reuse_stock else "live", *wf_stats])
             if outputs[0] != outputs[1]:
-                raise ValueError(f"Output mismatch at seed {seed}, recording {record}")
+                mismatch = next((i for i,(a,b) in enumerate(zip(*outputs)) if a!=b), min(map(len, outputs)))
+                raise ValueError(f"Output mismatch at seed {seed}, recording {record}, byte {mismatch}")
             if record and not tables[0].equals(tables[1], ignore_provenance=True):
                 raise ValueError(f"Tree table mismatch at seed {seed}")
-            writer.writerows(row + ["archive" if args.reuse_stock else "live"] for row in rows)
+            writer.writerows(rows)
             out.flush()

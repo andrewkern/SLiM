@@ -47,6 +47,7 @@ auto tryWF = [&]() -> bool {
     int err = tsk_edge_table_truncate(&edges, size);
     if (err < 0) handle_error("tsk_edge_table_truncate", err);
     if (deferSites) {
+        const double *nodeTimes = nodes.time;
 #include "wf_emit_sites.inc"
     } else if (sites.num_rows) {
         std::vector<tsk_bool_t> keepSite(sites.num_rows), keepMut(mutations.num_rows);
@@ -71,7 +72,6 @@ auto tryWF = [&]() -> bool {
     return true;
 };
 if (std::getenv("SLIM_GPU_SIMPLIFY")) {
-    static uint64_t calls = 0, accelerated = 0;
     const bool audit = std::getenv("SLIM_GPU_CHECK_TREES") != nullptr;
     tsk_table_collection_t reference{};
     if (audit) {
@@ -89,8 +89,7 @@ if (std::getenv("SLIM_GPU_SIMPLIFY")) {
             EIDOS_TERMINATION << "WF GPU simplification differs at tick " << community_.Tick() << EidosTerminate();
         tsk_table_collection_free(&reference);
     }
-    accelerated += done;
-    std::cerr << "WF_SIMPLIFY " << accelerated << " " << ++calls << std::endl;
+    reportSimplify(done);
     if (done) return 0;
     if (residentEdges) restoreEdgeOrder(tables);
     if (deferSites) normalizeSites(tables);

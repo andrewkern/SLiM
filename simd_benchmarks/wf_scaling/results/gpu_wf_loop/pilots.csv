@@ -1,0 +1,21 @@
+trial,change,off_s,on_s
+1,resident runs and sampling,7.874921,23.215688
+2,sparse retirement,7.233000,20.858653
+3,queued steps,7.036094,22.525830
+4,CUDA graph,7.585836,21.413586
+5,exact sum with tie handling,7.431058,21.818924
+6,segmented sum,6.946541,21.290261
+7,CUDA event map,6.293703,21.533823
+8,resident node and edge simplification,18.627684,24.251815
+9,registry on CUDA,6.210109,12.330124
+10,tracked mutation membership,5.951751,11.231831
+11,single event positions,5.937607,10.407524
+12,deep ancestry sweep,6.090553,11.106936
+13,warp edits,5.658636,10.389970
+14,warp allele tally,5.671128,9.433750
+15,32 tally stripes,5.871964,9.466281
+16,adaptive 8 tally stripes,6.546851,9.890817
+17,refill shortcut (discarded),6.784854,9.654003
+18,looser capacity test (discarded),7.740593,11.082740
+19,cooperative fallback,6.579812,9.923536
+20,seed from stock weights,6.389924,10.141074

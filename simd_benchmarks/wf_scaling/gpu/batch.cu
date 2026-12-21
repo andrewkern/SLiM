@@ -55,6 +55,41 @@ __global__ void selectIDs(Batch *data, const int *raw, int *selected, int n, int
 // When both lists reach a stack, process the entire left group in order,
 // then the unmatched entries on the right. Equal coordinates alone do not
 // imply that the mutation is homozygous.
+__device__ __forceinline__ double diploidProduct(const Entry *entries, const int *list, Pair p, double w) {
+    int a = p.start[0], b = p.start[1];
+    while (a < p.end[0] && b < p.end[1]) {
+        Entry x = entries[list[a]], y = entries[list[b]];
+        // A shared leading mutation consumes one ID on each side.
+        // Different IDs at the same position still need the stack scan.
+        if (x.position != y.position || x.id == y.id) {
+            bool first = x.position < y.position;
+            float effect = x.id == y.id ? x.hom : (first ? x.het : y.het);
+            w = __dmul_rn(w, effect);
+            a += x.position <= y.position;
+            b += y.position <= x.position;
+            continue;
+        }
+        int a0 = a, b0 = b;
+        do {
+            Entry m = entries[list[a]];
+            bool match = false;
+            for (int j=b0; j<p.end[1] && entries[list[j]].position == x.position; ++j)
+                if (entries[list[j]].id == m.id) { match = true; break; }
+            w = __dmul_rn(w, match ? m.hom : m.het);
+        } while (++a < p.end[0] && entries[list[a]].position == x.position);
+        do {
+            Entry m = entries[list[b]];
+            bool match = false;
+            for (int j=a0; j<a; ++j)
+                if (entries[list[j]].id == m.id) { match = true; break; }
+            if (!match) w = __dmul_rn(w, m.het);
+        } while (++b < p.end[1] && entries[list[b]].position == x.position);
+    }
+    while (a < p.end[0]) w = __dmul_rn(w, entries[list[a++]].het);
+    while (b < p.end[1]) w = __dmul_rn(w, entries[list[b++]].het);
+    return w;
+}
+
 template<bool filtered, bool mapped=false, bool tokens=false>
 __global__ void fitness(Batch *data, int n, int runs, const int *list, double *out, int map, bool direct=false) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -79,37 +114,7 @@ __global__ void fitness(Batch *data, int n, int runs, const int *list, double *o
                 p.end[side] = range.start+range.length;
             }
         } else p = data->pairs[r*n+i];
-        int a = p.start[0], b = p.start[1];
-        while (a < p.end[0] && b < p.end[1]) {
-            Entry x = data->entries[list[a]], y = data->entries[list[b]];
-            // A shared leading mutation consumes one ID on each side.
-            // Different IDs at the same position still need the stack scan.
-            if (x.position != y.position || x.id == y.id) {
-                bool first = x.position < y.position;
-                float effect = x.id == y.id ? x.hom : (first ? x.het : y.het);
-                w = __dmul_rn(w, effect);
-                a += x.position <= y.position;
-                b += y.position <= x.position;
-                continue;
-            }
-            int a0 = a, b0 = b;
-            do {
-                Entry m = data->entries[list[a]];
-                bool match = false;
-                for (int j=b0; j<p.end[1] && data->entries[list[j]].position == x.position; ++j)
-                    if (data->entries[list[j]].id == m.id) { match = true; break; }
-                w = __dmul_rn(w, match ? m.hom : m.het);
-            } while (++a < p.end[0] && data->entries[list[a]].position == x.position);
-            do {
-                Entry m = data->entries[list[b]];
-                bool match = false;
-                for (int j=a0; j<a; ++j)
-                    if (data->entries[list[j]].id == m.id) { match = true; break; }
-                if (!match) w = __dmul_rn(w, m.het);
-            } while (++b < p.end[1] && data->entries[list[b]].position == x.position);
-        }
-        while (a < p.end[0]) w = __dmul_rn(w, data->entries[list[a++]].het);
-        while (b < p.end[1]) w = __dmul_rn(w, data->entries[list[b++]].het);
+        w = diploidProduct(data->entries,list,p,w);
     }
     out[i] = w;
 }
@@ -180,12 +185,13 @@ TallyBuffers &tallyBuffers() { static TallyBuffers b; return b; }
 
 Tally *getTally() { return tallyBuffers().host; }
 
-void runTally(int runs, int entries, int offset, int ids) {
+void runTally(int runs, int entries, int offset, int ids, int inherited) {
     auto &b = tallyBuffers();
     static bool striped = std::getenv("SLIM_GPU_STRIPED") != nullptr;
     int stride = striped && entries <= stripeLimit ? entries : 0;
     check(cudaMemset(b.counts, 0, (stride ? 32 : 1)*entries*sizeof(int)));
-    check(cudaMemcpyAsync(b.runs, b.host->runs, runs*sizeof(WeightedRun), cudaMemcpyHostToDevice));
+    check(cudaMemcpyAsync(b.runs+inherited, b.host->runs, runs*sizeof(WeightedRun), cudaMemcpyHostToDevice));
+    runs += inherited;
     check(cudaMemcpyAsync(b.resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice));
 #ifdef SLIM_GPU_TIMING
     static KernelTimer timer;
@@ -322,9 +328,7 @@ ParentBuffers &parentBuffers() { static ParentBuffers b; return b; }
 // pcg64_fast uses the post-step state and XSL-RR output. Each pair
 // starts at its own checkpoint so a variable number of event draws
 // between children cannot shift the stream.
-__device__ double parentUniform(const ParentDraws *p, int j) {
-    if (!p->replay) return p->uniform[j];
-    ParentSeed state = p->seeds[j/2];
+__device__ double replayUniform(ParentSeed state, int j) {
     constexpr uint64_t lo = 4865540595714422341ULL, hi = 2549297995355413924ULL;
     for (int k=0; k<=(j&1); ++k) {
         state.high = __umul64hi(state.low,lo) + state.low*hi + state.high*lo;
@@ -334,6 +338,10 @@ __device__ double parentUniform(const ParentDraws *p, int j) {
     unsigned rot = state.high >> 58;
     word = (word >> rot) | (word << ((64-rot)&63));
     return double(word >> 11) * (1.0/9007199254740992.0);
+}
+
+__device__ double parentUniform(const ParentDraws *p, int j) {
+    return p->replay ? replayUniform(p->seeds[j/2],j) : p->uniform[j];
 }
 
 __global__ void replayUniforms(const ParentDraws *p, double *values) {
@@ -354,6 +362,8 @@ __global__ void chooseParents(const ParentDraws *p, HaploIndex *slots, uintptr_t
     if (runs) out[j] = runs[source];
 }
 }
+
+#include "run_counts.cuh"
 
 ParentDraws *parentDraws() { return parentBuffers().host; }
 void checkParentDraws(double *values) {
@@ -546,8 +556,10 @@ void readGametes(int count, int ids) {
     int *src = b.resident+b.host->runs[0].start;
     if (count > 1) {
         src = editBuffers().device->ids;
-        check(cudaMemcpy(b.runs, b.host->runs, count*sizeof(WeightedRun), cudaMemcpyHostToDevice));
-        gatherGametes<<<(count+7)/8,256>>>(b.runs, b.resident, src, count);
+        // Deep mutation stacks can gather while the tally prefix is live.
+        auto *scratch = b.runs + Tally::maxRuns - count;
+        check(cudaMemcpy(scratch, b.host->runs, count*sizeof(WeightedRun), cudaMemcpyHostToDevice));
+        gatherGametes<<<(count+7)/8,256>>>(scratch, b.resident, src, count);
         check(cudaGetLastError());
     }
     check(cudaMemcpy(b.host->ids, src, ids*sizeof(int), cudaMemcpyDeviceToHost));
@@ -555,3 +567,8 @@ void readGametes(int count, int ids) {
 #include "tree_sort.cuh"
 #include "wf_simplify.cuh"
 #include "window.cuh"
+#include "wf_alias.cuh"
+#include "wf_loop.cuh"
+#include "wf_events.cuh"
+#include "wf_records.cuh"
+#include "wf_tracked.cuh"

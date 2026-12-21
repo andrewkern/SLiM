@@ -1,0 +1,14 @@
+record,stage,wall_s
+0,parents,9.910785
+0,draws,7.498456
+1,parents,11.225386
+1,nodes,0.001957
+1,draws,8.249436
+1,mutation_states,0.494027
+1,window,0.229410
+1,write,3.629237
+1,resident_sort,0.820901
+1,site_emit,0.325335
+1,ancestry,4.336083
+1,tables,4.366615
+1,simplify,9.713753

@@ -124,6 +124,7 @@ const WindowLink *compactWindow(int generations,bool simplify,int first,int *mut
         check(cudaMemcpy(mutations,d.mut,count*sizeof(int),cudaMemcpyDeviceToHost));
     }
     check(cudaMemcpy(&retained,d.index+n-1,sizeof(int),cudaMemcpyDeviceToHost));
+    if (!lastSources) return nullptr;  // Resident simplification consumes the device links.
     check(cudaMemcpy(s.host,d.out,retained*sizeof(WindowLink),cudaMemcpyDeviceToHost));
     check(cudaMemcpy(lastSources,d.src+n-width,width*sizeof(HaploIndex),cudaMemcpyDeviceToHost));
     return s.host;

@@ -1,0 +1,11 @@
+record,phase,pct_of_update,approx_cpu_s
+0,fitness_sum,6.88,0.475
+0,normalize,6.21,0.4287
+0,partition,10.2,0.7042
+0,donor_loop,69.8,4.8187
+0,pack,6.6,0.4556
+1,fitness_sum,8.06,0.5613
+1,normalize,6.27,0.4366
+1,partition,9.71,0.6762
+1,donor_loop,69.58,4.8455
+1,pack,6.08,0.4234

@@ -1,0 +1,136 @@
+// A fixed-size diploid generation. Device ranges own the population between
+// script boundaries. No SLiM pointers enter the resident representation.
+#pragma once
+constexpr int wfDepth = 10; // Stock sweeps mutation flags every ten ticks.
+struct WFRun {
+    int start, full, selected;
+};
+struct WFSpan {
+    ParentSeed seed;
+    uint64_t bits;
+    int first, pairs;
+};
+struct WFEdit {
+    int child, cut, cuts, mutation, mutations;
+};
+struct WFNew {
+    int child, id;
+    Entry effect;
+};
+struct WFStack {
+    int previous, offset, depth;
+};
+struct WFProof {
+    double total, weights[Batch::maxN], thresholds[Batch::maxN];
+    int alias[Batch::maxN];
+    HaploIndex sources[2*Batch::maxN];
+};
+struct WFTotals {
+    int used, longest, serial, invalid, fixed, selectedFixed, launches, longestGraph;
+};
+void wfStart(int map, int used, int longest, int entries, const ParentSeed *powers,
+             const int *registry, int registered, const double *initialFitness);
+bool wfFits(int editCount, int newCount, int entries);
+void wfEnqueue(int slot, int generation, bool states, bool audit, const WFSpan *spans, int spanCount,
+               const WFEdit *edits, int editCount, const int *cuts, int cutCount,
+               const WFNew *added, int newCount, int maxNew, int entries);
+const int *wfFinish(int length, WFTotals &status);
+const uint32_t *wfRemoved(int slot);
+bool wfCheckRegistry(const int *registry,int size);
+const WFStack *wfStacks(int slot);
+int wfCompact();
+void wfDownload(WFRun *map, int *raw, double *fitness);
+void wfReadIDs(int offset, int count, int *ids);
+const WFProof *wfProof(int slot);
+
+#ifndef __CUDACC__
+// Device masks refer to the registry *before* the stock swap/pop pass.
+// A removed tail element is revisited at the same index. Otherwise
+// advance directly to the next set bit in the unvisited prefix.
+struct WFRemoved {
+    const uint32_t *mask;
+    int index = -1;
+    explicit WFRemoved(const uint32_t *slots) : mask(slots) {}
+    int next(int size) {
+        if (index>=0 && index<size && (mask[size/32] & (1u<<(size%32)))) return index;
+        if (++index>=size) return size;
+        int word = index/32;
+        unsigned flags = mask[word] & (~0u<<(index%32));
+        while (!flags) {
+            if (++word*32>=size) return size;
+            flags = mask[word];
+        }
+        return index = 32*word+__builtin_ctz(flags);
+    }
+};
+struct WFLoop {
+    struct Pending {
+        int tick, generation;
+        bool states;
+        std::vector<WFNew> added;
+        std::vector<WFSpan> verify;
+    } queue[wfDepth];
+    bool active = false, allowed = false, fitnessReady = false;
+    int starts = 0, steps = 0, longest = 0, consecutive = 0, ordinary = 0;
+    int tables = 0, serial = 0, checks = 0, pending = 0, fences = 0, maxDepth = 0;
+    int fixed = 0, tally = 0, parents = 0, launches = 0, longestGraph = 0;
+    uint64_t spans = 0;
+    uint64_t mutations = 0, crossovers = 0;
+    // During registry replay only the tests for loss and fixation matter.
+    // A negative value records the first tick of fixation within the group.
+    const int *fates = nullptr;
+    const uint32_t *removed = nullptr;
+    int retiring = 0, tick = 0;
+    int reference(int id) const {
+        if (!fates) return 0; // Only losses are visited when there are no fixations.
+        int last = fates[id];
+        return last<0 ? (-last<=retiring ? Inheritance::size : 1) : int(last>=retiring);
+    }
+    std::function<void()> retire, restore;
+    void drain() {
+        if (!pending) return;
+        retire();
+        ++fences;
+        if (pending>maxDepth) maxDepth = pending;
+        pending = 0;
+    }
+    void flush() {
+        if (!active) return;
+        drain();
+        active = false;
+        restore();
+        retire = restore = nullptr;
+        inheritance().invalidate();
+        tallyArena().reset();
+    }
+    void report() const {
+        std::fprintf(stderr,"WF_POSITIONS %llu %llu\n",(unsigned long long)mutations,
+                     (unsigned long long)crossovers);
+        std::fprintf(stderr,"WF_LOOP %d %d %d %d %d %d %d %d %d %d %llu %d %d %d %d\n",
+                     steps,starts,longest,ordinary,tables,serial,checks,fences,maxDepth,fixed,
+                     (unsigned long long)spans,tally,parents,launches,longestGraph);
+    }
+};
+inline WFLoop &generationLoop() { static WFLoop state; return state; }
+inline bool loopRequested() {
+    static const bool enabled = std::getenv("SLIM_GPU_LOOP") != nullptr;
+    return enabled;
+}
+#endif
+
+// Bitmaps of possible event draws, indexed by PCG draw number. A pair
+// can start at any of four phases after a variable-length stock event.
+constexpr int wfScanTiles = Batch::maxN/16+1;
+constexpr int wfScanWords = wfScanTiles*32;
+struct WFJumps {
+    ParentSeed local[1024], base[wfScanTiles];
+};
+struct WFSingle {
+    uint64_t limit, breakpoint, mutation, scale[2];
+    double zero[2], one[2];
+    int start[2], length[2];
+};
+struct WFWord {
+    uint32_t events, position[2];
+};
+const WFWord *wfEventFlags(ParentSeed start, const WFSingle &model, const WFJumps &jumps);

@@ -153,6 +153,7 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
         if (batches && batches % 400 == 0)
             std::cerr << "COST " << batches << " " << packing << " " << transfer << " "
                       << scatter << " " << bytes << std::endl;
+        ++generationLoop().ordinary;
         if (++batches == 1 || batches % 100 == 0)
             std::cerr << "GPU " << batches << " tick " << species->community_.Tick()
                       << " entries " << used << " runs " << runs << std::endl;

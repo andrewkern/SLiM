@@ -1,0 +1,7 @@
+mode,function,samples,user_cpu_pct,estimated_cpu_s
+host,Subpopulation::UpdateWFFitnessBuffers,3990,14.57,7.9983
+host,Population::_TallyMutationReferences_FAST_FromMutationRunUsage,2117,7.73,4.2434
+host,Population::TallyMutationRunReferencesForPopulationForChromosome,1848,6.75,3.7055
+gpu,Subpopulation::UpdateWFFitnessBuffers,4026,16.55,8.069
+gpu,Population::TallyMutationRunReferencesForPopulationForChromosome,628,2.58,1.2579
+gpu,Population::_TallyMutationReferences_FAST_FromMutationRunUsage,478,1.96,0.9556

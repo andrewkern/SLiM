@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import stock_cache
+import wf_loop
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("reference", type=Path)
@@ -26,8 +27,18 @@ parser.add_argument("--pipeline", action="store_true", help="extract detailed pa
 parser.add_argument("--inherit", choices=("flat", "edits", "combined", "resident", "all"), help="defer run installation, batch edits, combine both, or keep edited lists on device")
 parser.add_argument("--race", type=int, help="rotate stock, previous resident GPU and current resident GPU for this many repetitions")
 parser.add_argument("--fast", action="store_true", help="enable the fast resident pipeline for the candidate only")
+parser.add_argument("--resident-loop", action="store_true", help="race the WF loop against stock and the prior fast pipeline")
+parser.add_argument("--check-loop", action="store_true", help="verify each resident parent table and registry (untimed)")
 stock_cache.add_options(parser)
 args = parser.parse_args()
+if args.check_loop:
+    args.resident_loop = True
+if args.resident_loop:
+    if args.candidate not in (None, "tokens") or args.inherit not in (None, "resident") or not args.previous:
+        parser.error("--resident-loop needs --previous with the previous fast GPU build")
+    args.candidate, args.inherit, args.fast = "tokens", "resident", True
+    if args.race is None:
+        args.race = 3
 if args.fast and args.inherit != "resident":
     parser.error("--fast requires --inherit resident")
 if args.race is not None and (args.race < 1 or args.inherit != "resident" or not args.previous or args.measure or args.stages):
@@ -162,7 +173,8 @@ with args.out.open("w") as f:
         if args.gametes:
             extras.extend(["inherited", "mutation_only", "breakpoint_only", "both_events"])
     writer.writerow(["warmup", "seed", "rep", "build", "wall_s", "cpu_s", "packing_s",
-                     "device_roundtrip_s", "scatter_s", "bytes", "mutations", "selected", "next_rng", *extras, "stock_source"])
+                     "device_roundtrip_s", "scatter_s", "bytes", "mutations", "selected", "next_rng", *extras, "stock_source",
+                     *(wf_loop.Report._fields if args.resident_loop else [])])
     for seed in ([args.seed] if args.seed else (41, 42, 43)):
         expected = None
         base = ["original", "optimized", "gpu"]
@@ -193,11 +205,12 @@ with args.out.open("w") as f:
         if args.measure:
             trials = [(i+1, args.candidate) for i in range(args.measure)]
         for rep, which in trials:
-            env = os.environ.copy()
+            env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")} if args.resident_loop else os.environ.copy()
+            loop = args.resident_loop and which == "tokens"
             if args.fast:
                 for flag in ("STRIPED", "DIRECT", "PACKED", "WIDE", "OVERLAP"):
                     key = "SLIM_GPU_" + flag
-                    if which in ("tokens", "verify"):
+                    if which in ("tokens", "verify") or (args.resident_loop and which == "baseline"):
                         env[key] = "1"
                     else:
                         env.pop(key, None)
@@ -247,6 +260,8 @@ with args.out.open("w") as f:
                 env["SLIM_GPU"] = "1"
             if which == "verify":
                 env["SLIM_GPU_VERIFY"] = "1"
+            if loop:
+                env = wf_loop.environment(check=args.check_loop)
             snapshot = (args.raw / f"{prefix}{seed}.bin").resolve()
             cmd = ["taskset", "-c", str(args.cpu), binaries[which].resolve(), "-s", str(seed),
                    "-d", f"FILE='{snapshot}'", "-d", f"SEED={seed}"]
@@ -254,7 +269,14 @@ with args.out.open("w") as f:
                                    snapshot=snapshot, rep=rep)
             if p.returncode:
                 raise RuntimeError(p.stderr[-2000:])
-            if args.fast and which == "tokens":
+            stats = [""]*len(wf_loop.Report._fields) if args.resident_loop else []
+            if loop:
+                stats = wf_loop.report(p.stderr)
+                if stats.resident_steps != 399 or stats.longest_residency != 399 or not stats.graph_launches:
+                    raise ValueError(f"Incomplete WF replay: {stats}")
+                if args.check_loop and stats.verified_generations != stats.resident_steps:
+                    raise ValueError(f"Incomplete WF audit: {stats}")
+            elif args.fast and which == "tokens":
                 markers = ["DIRECT 300"] if args.stages else ["DIRECT 300", "EARLY_GPU 300"]
                 if any(marker not in p.stderr.splitlines() for marker in markers):
                     raise ValueError("Missing direct or overlapping fitness batches")
@@ -264,13 +286,13 @@ with args.out.open("w") as f:
                 expected = end
             if end != expected:
                 raise ValueError(f"Replay mismatch at {seed} {which}")
-            if candidate in ("map", "parents", "tokens"):
+            if not loop and candidate in ("map", "parents", "tokens"):
                 inherited, = [int(r.split()[2]) for r in p.stderr.splitlines() if r.startswith("MAPPED 400 ")]
                 if inherited <= 0:
                     raise ValueError("No mapped inheritance in replay")
-            if candidate in ("parents", "tokens") and f"{candidate.upper()} 300 " not in p.stderr:
+            if not loop and candidate in ("parents", "tokens") and f"{candidate.upper()} 300 " not in p.stderr:
                 raise ValueError("Parent sampling batch missing")
-            if mode:
+            if mode and not loop:
                 _, flat, edits, count = next(map(int, r.split()[1:]) for r in p.stderr.splitlines() if r.startswith("GAMETE_BATCH 300 "))
                 if (mode != "flat" and edits < .9*count) or (mode != "edits" and flat < 270):
                     raise ValueError("Insufficient inheritance coverage")
@@ -279,18 +301,18 @@ with args.out.open("w") as f:
                     if int(row.split()[2]) < .9*count:
                         raise ValueError("Insufficient device-resident edits")
             costs = [""]*4
-            if which not in ("optimized", "original"):
+            if not loop and which not in ("optimized", "original"):
                 rows = [s.split()[2:] for s in p.stderr.splitlines() if s.startswith("COST 400 ")]
                 if len(rows) != 1:
                     raise ValueError(p.stderr[-1500:])
                 costs = rows[0]
             extra = [""]*len(extras)
-            if persist:
+            if persist and not loop:
                 hits, = [s.split()[2:] for s in p.stderr.splitlines() if s.startswith("RESIDENT 400 ")]
                 if sum(map(int, hits)) != 400*20000:
                     raise ValueError("Expected one run per haplosome")
                 extra[:2] = hits
-            if tally:
+            if tally and not loop:
                 totals, = [s.split()[2:] for s in p.stderr.splitlines() if s.startswith("TALLY 401 ")]
                 if int(totals[0]) != start+400:
                     raise ValueError("Unexpected final tally tick")
@@ -299,6 +321,6 @@ with args.out.open("w") as f:
                 extra[7:] = stage_metrics(p.stderr)
             label = args.inherit if args.inherit and which == "tokens" else which
             writer.writerow([start, seed, rep, label, *times, *costs, *end, *extra,
-                             "archive" if args.reuse_stock else "live"])
+                             "archive" if args.reuse_stock else "live", *stats])
             f.flush()
             print(seed, rep, label, times[0], flush=True)

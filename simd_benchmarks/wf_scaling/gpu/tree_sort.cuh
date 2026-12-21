@@ -73,12 +73,7 @@ __global__ void gatherEdges(EdgeColumns in, EdgeColumns out, const int *order, i
 }
 }
 static EdgeWorkspace &edgeWorkspace() { static EdgeWorkspace storage; return storage; }
-void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, double *right, const double *time, bool resident) {
-    auto &w = edgeWorkspace();
-    w.reserve(n > nodes ? n : nodes);
-    EdgeColumns host{parent,child,left,right};
-    w.in.copy(host,n,cudaMemcpyHostToDevice);
-    check(cudaMemcpy(w.times,time,nodes*sizeof(double),cudaMemcpyHostToDevice));
+static void sortDeviceEdges(EdgeWorkspace &w,int n) {
     int *order = w.a, *next = w.b;
     for (int pass=0; pass<3; ++pass) {
         edgeKeys<<<(n+255)/256,256>>>(w.in,w.times,order,w.keys,n,pass);
@@ -89,5 +84,13 @@ void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, doub
     }
     gatherEdges<<<(n+255)/256,256>>>(w.in,w.out,order,n);
     check(cudaGetLastError());
+}
+void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, double *right, const double *time, bool resident) {
+    auto &w = edgeWorkspace();
+    w.reserve(n > nodes ? n : nodes);
+    EdgeColumns host{parent,child,left,right};
+    w.in.copy(host,n,cudaMemcpyHostToDevice);
+    check(cudaMemcpy(w.times,time,nodes*sizeof(double),cudaMemcpyHostToDevice));
+    sortDeviceEdges(w,n);
     if (!resident) host.copy(w.out,n,cudaMemcpyDeviceToHost);
 }
