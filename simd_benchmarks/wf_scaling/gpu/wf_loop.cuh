@@ -78,6 +78,8 @@ struct Step {
     uint32_t *removed;
     int distinct;
     bool striped;
+    WFTimeline timeline;
+    int *shifts;
 };
 struct Graph {
     cudaGraphExec_t exec = nullptr;
@@ -87,6 +89,7 @@ struct Graph {
 struct Storage {
     Arena arena, spare;
     WFRun *current, *next;
+    int *shifts;
     Entry *entries = nullptr;
     int capacity = 0;
     Registry registry{};
@@ -118,6 +121,7 @@ struct Storage {
     Storage() {
         check(cudaMalloc(&current,haplosomes*sizeof(WFRun)));
         check(cudaMalloc(&next,haplosomes*sizeof(WFRun)));
+        check(cudaMalloc(&shifts,haplosomes*sizeof(int)));
         check(cudaMalloc(&table,sizeof(*table)));
         check(cudaMalloc(&work,sizeof(*work)));
         check(cudaMalloc(&registry.size,sizeof(int)));
@@ -131,6 +135,7 @@ struct Storage {
         spare.release();
         cudaFree(current);
         cudaFree(next);
+        cudaFree(shifts);
         cudaFree(entries);
         cudaFree(registry.ids);
         cudaFree(registry.size);
@@ -210,18 +215,30 @@ __global__ void forward(WFRun *runs,const int *addresses,int fixed,int selectedF
 }
 
 __constant__ ParentSeed powers[32];
+#include "wf_timeline.cuh"
 __global__ void select(const Step *op,const wf_alias::Table *table,
                        const wf_alias::Work *work,WFTotals *totals,const double *weights) {
     int index = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     int lane = threadIdx.x%32;
-    if (index>=op->spanCount) return;
-    WFSpan span = op->spans[index];
-    if (lane>=span.pairs) return;
+    int pair;
+    uint64_t bits;
+    ParentSeed seed;
+    if (op->timeline.powers) {
+        pair = 32*index+lane;
+        if (pair>=n) return;
+        fromTimeline(op,2*pair,seed,bits);
+    } else {
+        if (index>=op->spanCount) return;
+        WFSpan span = op->spans[index];
+        if (lane>=span.pairs) return;
+        pair = span.first+lane;
+        bits = span.bits>>(2*lane);
+        seed = wf_events::multiply(span.seed,powers[lane]);
+    }
     if (!index && !lane) {
         if (!(work->total>0.) || !isfinite(work->total)) totals->invalid = 1;
         totals->serial += work->serial;
     }
-    int pair = span.first+lane;
     if (op->proof) {
         auto &p = *op->proof;
         if (!pair) p.total = work->total;
@@ -229,15 +246,12 @@ __global__ void select(const Step *op,const wf_alias::Table *table,
         p.thresholds[pair] = table->threshold[pair];
         p.alias[pair] = table->alias[pair];
     }
-    ParentSeed seed = span.seed, power = powers[lane];
-    seed.high = __umul64hi(seed.low,power.low)+seed.low*power.high+seed.high*power.low;
-    seed.low *= power.low;
 #pragma unroll
     for (int h=0;h<2;++h) {
         int j = 2*pair+h;
         double u = replayUniform(seed,h);
         int c = int(u*n);
-        int src = 2*(u<table->threshold[c] ? c : table->alias[c])+int((span.bits>>(2*lane+h))&1);
+        int src = 2*(u<table->threshold[c] ? c : table->alias[c])+int((bits>>h)&1);
         op->sources[j] = src;
         op->children[j] = op->parents[src];
         if (op->windowCuts) op->windowCuts[j] = -1;
@@ -341,7 +355,7 @@ bool wfFits(int editCount,int newCount,int entries) {
 // owns its host staging memory until the single group synchronization.
 void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *spans,int spanCount,
                const WFEdit *edits,int editCount,const int *cuts,int cutCount,
-               const WFNew *added,int newCount,int maxNew,int entries) {
+               const WFNew *added,int newCount,int maxNew,int entries,WFTimeline timeline) {
     using namespace wf_loop;
     auto &s = storage();
     auto &q = s.queue[slot];
@@ -371,7 +385,8 @@ void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *span
     q.added.send(added,newCount);
     q.replies = states ? newCount : 0;
     q.stacks.reserve(q.replies);
-    q.spans.send(spans,spanCount);
+    if (!timeline.powers) q.spans.send(spans,spanCount);
+    else spanCount = (n+31)/32;
     q.removed.reserve((entries+31)/32);
     HaploIndex *sources = buffers().device->slots;
     int *windowCuts = nullptr;
@@ -385,7 +400,7 @@ void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *span
     s.descriptors.host[slot] = {s.arena,s.entries,q.spans.device,q.added.device,q.edits.device,q.cuts.device,
         spanCount,newCount,editCount,entries,slot+1,states ? q.stacks.device : nullptr,
         s.current,s.next,sources,windowCuts,s.counts.device+extraCounters,s.fates.device,audit ? q.proof.device : nullptr,
-        s.registry,q.removed.device,0,entries<=stripeLimit && s.totals.host->longest>=64};
+        s.registry,q.removed.device,0,entries<=stripeLimit && s.totals.host->longest>=64,timeline,s.shifts};
     std::swap(s.current,s.next);
     if (slot+1-s.dispatched==graphDepth()) dispatch(s,slot+1);
 }

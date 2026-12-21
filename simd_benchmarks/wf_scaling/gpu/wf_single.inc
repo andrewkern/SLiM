@@ -28,7 +28,7 @@ if (audit) {
 }
 rng = after;
 bits >>= side+1;
-changes.push_back({j,int(breakpoints.size()),int(!isMutation),int(added.size()),int(isMutation)});
+changes.push_back({j,int(breakpoints.size()),int(!isMutation),int(added.size()),int(isMutation),0});
 if (isMutation) {
     std::pair<slim_position_t,GenomicElement *> site(pos,chr.GenomicElements()[0]);
     mutationAt(j,site);

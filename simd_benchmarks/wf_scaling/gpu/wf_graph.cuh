@@ -37,6 +37,7 @@ void dispatch(Storage &s,int end) {
         check(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal));
         for (int i=0;i<length;++i) {
             Step *op = s.descriptors.device+i;
+            fillShifts<<<(g.edits+4)/4,threads,0,stream>>>(op);
             select<<<(g.spans+3)/4,threads,0,stream>>>(op,s.table,s.work,s.totals.device,weights);
             update<<<(g.added+threads-1)/threads,threads,0,stream>>>(op);
             edit<<<(g.edits+3)/4,threads,0,stream>>>(op,s.totals.device);

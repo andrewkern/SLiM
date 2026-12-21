@@ -31,7 +31,7 @@ __device__ uint32_t position(const WFSingle &model,ParentSeed state,uint64_t dra
 
 __global__ void mark(ParentSeed seed,const WFJumps *jumps,WFSingle model,WFWord *words) {
     int pair = blockIdx.x*blockDim.x+threadIdx.x, lane = threadIdx.x%32;
-    ParentSeed factor = multiply(jumps->local[pair%1024],jumps->base[pair/1024]);
+    ParentSeed factor = multiply(jumps->local[(pair%1024)*4],jumps->base[pair/1024]);
     ParentSeed state = multiply(seed,factor);
     uint64_t a = next(state)>>11;
 #pragma unroll
@@ -50,6 +50,7 @@ __global__ void mark(ParentSeed seed,const WFJumps *jumps,WFSingle model,WFWord 
         a = b;
     }
 }
+#include "wf_pages.cuh"
 struct Lookahead {
     WFJumps *jumps;
     WFWord *device, *host;
@@ -67,6 +68,15 @@ struct Lookahead {
 const WFWord *wfEventFlags(ParentSeed start,const WFSingle &model,const WFJumps &jumps) {
     static wf_events::Lookahead storage(jumps);
     wf_events::mark<<<wfScanTiles*4,256>>>(start,storage.jumps,model,storage.device);
+    check(cudaGetLastError());
+    check(cudaMemcpy(storage.host,storage.device,storage.bytes,cudaMemcpyDeviceToHost));
+    return storage.host;
+}
+const WFPage *wfEventPages(ParentSeed start,const WFSingle &model,const WFJumps &jumps,
+                           const WFJumps *&devicePowers) {
+    static wf_events::Pages storage(jumps);
+    devicePowers = storage.jumps;
+    wf_events::page<<<wfPages,256>>>(start,storage.jumps,model,storage.device);
     check(cudaGetLastError());
     check(cudaMemcpy(storage.host,storage.device,storage.bytes,cudaMemcpyDeviceToHost));
     return storage.host;

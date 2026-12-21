@@ -4,6 +4,7 @@ struct PairEngine : EidosRNG_64_bit {
     explicit PairEngine(const EidosRNG_64_bit &rng) : EidosRNG_64_bit(rng) {}
     explicit PairEngine(ParentSeed s) { state_ = (state_type(s.high)<<64) | s.low; }
     static constexpr state_type step() { return multiplier(); }
+    PairEngine jump(ParentSeed factor) const { return jump((state_type(factor.high)<<64) | factor.low); }
     PairEngine jump(state_type factor) const {
         PairEngine next(*this);
         next.state_ *= factor;

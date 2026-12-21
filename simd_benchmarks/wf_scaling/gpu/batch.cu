@@ -568,7 +568,7 @@ void readGametes(int count, int ids) {
 #include "wf_simplify.cuh"
 #include "window.cuh"
 #include "wf_alias.cuh"
-#include "wf_loop.cuh"
 #include "wf_events.cuh"
+#include "wf_loop.cuh"
 #include "wf_records.cuh"
 #include "wf_tracked.cuh"

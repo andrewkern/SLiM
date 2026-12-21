@@ -1,7 +1,5 @@
-// Between events and strand-buffer refills every diploid uses exactly four
-// PCG steps. Send a checkpoint for that entire interval. The GPU jumps
-// directly to both parent draws of each child. A refill can split a pair,
-// so the final pair supplies its two actual strand bits.
+// Sparse scans return candidate events in PCG order. For high rates or
+// a host scan, checkpoint each interval between events and refills.
 auto &rng = rng_state->pcg64_rng_;
 auto &bits = rng_state->random_bool_bit_buffer_;
 WFSingle model{};
@@ -36,16 +34,26 @@ constexpr auto four = m*m*m*m;
 struct Scan {
     WFJumps jumps;
     decltype(PairEngine::step()) step[128];
+    const WFPage *pages = nullptr;
+    const WFJumps *devicePowers = nullptr;
+    WFSingle pageModel{};
+    int8_t ordinal[64][254];
     const WFWord *masks = nullptr;
     ParentSeed expected{};
     int cursor = 0;
     Scan() {
+        // 63 pairs use 126 count draws, 126 parent draws and two
+        // strand refills. Invert this schedule for every initial phase.
+        std::memset(ordinal,-1,sizeof(ordinal));
+        for (int b=0;b<64;++b)
+            for (int j=0;j<126;++j)
+                ordinal[b][j+(j&~1)+2+(j+63-b)/63] = int8_t(j);
         step[0] = 1;
         for (int i=1;i<128;++i) step[i] = step[i-1]*PairEngine::step();
         PairEngine initial(ParentSeed{1,0});
         for (auto &p : jumps.local) {
             p = initial.checkpoint();
-            initial = initial.jump(step[4]);
+            initial = initial.jump(step[1]);
         }
         auto stride = step[4];
         for (int k=0;k<10;++k) stride *= stride;
@@ -91,52 +99,62 @@ struct Scan {
 static Scan scan;
 static const bool scanEnabled = !std::getenv("SLIM_GPU_HOST_SCAN");
 auto initial = PairEngine(rng).checkpoint();
-if (!loop.consecutive || initial.low!=scan.expected.low || initial.high!=scan.expected.high)
+if (!loop.consecutive || initial.low!=scan.expected.low || initial.high!=scan.expected.high) {
     scan.masks = nullptr;
+    scan.pages = nullptr;
+}
 spans.clear();
-for (int i=0;i<Batch::maxN;) {
-    int first = i;
-    WFSpan span{PairEngine(rng).checkpoint(),bits,first,0};
-    // The position of the sentinel gives the count of available strands.
-    int end = std::min(Batch::maxN,i+(63-__builtin_clzll(bits))/2);
-    PairEngine start(rng);
-    if (scanEnabled) {
-        int count = std::min(end-i,scan.skip(span.seed,model));
-        i += count;
-        start = start.jump(scan.step[4*count]);
-        scan.cursor += 4*count;
-    }
-    if (!scanEnabled || audit) {
-        int expected = first;
-        PairEngine checkStart(rng);
-        while (expected<end) {
-            auto a = checkStart.jump(m*m*m);
-            auto b = checkStart.jump(four);
-            if (a.countDraw()>limit || b.countDraw()>limit) break;
-            checkStart = b;
-            ++expected;
+static const bool sparse = !std::getenv("SLIM_GPU_LEGACY_SPANS");
+// Keep the expected number of candidates below 31 per 48-entry page.
+if (scanEnabled && sparse && mutationRate+crossoverRate<=0.03) {
+    scan.masks = nullptr;
+#include "wf_sparse.inc"
+} else {
+    scan.pages = nullptr;
+    for (int i=0;i<Batch::maxN;) {
+        int first = i;
+        WFSpan span{PairEngine(rng).checkpoint(),bits,first,0};
+        // The position of the sentinel gives the count of available strands.
+        int end = std::min(Batch::maxN,i+(63-__builtin_clzll(bits))/2);
+        PairEngine start(rng);
+        if (scanEnabled) {
+            int count = std::min(end-i,scan.skip(span.seed,model));
+            i += count;
+            start = start.jump(scan.step[4*count]);
+            scan.cursor += 4*count;
         }
-        if (scanEnabled && (expected!=i || !(checkStart==start))) std::abort();
-        i = expected;
-        start = checkStart;
-    }
-    int shift = (i-first)*2;
-    bits >>= shift;
-    rng = start;
-    if (i<Batch::maxN) {
-        bool refill = i==end;
-        unsigned single = !refill && scanEnabled ? scan.single() : 0;
-        if (single) {
+        if (!scanEnabled || audit) {
+            int expected = first;
+            PairEngine checkStart(rng);
+            while (expected<end) {
+                auto a = checkStart.jump(m*m*m);
+                auto b = checkStart.jump(four);
+                if (a.countDraw()>limit || b.countDraw()>limit) break;
+                checkStart = b;
+                ++expected;
+            }
+            if (scanEnabled && (expected!=i || !(checkStart==start))) std::abort();
+            i = expected;
+            start = checkStart;
+        }
+        int shift = (i-first)*2;
+        bits >>= shift;
+        rng = start;
+        if (i<Batch::maxN) {
+            bool refill = i==end;
+            unsigned single = !refill && scanEnabled ? scan.single() : 0;
+            if (single) {
 #include "wf_single.inc"
-        } else {
-            rng = start.jump(m*m);
-            uint64_t strands = gametes(i,0);
-            span.bits = (span.bits & ((uint64_t(1)<<shift)-1)) | (strands<<shift);
+            } else {
+                rng = start.jump(m*m);
+                uint64_t strands = gametes(i,0);
+                span.bits = (span.bits & ((uint64_t(1)<<shift)-1)) | (strands<<shift);
+            }
+            ++i;
+            if (scanEnabled) scan.account(start,PairEngine(rng).checkpoint(),refill);
         }
-        ++i;
-        if (scanEnabled) scan.account(start,PairEngine(rng).checkpoint(),refill);
+        span.pairs = i-first;
+        spans.push_back(span);
     }
-    span.pairs = i-first;
-    spans.push_back(span);
 }
 scan.expected = PairEngine(rng).checkpoint();

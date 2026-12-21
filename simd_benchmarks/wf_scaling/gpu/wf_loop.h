@@ -11,7 +11,14 @@ struct WFSpan {
     int first, pairs;
 };
 struct WFEdit {
-    int child, cut, cuts, mutation, mutations;
+    int child, cut, cuts, mutation, mutations, draws;
+};
+struct WFJumps;
+struct WFTimeline {
+    ParentSeed seed;
+    uint64_t bits;
+    int remaining;
+    const WFJumps *powers;
 };
 struct WFNew {
     int child, id;
@@ -33,7 +40,7 @@ void wfStart(int map, int used, int longest, int entries, const ParentSeed *powe
 bool wfFits(int editCount, int newCount, int entries);
 void wfEnqueue(int slot, int generation, bool states, bool audit, const WFSpan *spans, int spanCount,
                const WFEdit *edits, int editCount, const int *cuts, int cutCount,
-               const WFNew *added, int newCount, int maxNew, int entries);
+               const WFNew *added, int newCount, int maxNew, int entries, WFTimeline timeline);
 const int *wfFinish(int length, WFTotals &status);
 const uint32_t *wfRemoved(int slot);
 bool wfCheckRegistry(const int *registry,int size);
@@ -123,7 +130,7 @@ inline bool loopRequested() {
 constexpr int wfScanTiles = Batch::maxN/16+1;
 constexpr int wfScanWords = wfScanTiles*32;
 struct WFJumps {
-    ParentSeed local[1024], base[wfScanTiles];
+    ParentSeed local[4096], base[wfScanTiles];
 };
 struct WFSingle {
     uint64_t limit, breakpoint, mutation, scale[2];
@@ -134,3 +141,15 @@ struct WFWord {
     uint32_t events, position[2];
 };
 const WFWord *wfEventFlags(ParentSeed start, const WFSingle &model, const WFJumps &jumps);
+
+// Candidate draws are in PCG order, independent of which ones the stock
+// samplers will actually use. An overflowing page is replayed on the host.
+constexpr int wfPageSize = 1024, wfPages = wfScanTiles*4;
+struct WFCandidate { int offset; unsigned position; };
+struct WFPage {
+    static constexpr int capacity = 48;
+    int count;
+    WFCandidate events[capacity];
+};
+const WFPage *wfEventPages(ParentSeed start, const WFSingle &model, const WFJumps &jumps,
+                           const WFJumps *&devicePowers);
