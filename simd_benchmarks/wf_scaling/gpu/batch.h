@@ -149,12 +149,19 @@ inline bool mapEnabled() {
 
 // Keep GSL thresholds and uniforms at double precision.
 #include <cstddef>
+struct ParentSeed { uint64_t low, high; };
 struct ParentDraws {
-    double uniform[2*Batch::maxN], threshold[Batch::maxN];
+    union {
+        double uniform[2*Batch::maxN];
+        ParentSeed seeds[Batch::maxN];
+    };
+    bool replay;
+    double threshold[Batch::maxN];
     HaploIndex alias[Batch::maxN];
     uint8_t flags[2*Batch::maxN]; // low bit is strand, next bit marks a CPU event
 };
 ParentDraws *parentDraws();
+void checkParentDraws(double *values);
 uintptr_t *resolveParents(HaploIndex *sources, int map);
 
 #ifndef __CUDACC__

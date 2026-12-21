@@ -1,5 +1,7 @@
 # Experimental CUDA fitness batch
 
+See the [CUDA parent draws and 100k timings](../results/gpu_parent_draws/README.md).
+
 See the [GPU parent lookup and reproduction results](../results/gpu_reproduction/README.md).
 
 See the [GPU ancestry scheduler and 100k timings](../results/gpu_ancestry/README.md).
@@ -46,7 +48,7 @@ mutation index below `max(65536, 2*N)` and at most two million packed indices. T
 handles batches outside the hook's guards. The guards do not validate all
 possible SLiM model configurations. The buffers assume serial execution.
 
-Each tick the host refreshes a mutation table indexed by SLiM mutation
+In the original fitness-only configuration, each tick the host refreshes a mutation table indexed by SLiM mutation
 index, packs nonneutral index lists once per cached run, and sends offsets
 for each diploid. Hash collisions cause extra copies. A CUDA thread per
 individual multiplies effects in order, checks mutation identity within

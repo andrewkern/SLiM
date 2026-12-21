@@ -45,8 +45,9 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         std::memcpy(draws->threshold, table->F, sizeof(draws->threshold));
         for (int i=0; i<Batch::maxN; ++i) draws->alias[i] = HaploIndex(table->A[i]);
     }
+#include "parent_rng.inc"
     auto lookup = [&](int j) {
-        double u = draws->uniform[j];
+        double u = replay ? replayUniform(j) : draws->uniform[j];
         size_t c = size_t(u*table->K);
         return u < table->F[c] ? c : table->A[c];
     };
@@ -110,17 +111,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         state.supplied = false;
         if (directEdits) patchRuns[plan.patches-1] = reinterpret_cast<uintptr_t>(dest->mutruns_[0]);
     };
-    // Both parent uniforms precede either gamete. Rare events consume
-    // their additional draws before advancing to the next gamete.
-    for (int i=0; i<Batch::maxN; ++i) {
-        draws->uniform[2*i] = Eidos_rng_uniform_doubleCO(rng_state->pcg64_rng_);
-        draws->uniform[2*i+1] = Eidos_rng_uniform_doubleCO(rng_state->pcg64_rng_);
-        if (!unitChildren) {
-            auto *child = p_subpop.child_individuals_[i];
-            child->migrant_ = false;
-            if (fixed0) child->_InitializePerTraitInformation<0>();
-            else child->_InitializePerTraitInformation<1>();
-        }
+    auto gametes = [&](int i) {
         for (int side=0; side<2; ++side) {
             int j = 2*i+side, mutations, breaks;
             int strand = Eidos_RandomBool(rng_state);
@@ -132,6 +123,33 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
                 event(j, strand);
             }
         }
+    };
+    {
+        TreeClock clock("draws");
+        if (replay) {
+#include "parent_pairs.inc"
+        } else {
+            // Both parent uniforms precede either gamete. Rare events consume
+            // their additional draws before advancing to the next gamete.
+            for (int i=0; i<Batch::maxN; ++i) {
+                draws->uniform[2*i] = Eidos_rng_uniform_doubleCO(rng_state->pcg64_rng_);
+                draws->uniform[2*i+1] = Eidos_rng_uniform_doubleCO(rng_state->pcg64_rng_);
+                if (!unitChildren) {
+                    auto *child = p_subpop.child_individuals_[i];
+                    child->migrant_ = false;
+                    if (fixed0) child->_InitializePerTraitInformation<0>();
+                    else child->_InitializePerTraitInformation<1>();
+                }
+                gametes(i);
+            }
+        }
+    }
+    if (replay && checkPairs) {
+        static double values[2*Batch::maxN];
+        checkParentDraws(values);
+        for (int j=0; j<2*Batch::maxN; ++j)
+            if (values[j] != replayUniform(j)) std::abort();
+        std::cerr << "CHECK_PAIRS " << Batch::maxN << std::endl;
     }
 #ifdef SLIM_GPU_TIMING
     auto drawn = Clock::now();

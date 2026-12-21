@@ -319,12 +319,34 @@ struct ParentBuffers {
 };
 ParentBuffers &parentBuffers() { static ParentBuffers b; return b; }
 
+// pcg64_fast uses the post-step state and XSL-RR output. Each pair
+// starts at its own checkpoint so a variable number of event draws
+// between children cannot shift the stream.
+__device__ double parentUniform(const ParentDraws *p, int j) {
+    if (!p->replay) return p->uniform[j];
+    ParentSeed state = p->seeds[j/2];
+    constexpr uint64_t lo = 4865540595714422341ULL, hi = 2549297995355413924ULL;
+    for (int k=0; k<=(j&1); ++k) {
+        state.high = __umul64hi(state.low,lo) + state.low*hi + state.high*lo;
+        state.low *= lo;
+    }
+    uint64_t word = state.high ^ state.low;
+    unsigned rot = state.high >> 58;
+    word = (word >> rot) | (word << ((64-rot)&63));
+    return double(word >> 11) * (1.0/9007199254740992.0);
+}
+
+__global__ void replayUniforms(const ParentDraws *p, double *values) {
+    int j = blockIdx.x*blockDim.x + threadIdx.x;
+    if (j < 2*Batch::maxN) values[j] = parentUniform(p,j);
+}
+
 // GSL's KNUTH_CONVENTION. Each row of the inheritance matrix selects
 // one of two parental indices and one strand.
 __global__ void chooseParents(const ParentDraws *p, HaploIndex *slots, uintptr_t *out, const uintptr_t *runs) {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     if (j >= 2*Batch::maxN) return;
-    double u = p->uniform[j];
+    double u = parentUniform(p,j);
     int c = int(u*Batch::maxN);
     int parent = u < p->threshold[c] ? c : int(p->alias[c]);
     int source = 2*parent + (p->flags[j] & 1);
@@ -334,6 +356,17 @@ __global__ void chooseParents(const ParentDraws *p, HaploIndex *slots, uintptr_t
 }
 
 ParentDraws *parentDraws() { return parentBuffers().host; }
+void checkParentDraws(double *values) {
+    auto &p = parentBuffers();
+    double *tmp;
+    check(cudaMalloc(&tmp,sizeof(p.host->uniform)));
+    check(cudaMemcpy(p.device,p.host,sizeof(ParentDraws),cudaMemcpyHostToDevice));
+    replayUniforms<<<(2*Batch::maxN+127)/128,128>>>(p.device,tmp);
+    check(cudaGetLastError());
+    check(cudaMemcpy(values,tmp,sizeof(p.host->uniform),cudaMemcpyDeviceToHost));
+    check(cudaFree(tmp));
+}
+
 uintptr_t *resolveParents(HaploIndex *sources, int map) {
     auto &p = parentBuffers();
     auto &b = buffers();

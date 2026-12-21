@@ -43,8 +43,13 @@ schedule.add_argument("--require-resident-edges", action="store_true", help="che
 inputs = parser.add_mutually_exclusive_group()
 inputs.add_argument("--host-inputs", action="store_true", help="look up parental mutation ranges on the host as a control")
 inputs.add_argument("--require-device-inputs", action="store_true", help="require device lookup for at least one gamete edit (100-batch markers)")
+pairs = parser.add_mutually_exclusive_group()
+pairs.add_argument("--host-parent-draws", action="store_true", help="generate parent uniforms on the host as a control")
+pairs.add_argument("--check-parent-draws", action="store_true", help="compare CUDA parent uniforms with the bundled CPU generator")
 stock_cache.add_options(parser)
 args = parser.parse_args()
+if args.check_parent_draws and args.host_inputs:
+    parser.error("--check-parent-draws needs device parent ranges")
 if args.require_device_inputs:
     args.tree_timing = True
 if args.require_deep_stack and (not args.window_stress or args.scalar_states or args.ancestry_only):
@@ -132,6 +137,10 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                     env.update({"SLIM_GPU"+flag:"1" for flag in flags})
                     if args.tree_timing or args.window_stress:
                         env["SLIM_GPU_TREE_TIMING"] = "1"
+                    if args.host_parent_draws:
+                        env["SLIM_GPU_HOST_PAIRS"] = "1"
+                    if args.check_parent_draws:
+                        env["SLIM_GPU_CHECK_PAIRS"] = "1"
                     if args.host_inputs:
                         env["SLIM_GPU_HOST_INPUTS"] = "1"
                     if args.host_schedule:
@@ -165,6 +174,11 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 def marker(tag):
                     return max(map(int, re.findall(rf"^{tag} (\d+)", result.stderr, re.M)), default=0)
                 counts = [marker(k) for k in ("GPU","TALLY","TOKENS","EARLY_GPU")]
+                if name == "gpu" and args.check_parent_draws:
+                    checked = sum(map(int, re.findall(r"^CHECK_PAIRS (\d+)$", result.stderr, re.M)))
+                    if not checked:
+                        raise ValueError("No CUDA parent draws checked")
+                    print("CHECK_PAIRS", seed, int(record), checked, flush=True)
                 if name == "gpu" and (args.tree_timing or args.window_stress):
                     totals = {}
                     for stage, seconds in re.findall(r"^TREE_TIME (\w+) ([0-9.]+)", result.stderr, re.M):
