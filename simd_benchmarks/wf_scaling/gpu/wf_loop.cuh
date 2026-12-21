@@ -296,7 +296,8 @@ __global__ void tallyAlleles(const Step *op) {
     }
 }
 #include "wf_registry.cuh"
-__global__ void evaluate(const Step *op,double *weights) {
+__global__ void evaluate(const Step *op,double *weights,const WFTotals *retry=nullptr) {
+    if (retry && !retry->selectedFixed) return;
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=n) return;
     const auto *runs = op->children;

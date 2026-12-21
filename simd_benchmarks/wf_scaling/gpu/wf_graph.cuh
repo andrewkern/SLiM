@@ -41,17 +41,25 @@ void dispatch(Storage &s,int end) {
             select<<<(g.spans+3)/4,threads,0,stream>>>(op,s.table,s.work,s.totals.device,weights);
             update<<<(g.added+threads-1)/threads,threads,0,stream>>>(op);
             edit<<<(g.edits+3)/4,threads,0,stream>>>(op,s.totals.device);
-            evaluate<<<(n+threads-1)/threads,threads,0,stream>>>(op,weights);
-            // After evaluation, fixation can safely reset the stored
-            // effects. The alias builder only reads the completed weights.
+            // Compute provisional products while counting copies. Wait for
+            // all reads of the old effects before neutralizing fixations.
+            check(cudaEventRecord(s.branch,stream));
+            check(cudaStreamWaitEvent(s.registryStream,s.branch));
+            evaluate<<<(n+threads-1)/threads,threads,0,s.registryStream>>>(op,weights);
+            check(cudaEventRecord(s.join,s.registryStream));
+            histogram<<<blocks,threads,0,stream>>>(op);
+            tallyAlleles<<<blocks,threads,0,stream>>>(op);
+            check(cudaStreamWaitEvent(stream,s.join));
+            recordFates<<<(g.high+threads-1)/threads,threads,0,stream>>>(op,s.totals.device);
+            // Registry compaction is independent of the product and table.
             // Both branches must complete before the next selection.
             check(cudaEventRecord(s.branch,stream));
             check(cudaStreamWaitEvent(s.registryStream,s.branch));
-            histogram<<<blocks,threads,0,s.registryStream>>>(op);
-            tallyAlleles<<<blocks,threads,0,s.registryStream>>>(op);
-            recordFates<<<(g.high+threads-1)/threads,threads,0,s.registryStream>>>(op,s.totals.device);
             compactRegistry<<<1,registryThreads,0,s.registryStream>>>(op);
             check(cudaEventRecord(s.join,s.registryStream));
+            // If any selected allele fixed in this group, recompute from
+            // scratch in stock order before using the weights anywhere.
+            evaluate<<<(n+threads-1)/threads,threads,0,stream>>>(op,weights,s.totals.device);
             wf_alias::prepare(weights,s.work,s.table,stream);
             check(cudaStreamWaitEvent(stream,s.join));
         }
