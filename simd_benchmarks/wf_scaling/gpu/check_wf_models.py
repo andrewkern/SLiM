@@ -6,9 +6,6 @@ from pathlib import Path
 import re
 import tempfile
 
-import _tskit
-import tskit
-
 import stock_cache
 import wf_loop
 
@@ -94,7 +91,23 @@ def models(population):
                                   .replace("@mu", "0.002").replace("@rr", "0.0002"))
 
 
-def check(args, script, record, growth):
+def short_models():
+    # Exercise both sides of the stock end-breakpoint boundary. Stock's
+    # default pads a tiny chromosome to one 1024-base run and then turns
+    # experiments off. Explicitly disabling them skips the padding and
+    # stock crosses past its sole mutation run at lengths below ten.
+    template = ((INITIALIZE + BOUNDARIES + FINISH.replace("@tick", "160"))
+                .replace("@mu", "0.08").replace("@rr", "0.12")
+                .replace("@trees", "simplificationInterval=1"))
+    for length in (*range(2, 12), 16):
+        script = template.replace("@elements", f"initializeGenomicElement(g1, 0, {length-1});")
+        yield f"short{length}", script, length < 10
+
+
+def check(args, script, record, growth, pad_stock=False):
+    import _tskit
+    import tskit
+
     outputs, tables = [], []
     for stock, binary in [(True, args.stock), (False, args.gpu)]:
         env = ({k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")}
@@ -104,7 +117,10 @@ def check(args, script, record, growth):
         cmd = ["taskset", "-c", str(args.cpu), binary.resolve(), "-s", str(args.seed),
                "-d", f"N={args.population}", "-d", "RECORD=" + ("T" if record else "F")]
         with tempfile.TemporaryDirectory() as tmp:
-            run, _ = stock_cache.run(args, cmd, script, env, stock=stock, trees=record, cwd=tmp)
+            model = script
+            if stock and pad_stock:
+                model = script.replace("doMutationRunExperiments=F", "doMutationRunExperiments=T")
+            run, _ = stock_cache.run(args, cmd, model, env, stock=stock, trees=record, cwd=tmp)
             if run.returncode:
                 raise RuntimeError(f"{binary} exited with code {run.returncode}\n{run.stderr[-1500:]}")
             outputs.append(run.stdout)
@@ -138,16 +154,19 @@ if __name__ == "__main__":
     parser.add_argument("--population", type=int, required=True, choices=[100, 1000])
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--cpu", type=int, required=True)
+    parser.add_argument("--short", action="store_true",
+                        help="check crossovers at lengths 2 through 11 and 16, using stock padding below 10 bases")
     stock_cache.add_options(parser)
     args = parser.parse_args()
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w") as out:
         writer = csv.writer(out, lineterminator="\n")
         writer.writerow(["model", "N", "record", "seed", "steps", "audited", "fixations", "matched_bytes"])
-        for name, script in models(args.population):
+        cases = short_models() if args.short else ((name, script, False) for name, script in models(args.population))
+        for name, script, pad_stock in cases:
             growth = name == "registry_growth"
             for record in ((True,) if growth else (False, True)):
                 print(name, "record", int(record), flush=True)
-                result, size = check(args, script, record, growth)
+                result, size = check(args, script, record, growth, pad_stock)
                 writer.writerow([name, args.population, int(record), args.seed, result.resident_steps,
                                  result.verified_generations, result.fixations, size])

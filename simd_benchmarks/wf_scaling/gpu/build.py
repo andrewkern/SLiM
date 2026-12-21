@@ -253,6 +253,13 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
 #include "parents.inc"
 """ + "{ generationLoop().flush(); treeWindow().flush(); flatGeneration().flush();\n" + src[pos:end] + "} plan.active = false;\n" + src[end:]
     start = src.index("void Population::HaplosomeCrossed(")
+    # The host still crosses haplosomes before the first resident tick and
+    # during fallbacks. For runs shorter than ten bases the stock sentinel
+    # can skip past the first nonexistent run and copy mutruns_[count].
+    # Put it exactly one past the last run in the generated WF build.
+    sentinel = "all_breakpoints.emplace_back(p_chromosome.last_position_mutrun_ + 10);"
+    pos = src.index(sentinel, start)
+    src = src[:pos] + sentinel.replace("+ 10", "+ 1") + src[pos + len(sentinel):]
     # The event path supplies an already oriented pair and the joint counts.
     pos = src.index("if (Eidos_RandomBool(", start)
     src = src[:pos] + "if (!parentState().supplied && " + src[pos+4:]
