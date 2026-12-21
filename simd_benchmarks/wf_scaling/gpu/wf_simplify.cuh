@@ -7,7 +7,7 @@ constexpr int maxDepth = 2048;
 struct WFWork {
     WFNode *nodes;
     WFEdge *edges, *result;
-    int *next, *order, *sizes, *pending, *counts;
+    int *next, *order, *sizes, *pending, *counts, *covered;
     uint8_t *flags;
     Segment *segments;
     WFMutation *mut;
@@ -24,7 +24,7 @@ struct WFStorage {
     void release() {
         cudaFree(scratch);
         cudaFree(w.nodes); cudaFree(w.edges); cudaFree(w.result);
-        cudaFree(w.pending); cudaFree(w.counts);
+        cudaFree(w.pending); cudaFree(w.counts); cudaFree(w.covered);
         cudaFree(w.next); cudaFree(w.order); cudaFree(w.sizes);
         cudaFree(w.flags); cudaFree(w.segments); cudaFree(w.mut);
     }
@@ -44,6 +44,7 @@ struct WFStorage {
         check(cudaMalloc(&w.next, capacity*sizeof(int)));
         check(cudaMalloc(&w.order, 2*capacity*sizeof(int)));
         check(cudaMalloc(&w.pending, capacity*sizeof(int)));
+        check(cudaMalloc(&w.covered, capacity*sizeof(int)));
         check(cudaMalloc(&w.counts, (maxDepth+1)*sizeof(int)));
         check(cudaMalloc(&w.sizes, 3*sizeof(int)));
         check(cudaMalloc(&w.segments, w.capacity*sizeof(Segment)));
@@ -58,6 +59,9 @@ __global__ void wfIndex(WFWork w, int count) {
     if (!i || w.edges[i-1].parent != e.parent) w.nodes[e.parent].first = i;
     if (i+1 == count || w.edges[i+1].parent != e.parent) w.nodes[e.parent].stop = i+1;
     w.next[i] = atomicExch(&w.nodes[e.child].incoming, i);
+    // Parent intervals of one child are disjoint. If their lengths sum
+    // to the chromosome length, this child can never be an input root.
+    atomicAdd(w.covered+e.child,e.right-e.left);
 }
 
 // Consume the device columns produced by sortTreeEdges. A failed
@@ -109,7 +113,7 @@ __device__ int wfContribution(WFWork w, WFEdge e, int x, int &end) {
 // so all child labels are final before a parent reads them.
 __device__ void wfSweep(WFWork w, int p, int length) {
     WFNode node = w.nodes[p];
-    int tail = -1, rootEnd = 0;
+    int tail = -1, rootEnd = w.covered[p]==length ? length : 0;
     bool root = false;
     for (int x=0; x<length; ) {
         int end = length, contributions = 0, label = -1, first = -1;
@@ -277,6 +281,7 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
     storage.reserve(std::max(n,std::max(count,mutations)));
     WFWork w = storage.w;
     check(cudaMemset(w.nodes,0xff,n*sizeof(WFNode)));
+    check(cudaMemsetAsync(w.covered,0,n*sizeof(int)));
     check(cudaMemset(w.sizes,0,3*sizeof(int)));
     if (flags) check(cudaMemcpy(w.flags,flags,n,cudaMemcpyHostToDevice));
     else {

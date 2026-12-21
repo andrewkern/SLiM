@@ -12,6 +12,19 @@ auto sweep = [&]() -> bool {
     static std::vector<slim_mutationid_t> ids;
     static std::vector<int> keep;
     size_t n = tracked.size();
+    // Pool alleles were born under stack-only inheritance, with no
+    // script edits, retained samples or fixations since entry. If one
+    // were still in a surviving state, a live sample would carry it.
+    // The swap/pop pass with no survivors visits slot 0, then the tail
+    // in reverse order. Imported mutations still need the full lookup.
+    bool allLost = pool.active() && std::all_of(tracked.begin(),tracked.end(),
+                                               [&](int id) { return pool.reserved(id); });
+    if (allLost && !check) {
+        pool.recycle(tracked[0]);
+        while (--n) pool.recycle(tracked[n]);
+        tracked.clear();
+        return true;
+    }
     ids.resize(n);
     keep.resize(n+1);
     for (size_t i=0;i<n;++i) {
@@ -29,7 +42,8 @@ auto sweep = [&]() -> bool {
         if (derived) std::memcpy(referenceIDs.data(),mutations.derived_state,mutations.derived_state_length);
         std::sort(referenceIDs.begin(),referenceIDs.end());
         for (size_t i=0;i<n;++i)
-            if (std::binary_search(referenceIDs.begin(),referenceIDs.end(),ids[i])!=bool(keep[i]))
+            if ((allLost && keep[i]) ||
+                std::binary_search(referenceIDs.begin(),referenceIDs.end(),ids[i])!=bool(keep[i]))
                 EIDOS_TERMINATION << "GPU WF tracked mutation mismatch at tick " << community_.Tick() << EidosTerminate();
     }
     for (size_t i=0;i<n;) {
