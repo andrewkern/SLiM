@@ -1,0 +1,148 @@
+"""Time fresh serial WF processes including startup, final output and exit."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+import _tskit
+import tskit
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("stock", type=Path)
+parser.add_argument("gpu", type=Path)
+parser.add_argument("out", type=Path)
+parser.add_argument("--population", type=int, required=True)
+parser.add_argument("--cpu", type=int, required=True)
+parser.add_argument("--steps", type=int, default=5000)
+parser.add_argument("--seeds", type=int, nargs="+", default=[41, 42])
+parser.add_argument("--trees", action="store_true", help="enable GPU inheritance with tree recording")
+parser.add_argument("--record-only", action="store_true", help="run only the recording arm")
+parser.add_argument("--prune", action="store_true", help="discard edges unreachable from simplification samples")
+parser.add_argument("--compact", action="store_true", help="use a dense working node table for simplification")
+parser.add_argument("--stress", action="store_true", help="test high crossover counts, stacks, remembered ancestors and script access")
+parser.add_argument("--simplify", action="store_true", help="use CUDA ancestry propagation on WF trees")
+parser.add_argument("--check-trees", action="store_true", help="check each CUDA simplification against a tskit copy (untimed validation only)")
+parser.add_argument("--ancestry-only", action="store_true", help="disable mutation recording and retain unary individuals for an additional tree test")
+args = parser.parse_args()
+if args.check_trees:
+    args.simplify = True
+if args.simplify:
+    args.compact = True
+if args.compact:
+    args.prune = True
+if args.prune:
+    args.trees = True
+if args.stress and (not args.record_only or args.steps < 200):
+    parser.error("--stress requires --record-only and at least 200 ticks")
+setup = (Path(__file__).parents[1]/"selection.slim").read_text().split("1 early()")[0]
+setup = setup.replace('initializeSLiMModelType("WF");', '''initializeSLiMModelType("WF");
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    if (RECORD) initializeTreeSeq();''')
+script = setup + f'''
+1 early() {{ sim.addSubpop("p1", N); }}
+{args.steps+1} first() {{
+    catn("END " + size(sim.mutations) + " " + sim.countOfMutationsOfType(m2));
+    catn(format("%.17g", p1.cachedFitness(NULL)));
+    catn(format("%.17g", runif(16)));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    sim.simulationFinished();
+}}
+'''
+if args.stress:
+    script = script.replace("doMutationRunExperiments=F", "keepPedigrees=T, doMutationRunExperiments=F")
+    script = script.replace("999999", "99").replace("1e-8", "1e-4")
+    script = script.replace("initializeRecombinationRate(1e-4)", "initializeRecombinationRate(0.003)")
+    script = script.replace("initializeTreeSeq()", "initializeTreeSeq(simplificationInterval=12)")
+    script += """
+1 late() {
+    p1.haplosomes.addNewMutation(m1, 0.0, 50);
+    p1.haplosomes[0:9999].addNewMutation(m2, -0.01, 50);
+}
+19 late() { sim.treeSeqRememberIndividuals(p1.individuals[0:19]); }
+21 first() { catn(p1.individuals.pedigreeParentIDs); }
+40 early() { catn(p1.individuals.pedigreeID); }
+80 late() { sim.treeSeqSimplify(); }
+107 late() { p1.haplosomes[0:99].addNewMutation(m1, 0.0, 44); }
+"""
+if args.ancestry_only:
+    script = script.replace("initializeTreeSeq();", "initializeTreeSeq(recordMutations=F, retainCoalescentOnly=F);")
+    script = script.replace("initializeTreeSeq(simplificationInterval=12)",
+                            "initializeTreeSeq(recordMutations=F, simplificationInterval=12, retainCoalescentOnly=F)")
+    script = script.replace("treeSeqRememberIndividuals(p1.individuals[0:19])",
+                            "treeSeqRememberIndividuals(p1.individuals[0:19], permanent=F)")
+flags = ("", "_PERSIST", "_TALLY", "_FILTER", "_MAP", "_PARENTS", "_TOKENS",
+         "_EDITS", "_FLAT", "_RESIDENT_EDITS", "_STRIPED", "_DIRECT", "_PACKED",
+         "_WIDE", "_OVERLAP")
+args.out.parent.mkdir(parents=True, exist_ok=True)
+with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["N","generations","record","seed","order","build","wall_s","mutations","selected",
+                     "fitness_batches","tally_batches","parent_batches","early_batches","nodes","edges","trees","gpu_simplifications","simplifications"])
+    for rep, seed in enumerate(args.seeds):
+        for record in ((True,) if args.record_only else (False, True)):
+            rows, outputs, tables = [], [], []
+            order = ["stock", "gpu"]
+            if (rep + record) % 2:
+                order.reverse()
+            for idx, name in enumerate(order):
+                env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
+                if name == "gpu":
+                    env.update({"SLIM_GPU"+flag:"1" for flag in flags})
+                    if args.trees:
+                        env["SLIM_GPU_TREES"] = "1"
+                        if args.prune:
+                            env["SLIM_GPU_PRUNE"] = "1"
+                            if args.compact:
+                                env["SLIM_GPU_COMPACT"] = "1"
+                    if args.simplify:
+                        env["SLIM_GPU_SIMPLIFY"] = "1"
+                        if args.check_trees:
+                            env["SLIM_GPU_CHECK_TREES"] = "1"
+                binary = args.gpu if name == "gpu" else args.stock
+                cmd = ["taskset", "-c", str(args.cpu), binary.resolve(), "-s", str(seed),
+                       "-d", f"N={args.population}", "-d", "RECORD="+("T" if record else "F")]
+                start = time.perf_counter()
+                result = subprocess.run(cmd, input=script, text=True, capture_output=True, env=env, cwd=tmp)
+                wall = time.perf_counter()-start
+                if result.returncode:
+                    raise RuntimeError(result.stderr[-1500:])
+                outputs.append(result.stdout)
+                def marker(tag):
+                    return max(map(int, re.findall(rf"^{tag} (\d+)", result.stderr, re.M)), default=0)
+                counts = [marker(k) for k in ("GPU","TALLY","TOKENS","EARLY_GPU")]
+                if name == "gpu" and not counts[0]:
+                    raise ValueError("No CUDA fitness batches. Check --population at build time.")
+                if name == "gpu" and args.trees and record and args.steps >= 200 and not counts[2]:
+                    raise ValueError("Missing tree parent batches: "+result.stderr[-600:])
+                simplifies = ["",""]
+                if name == "gpu" and record and args.simplify:
+                    reports = re.findall(r"^WF_SIMPLIFY (\d+) (\d+)$", result.stderr, re.M)
+                    if not reports or not int(reports[-1][0]):
+                        raise ValueError("Missing GPU simplification")
+                    simplifies = reports[-1]
+                    print("CUDA simplifications", *simplifies, flush=True)
+                mutations, selected = re.search(r"^END (\d+) (\d+)$",result.stdout,re.M).groups()
+                sizes = [""]*3
+                if record:
+                    path = Path(tmp)/"final.trees"
+                    ts = tskit.load(path)
+                    # Compare encoded metadata directly. SLiM uses a json+struct
+                    # codec that the high-level Python wrappers may not decode.
+                    raw = _tskit.TableCollection(ts.sequence_length)
+                    ts._ll_tree_sequence.dump_tables(raw)
+                    tables.append(raw)
+                    sizes = [ts.num_nodes, ts.num_edges, ts.num_trees]
+                    path.unlink()
+                rows.append([args.population,args.steps,int(record),seed,idx+1,name,f"{wall:.6f}",
+                             mutations,selected,*counts,*sizes,*simplifies])
+                print(*rows[-1],flush=True)
+            if outputs[0] != outputs[1]:
+                raise ValueError(f"Output mismatch at seed {seed}, recording {record}")
+            if record and not tables[0].equals(tables[1], ignore_provenance=True):
+                raise ValueError(f"Tree table mismatch at seed {seed}")
+            writer.writerows(rows)
+            out.flush()

@@ -1,6 +1,6 @@
 // One run per haplosome. Reuse full lists from the tally arena.
 auto &all = tallyArena();
-if (arenaSize-all.offset < Batch::maxEntries) flatGeneration().flush();
+if (arenaCapacity()-all.offset < Batch::maxEntries) flatGeneration().flush();
 all.begin(Batch::maxEntries);
 arena.reset();
 filteredRuns = 0;
@@ -18,10 +18,11 @@ const bool reuse = map >= 0 && plan.tick == tick-1 && plan.generation == all.gen
 // rebuild every slot instead of consuming a stale partial patch list.
 if (reuse && plan.deviceSources) patchCount = plan.patches;
 if (!reuse) flatGeneration().flush();
+if (directBatch && !flatGeneration().direct) return false;
 plan.tick = -1;
 plan.active = plan.deviceSources = false;
 plan.recorded = 0;
-for (int i=0; i<individuals_count; ++i) {
+if (!directBatch) for (int i=0; i<individuals_count; ++i) {
     if (!f_force_recalc && !recalc_decisions[i]) { flatGeneration().flush(); all.reset(); return false; }
     batch->initial[i] = individuals_buffer[i]->trait_info_[trait_index].phenotype_;
 }
@@ -32,7 +33,11 @@ if (reuse) {
     if (patchCount < 0) std::memcpy(batch->slots, plan.sources, size*sizeof(uint16_t));
     arena.hits += size-plan.patches;
 }
-for (int k=0; k<(reuse ? plan.patches : size); ++k) {
+if (early) {
+    if (!reuse || patchCount < 0) std::abort();
+    filteredRuns = patchCount;
+    arena.misses += patchCount;
+} else for (int k=0; k<(reuse ? plan.patches : size); ++k) {
     int j = reuse ? plan.changed[k] : k;
     auto *h = individuals_buffer[j/2]->haplosomes_[j%2];
     if (h->mutrun_count_ != 1) { flatGeneration().flush(); all.reset(); return false; }

@@ -1,0 +1,36 @@
+// The fixed-size serial WF path has no rejection or pedigree-producing
+// callbacks. Allocate both node rows for every child in stock order.
+auto &request = treeRequest();
+if (request.children) {
+    auto **children = static_cast<Individual **>(request.children);
+    constexpr int n = Inheritance::size;
+    if (haplosome_metadata_size_ != sizeof(HaplosomeMetadataRec)) std::abort();
+    static tsk_flags_t nodeFlags[n];
+    static double times[n];
+    static tsk_id_t populations[n];
+    static HaplosomeMetadataRec records[n];
+    static tsk_size_t offsets[n+1];
+    for (int i=0; i<n/2; ++i) {
+        auto pid = SLiM_GetNextPedigreeID();
+        if (!i) request.firstPid = pid;
+        auto *child = children[i];
+        child->SetTskitNodeIdBase(shared_node_table.num_rows+2*i);
+        child->migrant_ = false;
+        for (int h=0; h<2; ++h) {
+            int j = 2*i+h;
+            nodeFlags[j] = flags;
+            times[j] = time;
+            populations[j] = child->subpopulation_->subpopulation_id_;
+            records[j] = h ? *metadata2 : *metadata1;
+            records[j].haplosome_id_ = 2*pid+h;
+            child->haplosomes_[h]->haplosome_id_ = 2*pid+h;
+            offsets[j+1] = (j+1)*sizeof(records[0]);
+        }
+    }
+    int err = tsk_node_table_append_columns(&shared_node_table, n, nodeFlags, times,
+        populations, nullptr, reinterpret_cast<const char *>(records), offsets);
+    if (err < 0) handle_error("tsk_node_table_append_columns", err);
+    request.children = nullptr;
+    request.edges = &treeseq_[0].tables_.edges;
+    return;
+}

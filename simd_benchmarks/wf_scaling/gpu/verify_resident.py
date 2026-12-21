@@ -13,7 +13,10 @@ parser.add_argument("--production-path", action="store_true", help="compare comp
 parser.add_argument("--seed", type=int, default=41, choices=(41,42,43))
 parser.add_argument("--parents", action="store_true", help="also sample all parent IDs at fitness checkpoints")
 parser.add_argument("--inherit", choices=("flat", "edits", "combined", "resident"), help="defer run installation, batch edits, combine both, or keep edited lists on device")
+parser.add_argument("--fast", action="store_true", help="check striped tally, direct fitness and packed GPU tables against stock and GSL")
 args = parser.parse_args()
+if args.fast and (args.inherit != "resident" or not args.production_path):
+    parser.error("--fast requires --inherit resident --production-path")
 if args.inherit and args.candidate != "tokens":
     parser.error("--inherit requires --candidate tokens")
 if args.parents and args.candidate in ("parents", "tokens"):
@@ -58,6 +61,8 @@ for gpu, binary in enumerate([args.cpu, args.gpu]):
             env["SLIM_GPU_FLAT"] = "1"
         if args.inherit == "resident":
             env["SLIM_GPU_RESIDENT_EDITS"] = "1"
+            if args.fast:
+                env.update(SLIM_GPU_STRIPED="1", SLIM_GPU_DIRECT="1", SLIM_GPU_PACKED="1", SLIM_GPU_OVERLAP="1", SLIM_GPU_WIDE="1", SLIM_GPU_CHECK_PACKED="1")
     p = subprocess.run([binary.resolve(), "-s", str(args.seed), "-d", f"SEED={args.seed}", "-d", f"FILE='{snapshot}'"],
                        input=script.encode(), capture_output=True, env=env)
     if p.returncode:
@@ -88,6 +93,10 @@ for gpu, binary in enumerate([args.cpu, args.gpu]):
             if kept < .9*total or (args.production_path and not restored):
                 raise ValueError("Insufficient resident edits or missing host restoration")
             print("Resident edits, reserved IDs, restored IDs", kept, reserved, restored)
+        if args.fast and "EARLY_GPU 2300" not in lines:
+            raise ValueError("Missing overlapping fitness batches")
+        if args.fast and "DIRECT 2300" not in lines:
+            raise ValueError("Missing direct fitness batches")
         if args.production_path:
             if not any(line.startswith("COST 2400 ") for line in lines):
                 raise ValueError("Missing GPU batches")

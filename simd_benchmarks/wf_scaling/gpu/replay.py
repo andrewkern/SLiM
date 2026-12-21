@@ -23,7 +23,13 @@ parser.add_argument("--candidate", choices=["filter", "map", "parents", "tokens"
 parser.add_argument("--measure", type=int, metavar="REPS", help="run just the candidate, with optional --stages")
 parser.add_argument("--pipeline", action="store_true", help="extract detailed parent and registry timings from --profile")
 parser.add_argument("--inherit", choices=("flat", "edits", "combined", "resident", "all"), help="defer run installation, batch edits, combine both, or keep edited lists on device")
+parser.add_argument("--race", type=int, help="rotate stock, previous resident GPU and current resident GPU for this many repetitions")
+parser.add_argument("--fast", action="store_true", help="enable the fast resident pipeline for the candidate only")
 args = parser.parse_args()
+if args.fast and args.inherit != "resident":
+    parser.error("--fast requires --inherit resident")
+if args.race is not None and (args.race < 1 or args.inherit != "resident" or not args.previous or args.measure or args.stages):
+    parser.error("--race requires --inherit resident and --previous without --measure or --stages")
 if args.inherit == "all" and (args.measure or args.stages):
     parser.error("--inherit all selects four rotating modes")
 if args.inherit and args.candidate != "tokens":
@@ -174,12 +180,25 @@ with args.out.open("w") as f:
         for rep in range(4 if args.paired or args.candidate else len(base)):
             offset = (rep+seed-41)%len(base)
             trials += [(rep+1, which) for which in base[offset:]+base[:offset]]
+        if args.race:
+            trials = []
+            base = ["original", "baseline", "tokens"]
+            for rep in range(args.race):
+                offset = (rep+seed-41)%len(base)
+                trials.extend((rep+1, which) for which in base[offset:]+base[:offset])
         if args.stages:
             trials = [(1, args.candidate or "both")]
         if args.measure:
             trials = [(i+1, args.candidate) for i in range(args.measure)]
         for rep, which in trials:
             env = os.environ.copy()
+            if args.fast:
+                for flag in ("STRIPED", "DIRECT", "PACKED", "WIDE", "OVERLAP"):
+                    key = "SLIM_GPU_" + flag
+                    if which in ("tokens", "verify"):
+                        env[key] = "1"
+                    else:
+                        env.pop(key, None)
             env.pop("SLIM_GPU_EDITS", None)
             env.pop("SLIM_GPU_FLAT", None)
             mode = args.inherit
@@ -188,6 +207,8 @@ with args.out.open("w") as f:
             if which in ("original", "baseline"):
                 mode = "combined" if which == "baseline" and args.inherit == "resident" else None
             env.pop("SLIM_GPU_RESIDENT_EDITS", None)
+            if args.race and which == "baseline":
+                mode = "resident"
             if mode == "resident":
                 env["SLIM_GPU_RESIDENT_EDITS"] = "1"
             if mode in ("edits", "combined", "resident"):
@@ -230,6 +251,10 @@ with args.out.open("w") as f:
             p = subprocess.run(cmd, input=script, text=True, capture_output=True, env=env)
             if p.returncode:
                 raise RuntimeError(p.stderr[-2000:])
+            if args.fast and which == "tokens":
+                markers = ["DIRECT 300"] if args.stages else ["DIRECT 300", "EARLY_GPU 300"]
+                if any(marker not in p.stderr.splitlines() for marker in markers):
+                    raise ValueError("Missing direct or overlapping fitness batches")
             times, = [s.split()[1:] for s in p.stdout.splitlines() if s.startswith("TIME ")]
             end, = [s.split()[1:] for s in p.stdout.splitlines() if s.startswith("END ")]
             if expected is None:

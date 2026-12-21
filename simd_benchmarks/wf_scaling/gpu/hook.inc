@@ -32,9 +32,17 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
         // Refresh it once per generation, including changed effects and reused IDs.
         if (block->last_used_index_ >= Batch::maxIDs) return false;
         const int tableSize = block->last_used_index_ + 1;
+        const bool early = directBatch && flatGeneration().pending;
+        const double *ready = nullptr;
+        if (early) {
+            ready = finishFitness();
+            flatGeneration().pending = false;
+            static int earlyCount = 0;
+            if (++earlyCount % 100 == 0) std::cerr << "EARLY_GPU " << earlyCount << std::endl;
+        }
         int mutations;
         const auto *registry = chromosome->MutationRegistry(&mutations);
-        for (int m=0; m<mutations; ++m) {
+        if (!early) for (int m=0; m<mutations; ++m) {
             const auto id = registry[m];
             const auto pos = block->mutation_buffer_[id].position_;
             if (pos > INT32_MAX) return false;
@@ -92,7 +100,7 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             if (persist) used = arena.used;
         }
         const auto packed = Clock::now();
-        const double *out = runBatch(individuals_count, runs, tableSize, used, filter ? tallyArena().offset : arena.offset, filteredRuns, map, tokensEnabled(), patchCount);
+        const double *out = early ? ready : runBatch(individuals_count, runs, tableSize, used, filter ? tallyArena().offset : arena.offset, filteredRuns, map, tokensEnabled(), patchCount, directBatch);
         if (filter) tallyArena().commit();
         if (persist) arena.commit();
         const auto copied = Clock::now();
@@ -109,7 +117,11 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             verifyMap(map, batch->ranges);
         }
 #endif
-        for (int i=0; i<individuals_count; ++i) {
+        if (directBatch) {
+            flatGeneration().fitness = out;
+            static uint64_t directCount = 0;
+            if (++directCount % 100 == 0) std::cerr << "DIRECT " << directCount << std::endl;
+        } else for (int i=0; i<individuals_count; ++i) {
             auto *ind = individuals_buffer[i];
             if (verify) {
                 (ind->*IncorporateEffects_Diploid_TEMPLATED)(species, ind->haplosomes_[0],
@@ -130,7 +142,7 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             packing += std::chrono::duration<double>(packed-start).count();
             transfer += std::chrono::duration<double>(copied-packed).count();
             scatter += std::chrono::duration<double>(Clock::now()-copied).count();
-            bytes += used*sizeof(int)+tableSize*sizeof(Entry)+individuals_count*2*sizeof(double) +
+            bytes += used*sizeof(int)+tableSize*sizeof(Entry)+individuals_count*(directBatch ? 1 : 2)*sizeof(double) +
                      (filter ? filteredRuns*(sizeof(Range)+(tokensEnabled() && map >= 0 ? sizeof(uintptr_t) : 0))+
                                (patchCount >= 0 ? patchCount*sizeof(Patch) : 2*individuals_count*sizeof(uint16_t)) : runs*individuals_count*sizeof(Pair));
         }
@@ -151,3 +163,6 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
 // A declined GPU batch must restore the conventional representation
 // before the stock diploid loop inspects haplosomes.
 flatGeneration().flush();
+if (directBatch)
+    for (int i=0; i<individuals_count; ++i)
+        individuals_buffer[i]->trait_info_[trait_index].phenotype_ = 1.0;

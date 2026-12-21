@@ -7,6 +7,7 @@ import subprocess
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("stock", type=Path)
 parser.add_argument("gpu", type=Path)
+parser.add_argument("--fast", action="store_true", help="check striped tally, direct fitness and packed GPU tables against stock and GSL")
 args = parser.parse_args()
 setup = (Path(__file__).parents[1]/"selection.slim").read_text().split("1 early()")[0]
 setup = setup.replace('initializeSLiMModelType("WF");',
@@ -41,6 +42,8 @@ for mode in ("stock", "flat", "edits", "combined", "resident"):
             env["SLIM_GPU_FLAT"] = "1"
         if mode == "resident":
             env["SLIM_GPU_RESIDENT_EDITS"] = "1"
+            if args.fast:
+                env.update(SLIM_GPU_STRIPED="1", SLIM_GPU_DIRECT="1", SLIM_GPU_PACKED="1", SLIM_GPU_OVERLAP="1", SLIM_GPU_WIDE="1", SLIM_GPU_CHECK_PACKED="1")
     proc = subprocess.run([(args.stock if mode == "stock" else args.gpu).resolve(), "-s", "41"],
                           input=script.encode(), env=env, capture_output=True)
     if proc.returncode:

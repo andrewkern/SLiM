@@ -1,9 +1,12 @@
 // Inside the serial, simple hermaphrodite reproduction loop. The exact
-// specialization excludes pedigree, spatial, variable offsets and tree data.
+// specialization excludes spatial models, callbacks and variable offsets.
 auto &state = parentState();
 const auto *table = static_cast<const gsl_ran_discrete_t *>(state.table);
 bool fixed0 = MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividualCrossed_1CH_A<0,false,false,false>;
 bool fixed1 = MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividualCrossed_1CH_A<1,false,false,false>;
+bool recordTrees = std::getenv("SLIM_GPU_TREES") && tokensEnabled() &&
+    MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividualCrossed_1CH_A<1,true,true,false>;
+fixed1 |= recordTrees;
 if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     (fixed0 || fixed1) && table && table->K == Batch::maxN &&
     !species_.IsNucleotideBased() && !species_.Chromosomes()[0]->using_DSB_model_ &&
@@ -17,9 +20,15 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     auto begin = Clock::now();
 #endif
 #include "gametes.inc"
+#include "tree_edits.inc"
+    static const bool directRequested = std::getenv("SLIM_GPU_DIRECT") && !std::getenv("SLIM_GPU_VERIFY");
+    bool unitChildren = residentEdits && fixed1 && directRequested;
+    if (unitChildren) view.previousCount = chr.MutationRegistryRun().size();
     ParentDraws *draws = parentDraws();
-    std::memcpy(draws->threshold, table->F, sizeof(draws->threshold));
-    for (int i=0; i<Batch::maxN; ++i) draws->alias[i] = uint16_t(table->A[i]);
+    if (!state.packed) {
+        std::memcpy(draws->threshold, table->F, sizeof(draws->threshold));
+        for (int i=0; i<Batch::maxN; ++i) draws->alias[i] = uint16_t(table->A[i]);
+    }
     auto lookup = [&](int j) {
         double u = draws->uniform[j];
         size_t c = size_t(u*table->K);
@@ -28,48 +37,71 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
 #ifdef SLIM_GPU_TIMING
     auto packed = Clock::now();
 #endif
+    auto event = [&](int j, int strand) __attribute__((noinline)) {
+#ifdef SLIM_GPU_TIMING
+        int kind = (state.mutations != 0) + 2*(state.breaks != 0) - 1;
+        ++timing.count[kind];
+        FitnessScope eventTimer(timing.event[kind]);
+#endif
+        draws->flags[j] |= 2;
+        plan.changed[plan.patches++] = j;
+        int index = int(lookup(j));
+        auto *child = p_subpop.child_individuals_[j/2];
+        auto *dest = child->haplosomes_[j%2];
+        // Read the two GPU tokens directly. Only a fallback needs
+        // the scattered haplosome pointers on the parent objects.
+        if (view.runs) {
+            auto *left = reinterpret_cast<const MutationRun *>(view.runs[2*index+strand]);
+            auto *right = reinterpret_cast<const MutationRun *>(view.runs[2*index+1-strand]);
+            if (queueEdit(dest, left, right)) {
+                if (recordTrees) recordEdit(dest, j);
+                return;
+            }
+        }
+        auto *parent = source_subpop.parent_individuals_[index];
+        if (view.runs) {
+            for (int h=0; h<2; ++h)
+                parent->haplosomes_[h]->mutruns_[0] = reinterpret_cast<const MutationRun *>(view.runs[2*index+h]);
+        } else if (queueEdit(dest, parent->haplosomes_[strand]->mutruns_[0],
+                            parent->haplosomes_[1-strand]->mutruns_[0])) {
+            if (recordTrees) recordEdit(dest, j);
+            return;
+        }
+        // Stock code consumes all remaining draws before the next
+        // gamete, including breakpoint positions and mutation effects.
+        if (residentEdits) {
+            uintptr_t inputs[] = {reinterpret_cast<uintptr_t>(parent->haplosomes_[0]->mutruns_[0]),
+                                  reinterpret_cast<uintptr_t>(parent->haplosomes_[1]->mutruns_[0])};
+            restoreGametes<MutationRun>(inputs, 2);
+        }
+        state.supplied = true;
+        if (recordTrees)
+            HaplosomeCrossed<true,false>(chr, *dest, parent->haplosomes_[strand],
+                parent->haplosomes_[1-strand], nullptr, nullptr);
+        else HaplosomeCrossed<false,false>(chr, *dest,
+            parent->haplosomes_[strand], parent->haplosomes_[1-strand], nullptr, nullptr);
+        state.supplied = false;
+    };
+    // Both parent uniforms precede either gamete. Rare events consume
+    // their additional draws before advancing to the next gamete.
     for (int i=0; i<Batch::maxN; ++i) {
-        // Both GSL uniforms precede either gamete's draws. No rejection
-        // sampling for selfing is allowed in this path.
-        draws->uniform[2*i] = gsl_rng_uniform(&rng_state->gsl_rng_);
-        draws->uniform[2*i+1] = gsl_rng_uniform(&rng_state->gsl_rng_);
-        auto *child = p_subpop.child_individuals_[i];
-        child->migrant_ = false;
-        if (fixed0) child->_InitializePerTraitInformation<0>();
-        else child->_InitializePerTraitInformation<1>();
+        draws->uniform[2*i] = Eidos_rng_uniform_doubleCO(rng_state->pcg64_rng_);
+        draws->uniform[2*i+1] = Eidos_rng_uniform_doubleCO(rng_state->pcg64_rng_);
+        if (!unitChildren) {
+            auto *child = p_subpop.child_individuals_[i];
+            child->migrant_ = false;
+            if (fixed0) child->_InitializePerTraitInformation<0>();
+            else child->_InitializePerTraitInformation<1>();
+        }
         for (int side=0; side<2; ++side) {
-            int j = 2*i+side;
+            int j = 2*i+side, mutations, breaks;
             int strand = Eidos_RandomBool(rng_state);
             draws->flags[j] = strand;
-            chr.DrawMutationAndBreakpointCounts(IndividualSex::kHermaphrodite, &state.mutations, &state.breaks);
-            if (state.mutations || state.breaks) {
-#ifdef SLIM_GPU_TIMING
-                int kind = (state.mutations != 0) + 2*(state.breaks != 0) - 1;
-                ++timing.count[kind];
-                FitnessScope eventTimer(timing.event[kind]);
-#endif
-                draws->flags[j] |= 2;
-                plan.changed[plan.patches++] = j;
-                int index = int(lookup(j));
-                auto *parent = source_subpop.parent_individuals_[index];
-                if (view.runs) {
-                    // Only eventful parents can enter stock crossover code.
-                    for (int h=0; h<2; ++h)
-                        parent->haplosomes_[h]->mutruns_[0] = reinterpret_cast<const MutationRun *>(view.runs[2*index+h]);
-                }
-                if (queueEdit(child->haplosomes_[side], parent->haplosomes_[strand]->mutruns_[0],
-                              parent->haplosomes_[1-strand]->mutruns_[0])) continue;
-                // Stock code consumes all remaining draws before the next
-                // gamete, including breakpoint positions and mutation effects.
-                if (residentEdits) {
-                    uintptr_t inputs[] = {reinterpret_cast<uintptr_t>(parent->haplosomes_[0]->mutruns_[0]),
-                                          reinterpret_cast<uintptr_t>(parent->haplosomes_[1]->mutruns_[0])};
-                    restoreGametes<MutationRun>(inputs, 2);
-                }
-                state.supplied = true;
-                HaplosomeCrossed<false,false>(chr, *child->haplosomes_[side],
-                    parent->haplosomes_[strand], parent->haplosomes_[1-strand], nullptr, nullptr);
-                state.supplied = false;
+            chr.DrawMutationAndBreakpointCounts(IndividualSex::kHermaphrodite, &mutations, &breaks);
+            if (mutations || breaks) {
+                state.mutations = mutations;
+                state.breaks = breaks;
+                event(j, strand);
             }
         }
     }
@@ -88,12 +120,16 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     // generation must have finished before resolveParents overwrites it.
     if (audit) view.flush();
     view.runs = nullptr;
+    view.unitChildren = unitChildren;
+    view.direct = false;
+    view.fitness = nullptr;
     plan.deviceSources = tokensEnabled();
-    auto *sources = (!plan.deviceSources || audit) ? plan.sources : nullptr;
+    auto *sources = (!plan.deviceSources || audit || recordTrees) ? plan.sources : nullptr;
     uintptr_t *runs = resolveParents(sources, plan.deviceSources ? (plan.tick & 1) : -1);
 #ifdef SLIM_GPU_TIMING
     auto resolved = Clock::now();
 #endif
+#include "tree_edges.inc"
     if (defer) {
         for (int k=0; k<plan.patches; ++k) {
             int j = plan.changed[k];
@@ -104,6 +140,19 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         view.restore = [](void *buffer, const uintptr_t *ids) {
             if (residentRequested) restoreGametes<MutationRun>(ids, Inheritance::size);
             auto **inds = static_cast<Individual **>(buffer);
+            auto &current = flatGeneration();
+            if (current.unitChildren) {
+                for (int i=0; i<Batch::maxN; ++i) {
+                    auto *ind = inds[i];
+                    ind->migrant_ = false;
+                    ind->_InitializePerTraitInformation<1>();
+                    if (current.fitness) {
+                        double w = current.fitness[i];
+                        ind->trait_info_[0].phenotype_ = w;
+                        ind->cached_fitness_UNSAFE_ = w > 0 ? w : 0;
+                    }
+                }
+            }
             for (int j=0; j<Inheritance::size; ++j)
                 inds[j/2]->haplosomes_[j%2]->mutruns_[0] = reinterpret_cast<const MutationRun *>(ids[j]);
         };

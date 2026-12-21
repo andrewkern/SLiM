@@ -1,7 +1,7 @@
 if (editCount) {
     auto &raw = tallyArena();
-    int base = residentEdits && outputSize <= arenaSize-raw.offset ? raw.offset : -1;
-    buildGametes(editCount, outputSize, base, audit);
+    int base = residentEdits && outputSize <= arenaCapacity()-raw.offset ? raw.offset : -1;
+    buildGametes(editCount, outputSize, base, audit, plan.tick & 1);
     if (base >= 0) {
         raw.offset += outputSize;
         editTraffic().edits += editCount;

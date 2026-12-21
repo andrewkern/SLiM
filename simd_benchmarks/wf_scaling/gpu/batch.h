@@ -5,8 +5,11 @@ struct Pair { int start[2], end[2]; };
 struct Entry { int position, id; float het, hom; };
 struct Range { int start, length; };
 struct Patch { uint16_t child, slot; };
+#ifndef SLIM_GPU_POPULATION
+#define SLIM_GPU_POPULATION 10000
+#endif
 struct Batch {
-    static constexpr int maxN = 10000, maxRuns = 16, maxEntries = 2000000, maxIDs = 65536;
+    static constexpr int maxN = SLIM_GPU_POPULATION, maxRuns = 16, maxEntries = 2000000, maxIDs = 65536;
     double initial[maxN];
     Pair pairs[maxN * maxRuns];
     int ids[maxEntries];
@@ -19,7 +22,8 @@ struct Batch {
     uintptr_t fresh[2*maxN], tokens[2][2*maxN];
 };
 Batch *getBatch();
-const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map, bool tokens, int patchCount);
+const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map, bool tokens, int patchCount, bool direct, bool async=false);
+const double *finishFitness();
 void verifyMap(int map, const Range *ranges);
 
 struct WeightedRun { int start, length, copies; };
@@ -30,8 +34,15 @@ struct Tally {
     int counts[Batch::maxIDs];
 };
 Tally *getTally();
+void finishTally();
 void runTally(int runs, int entries, int offset, int ids);
-constexpr int arenaSize = 1 << 24;
+// Leave the original arenas unchanged for the other benchmark modes.
+// Reserve enough space for a typical 100-tick interval between deduplication.
+#include <cstdlib>
+inline int arenaCapacity() {
+    static const int amount = std::getenv("SLIM_GPU_WIDE") ? 1<<26 : 1<<24;
+    return amount;
+}
 
 #ifndef __CUDACC__
 #include <cstdlib>
@@ -48,7 +59,7 @@ struct RunArena {
         offset = 0;
     }
     void begin(int capacity) {
-        if (arenaSize-offset < capacity) reset();
+        if (arenaCapacity()-offset < capacity) reset();
         hits = misses = used = 0;
     }
     int append(uint64_t &handle, const int *src, int n, int *staging, int capacity) {
@@ -87,9 +98,16 @@ struct FlatGeneration {
     uintptr_t *runs = nullptr;
     void *individuals = nullptr;
     void (*restore)(void *, const uintptr_t *) = nullptr;
+    bool unitChildren = false, direct = false;
+    const double *fitness = nullptr;
+    int previousCount = 0;
+    bool pending = false;
     void flush() {
+        if (pending) { finishFitness(); pending = false; }
         if (runs) restore(individuals, runs);
         runs = nullptr;
+        unitChildren = direct = false;
+        fitness = nullptr;
     }
 };
 inline FlatGeneration &flatGeneration() { static FlatGeneration view; return view; }
@@ -127,10 +145,15 @@ ParentDraws *parentDraws();
 uintptr_t *resolveParents(uint16_t *sources, int map);
 
 #ifndef __CUDACC__
+struct TreeRequest {
+    void *children = nullptr, *edges = nullptr;
+    int64_t firstPid = 0;
+};
+inline TreeRequest &treeRequest() { static TreeRequest request; return request; }
 struct ParentState {
     const void *table = nullptr;
     int mutations = 0, breaks = 0;
-    bool supplied = false;
+    bool supplied = false, packed = false;
 };
 inline ParentState &parentState() { static ParentState state; return state; }
 inline bool parentsEnabled() {
@@ -158,7 +181,7 @@ struct EditBatch {
     int lengths[capacity], ids[maxIDs];
 };
 EditBatch *editBatch();
-void buildGametes(int count, int ids, int base, bool audit);
+void buildGametes(int count, int ids, int base, bool audit, int parentMap);
 void readGametes(int count, int ids);
 
 #ifndef __CUDACC__
@@ -213,3 +236,11 @@ inline bool flatEnabled() {
     return enabled;
 }
 #endif
+void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, double *right, const double *time);
+
+// One autosome, integer coordinates. CUDA computes the marginal ancestry
+// labels, coalescences and mutation-node assignments in input node IDs.
+struct WFEdge { int left, right, parent, child; };
+struct WFMutation { int node, position; };
+bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
+                int &output, int mutations, WFMutation *sites);

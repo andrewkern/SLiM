@@ -13,7 +13,10 @@ parser.add_argument("--nvcc", default="nvcc")
 parser.add_argument("--arch", default="sm_80")
 parser.add_argument("--profile", action="store_true", help="record WF stage times and CUDA kernel events")
 parser.add_argument("--gametes", action="store_true", help="also count mutation and breakpoint draws during profiling")
+parser.add_argument("--population", type=int, default=10000, help="fixed diploid count for this GPU benchmark binary")
 args = parser.parse_args()
+if not 1 <= args.population <= 10000:
+    parser.error("--population must be between 1 and 10000")
 if args.gametes and not args.profile:
     parser.error("--gametes requires --profile")
 build, out = args.build.resolve(), args.out.resolve()
@@ -27,8 +30,13 @@ src = (root / "core/individual.cpp").read_text()
 start = src.index("void Individual_Class::DemandPhenotype_SUBPOP(")
 pos = src.index("\n", src.index("{", src.index("case ChromosomeType::kZ_ZSexChromosome:", start)))
 src = '#include "batch.h"\n#include <cstring>\n#include <chrono>\n' + src[:pos] + '\n#include "hook.inc"' + src[pos:]
+# Direct batches start at a unit phenotype in the device kernel.
+pos = src.index("for (int trait_indices_index", src.index("recalc_decisions.resize(", start))
+src = src[:pos] + "const bool directBatch = flatGeneration().direct;\n    if (!directBatch) " + src[pos:]
 (out / "individual.cpp").write_text(src)
-defines = ["-DSLIM_GPU_TIMING"] if args.profile else []
+defines = [f"-DSLIM_GPU_POPULATION={args.population}"]
+if args.profile:
+    defines.append("-DSLIM_GPU_TIMING")
 subprocess.run([args.nvcc, *defines, "-O3", "-arch="+args.arch, "-std=c++14", "-lib", here / "batch.cu",
                 "-o", out / "libbatch.a"], check=True)
 
@@ -61,6 +69,40 @@ def replace_object(name):
 
 if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
     src = (root / "core/subpopulation.cpp").read_text()
+    start = src.index("void Subpopulation::UpdateFitness(")
+    pos = src.index("if (has_constant_fitness)\n", src.index("has_constant_fitness = false;", start))
+    src = src[:pos] + '#include "direct.inc"\n    ' + src[pos:]
+    pos = src.index("(this->*(_CalculateFitnessAfterDemand_TEMPLATED))", start)
+    src = src[:pos] + "if (!flatGeneration().fitness) " + src[pos:]
+    pos = src.index("double fitness = (double)parent_individuals_[i]->cached_fitness_UNSAFE_;", src.index("void Subpopulation::UpdateWFFitnessBuffers("))
+    src = src[:pos] + """if (auto *gpu = flatGeneration().fitness) {
+                    double w = gpu[i] > 0 ? gpu[i] : 0;
+                    cached_parental_fitness_[i] = w;
+                    totalFitness += w;
+                    continue;
+                }
+                """ + src[pos:]
+    # GPU distributions can reuse the existing GSL allocation while
+    # packing the upload. Keep the conventional table valid for scripts.
+    start = src.index("void Subpopulation::UpdateWFFitnessBuffers(")
+    pos = src.index("{", start)+1
+    src = src[:pos] + """
+    double gpuTotal = 0;
+    parentState().packed = false;
+    """ + src[pos:]
+    pos = src.index("if (totalFitness <= 0.0)", src.index("if (auto *gpu", start))
+    src = src[:pos] + "gpuTotal = totalFitness;\n            " + src[pos:]
+    pos = src.index("if (lookup_parent_)", start)
+    src = src[:pos] + """
+        if (flatGeneration().fitness && lookup_parent_ && lookup_parent_->K == Batch::maxN &&
+            parentState().table == lookup_parent_ && std::getenv("SLIM_GPU_PACKED")) {
+#ifdef SLIM_GPU_TIMING
+            FitnessScope timer_packed(fitnessTimers().lookup);
+#endif
+#include "packed.inc"
+            return;
+        }
+        """ + src[pos:]
     # Borrow the current GSL table only until its owner frees it.
     src = src.replace("gsl_ran_discrete_free(lookup_parent_);",
                       "{ parentState().table = nullptr; gsl_ran_discrete_free(lookup_parent_); }")
@@ -128,6 +170,24 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
             traits_.size() == 1 && pure_independent_dominance_traits.empty())
             species_is_all_nonneutral = true;
         """ + src[pos:]
+    pos = src.index("metadata1->haplosome_id_ =", src.index("void Species::SetCurrentNewIndividual("))
+    src = src[:pos] + '#include "tree_nodes.inc"\n    ' + src[pos:]
+    pos = src.index("edge_plus_time *temp_edge_data", src.index("slim_sort_edges(tsk_table_sorter_t"))
+    src = src[:pos] + """
+    auto &nodes = sorter->tables->nodes;
+    if (std::getenv("SLIM_GPU_TREES") && num_rows >= 4096 &&
+        num_rows <= (1u << 24) && nodes.num_rows <= (1u << 24)) {
+        auto &e = sorter->tables->edges;
+        sortTreeEdges(int(num_rows), int(nodes.num_rows), e.parent, e.child, e.left, e.right, nodes.time);
+        return 0;
+    }
+    """ + src[pos:]
+    pos = src.index("// remove redundant sites we added", src.index("void Species::_SimplifyTreeSequence("))
+    src = src[:pos] + '#include "tree_prune.inc"\n    ' + src[pos:]
+    pos = src.index("int ret = tsk_table_collection_simplify(", src.index("void Species::_SimplifyTreeSequence("))
+    src = src[:pos] + '#include "tree_simplify.inc"\n' + src[src.index(";", pos)+1:]
+    pos = src.index("{", src.index("void Species::CrosscheckTreeSeqIntegrity("))+1
+    src = src[:pos] + "\n    inheritance().invalidate();\n" + src[pos:]
     (out / "species.cpp").write_text(src)
     replace_object("species")
     src = (root / "core/population.cpp").read_text()

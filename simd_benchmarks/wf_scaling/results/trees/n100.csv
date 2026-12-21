@@ -1,0 +1,5 @@
+N,generations,record,seed,order,build,wall_s,mutations,selected,fitness_batches,tally_batches,parent_batches,early_batches,nodes,edges,trees,gpu_simplifications,simplifications
+100,5000,1,41,1,gpu,1.623114,31,14,5000,4801,4900,4900,396,485,40,237,237
+100,5000,1,41,2,stock,0.492621,31,14,0,0,0,0,396,485,40,,
+100,5000,1,42,1,stock,0.535278,22,4,0,0,0,0,377,430,22,,
+100,5000,1,42,2,gpu,1.699021,22,4,5000,4801,4900,4900,377,430,22,249,249

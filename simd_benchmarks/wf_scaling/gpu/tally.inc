@@ -8,7 +8,7 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
     const int entries = mutation_block->last_used_index_+1;
     auto &pool = chromosome->ChromosomeMutationRunContextForThread(0).in_use_pool_;
     RunArena &arena = tallyArena();
-    if (arenaSize-arena.offset < Tally::maxEntries) flatGeneration().flush();
+    if (arenaCapacity()-arena.offset < Tally::maxEntries) flatGeneration().flush();
     arena.begin(Tally::maxEntries);
     Tally *data = getTally();
     int n = 0;
@@ -33,6 +33,8 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
         const auto packed = Clock::now();
         runTally(n, entries, arena.offset, arena.used);
         arena.commit();
+#include "early.inc"
+        finishTally();
         const auto returned = Clock::now();
         if (std::getenv("SLIM_GPU_VERIFY")) {
             // Independent full scan of the original CPU lists, including neutral mutations.

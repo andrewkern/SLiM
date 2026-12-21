@@ -10,7 +10,10 @@ parser.add_argument("gpu", type=Path)
 parser.add_argument("--tokens", action="store_true", help="also gather mutation run identities on the GPU")
 parser.add_argument("--inherit", action="store_true", help="exercise GPU edits, deferred runs and capacity fallback")
 parser.add_argument("--resident-edits", action="store_true", help="test lazy list restoration during CPU fallback")
+parser.add_argument("--fast", action="store_true", help="check striped tally, direct fitness and packed GPU tables against stock and GSL")
 args = parser.parse_args()
+if args.fast:
+    args.resident_edits = True
 if args.resident_edits:
     args.inherit = True
 if args.inherit:
@@ -44,6 +47,8 @@ for reject in ("F", "T"):
             if args.resident_edits:
                 env.pop("SLIM_GPU_VERIFY")
                 env["SLIM_GPU_RESIDENT_EDITS"] = "1"
+                if args.fast:
+                    env.update(SLIM_GPU_STRIPED="1", SLIM_GPU_DIRECT="1", SLIM_GPU_PACKED="1", SLIM_GPU_OVERLAP="1", SLIM_GPU_WIDE="1", SLIM_GPU_CHECK_PACKED="1")
         proc = subprocess.run([binary.resolve(), "-s", "41", "-d", f"REJECT={reject}"],
                               input=model.encode(), capture_output=True, env=env)
         if proc.returncode:

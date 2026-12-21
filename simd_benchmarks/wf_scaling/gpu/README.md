@@ -1,5 +1,9 @@
 # Experimental CUDA fitness batch
 
+See [CUDA tree recording and WF simplification](TREES.md) for the recording benchmarks.
+See [fresh simulations with and without tree recording](END_TO_END.md)
+and the [fast resident WF pipeline](FAST.md) for matched stock comparisons.
+
 This builds a local benchmark executable, leaving the normal CMake targets
 free of CUDA dependencies. The build script inserts [hook.inc](hook.inc)
 into a temporary copy of the subpopulation phenotype loop. It reuses the
@@ -20,7 +24,8 @@ See [keeping edited mutation lists on the GPU](RESIDENT_EDITS.md) for the next c
 ## Scope
 
 Use only for the [WF benchmark](../long.slim). The hook expects a complete
-mutation registry at fitness evaluation, 10,000 diploids, one autosome,
+mutation registry at fitness evaluation, a fixed diploid count (default 10,000,
+set with `build.py --population`), one autosome,
 one multiplicative trait, no active mutation callbacks, full recomputation,
 32-bit positions, at most 16 runs per haplosome, fewer than 65,536 as the
 largest mutation index and at most two million packed indices. The CPU
