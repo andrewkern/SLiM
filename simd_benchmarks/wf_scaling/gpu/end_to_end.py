@@ -57,7 +57,10 @@ run_counts.add_argument("--require-run-counts", action="store_true", help="requi
 parser.add_argument("--resident-loop", action="store_true", help="keep populations, fitness and parent tables on CUDA between WF ticks")
 parser.add_argument("--check-loop", action="store_true", help="compare every resident parent table with bundled GSL (untimed)")
 parser.add_argument("--loop-depth", type=int, choices=range(1,11), help="maximum consecutive generations per CUDA graph")
-parser.add_argument("--host-scan", action="store_true", help="use the scalar count-draw scan inside the resident loop")
+scan = parser.add_mutually_exclusive_group()
+scan.add_argument("--host-scan", action="store_true", help="use the scalar count-draw scan inside the resident loop")
+scan.add_argument("--legacy-spans", action="store_true", help="use the original GPU scan with a checkpoint per span even at low rates")
+parser.add_argument("--eager-mutations", action="store_true", help="construct each mutation object at birth inside the resident loop")
 parser.add_argument("--loop-stress", action="store_true", help="compare whole populations and mutation counts across script and fixation boundaries")
 parser.add_argument("--loop-transitions", action="store_true", help="change rates, population size, selfing and fixation policy in a 130-tick WF model")
 records = parser.add_mutually_exclusive_group()
@@ -74,7 +77,8 @@ if args.loop_stress:
     if args.steps < 110 or args.stress or args.window_stress:
         parser.error("--loop-stress needs at least 110 steps and its own model")
     args.check_loop = True
-if args.check_loop or args.loop_depth or args.host_scan or args.host_records or args.require_records:
+if (args.check_loop or args.loop_depth or args.host_scan or args.legacy_spans
+        or args.eager_mutations or args.host_records or args.require_records):
     args.resident_loop = True
 if args.resident_loop:
     if (args.host_inputs or args.require_device_inputs or args.check_run_counts or args.host_run_counts
@@ -209,6 +213,10 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                         env["SLIM_GPU_HOST_RECORDS"] = "1"
                     if args.host_scan:
                         env["SLIM_GPU_HOST_SCAN"] = "1"
+                    if args.legacy_spans:
+                        env["SLIM_GPU_LEGACY_SPANS"] = "1"
+                    if args.eager_mutations:
+                        env["SLIM_GPU_EAGER_MUTATIONS"] = "1"
                     if args.loop_depth:
                         env["SLIM_GPU_LOOP_DEPTH"] = str(args.loop_depth)
                     if args.check_loop:
