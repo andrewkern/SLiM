@@ -51,7 +51,6 @@ void wfReadIDs(int offset, int count, int *ids);
 const WFProof *wfProof(int slot);
 
 #ifndef __CUDACC__
-#include "wf_pool.h"
 // Device masks refer to the registry *before* the stock swap/pop pass.
 // A removed tail element is revisited at the same index. Otherwise
 // advance directly to the next set bit in the unvisited prefix.

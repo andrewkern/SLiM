@@ -210,15 +210,17 @@ __global__ void wfSiteKeys(const WFMutation *mapped, int *order, uint64_t *keys,
     keys[i] = mapped[i].node < 0 ? UINT32_MAX : uint32_t(mapped[i].position);
 }
 
-__global__ void wfSortKeys(WFWork w, int *order, uint64_t *keys, int n, int pass) {
+__global__ void wfSortKeys(WFWork w,int *order,uint64_t *keys,int n,int pass,int childBits,int leftBits) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i >= n) return;
     if (pass == 0) {
         order[i] = i;
         keys[i] = w.result[i].left;
     } else {
+        if (pass==2) order[i] = i;
         WFEdge e = w.result[order[i]];
-        keys[i] = (uint64_t(w.nodes[e.parent].first)<<32) | uint32_t(e.child);
+        uint64_t key = (uint64_t(w.nodes[e.parent].first)<<childBits) | unsigned(e.child);
+        keys[i] = pass==2 ? (key<<leftBits) | unsigned(e.left) : key;
     }
 }
 // Squash runs of contiguous intervals without joining input-root edges
@@ -298,14 +300,11 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
         // generation. An empty frontier leaves all later counters at zero.
         int active = n;
         for (int depth=0; depth<maxDepth && active; depth+=16) {
-            if (depth>=16) {
-                int blocks = std::min(512,(active+3)/4);
-                for (int j=0; j<16; ++j)
-                    wfWarpAdvance<<<blocks,128>>>(w,n,depth+j,length);
-            } else {
-                int blocks = std::min(512,(active+127)/128);
-                for (int j=0; j<16; ++j)
-                    wfAdvance<<<blocks,128>>>(w,n,depth+j,length);
+            for (int j=0;j<16;++j) {
+                if (depth+j<4)
+                    wfAdvance<<<std::min(512,(active+127)/128),128>>>(w,n,depth+j,length);
+                else
+                    wfWarpAdvance<<<std::min(512,(active+3)/4),128>>>(w,n,depth+j,length);
             }
             check(cudaGetLastError());
             check(cudaMemcpy(&active,w.counts+depth+16,sizeof(int),cudaMemcpyDeviceToHost));
@@ -324,10 +323,16 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
     auto &sort = edgeWorkspace();
     sort.reserve(siteOrder ? std::max(output,mutations) : output);
     int *ids = sort.a, *next = sort.b;
-    for (int pass=0; pass<2; ++pass) {
-        wfSortKeys<<<(output+255)/256,256>>>(w,ids,sort.keys,output,pass);
+    // Pack (parent rank, child, left) into one key whenever it fits.
+    // The rank is an index into the input edges, even after a split.
+    auto bits = [](int bound) { return bound>1 ? 32-__builtin_clz(unsigned(bound-1)) : 1; };
+    int childBits = bits(n), leftBits = bits(length), pairBits = bits(count)+childBits;
+    bool packed = pairBits+leftBits<=64;
+    for (int pass=packed ? 2 : 0;pass<(packed ? 3 : 2);++pass) {
+        wfSortKeys<<<(output+255)/256,256>>>(w,ids,sort.keys,output,pass,childBits,leftBits);
         size_t bytes = sort.bytes;
-        check(cub::DeviceRadixSort::SortPairs(sort.scratch,bytes,sort.keys,sort.sorted,ids,next,output));
+        int endBit = packed ? pairBits+leftBits : pass ? pairBits : leftBits;
+        check(cub::DeviceRadixSort::SortPairs(sort.scratch,bytes,sort.keys,sort.sorted,ids,next,output,0,endBit));
         std::swap(ids,next);
     }
     wfSquash<<<(output+255)/256,256>>>(w,ids,output);

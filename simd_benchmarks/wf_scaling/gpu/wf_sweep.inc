@@ -9,7 +9,6 @@ auto sweep = [&]() -> bool {
         mutations.derived_state_length%sizeof(slim_mutationid_t) ||
         std::getenv("SLIM_GPU_HOST_TRACKED")) return false;
     auto *block = mutation_block_->mutation_buffer_;
-    auto &pool = wfPool();
     static std::vector<slim_mutationid_t> ids;
     static std::vector<int> keep;
     size_t n = tracked.size();

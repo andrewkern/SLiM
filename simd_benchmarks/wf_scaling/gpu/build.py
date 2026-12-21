@@ -194,7 +194,10 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     src = src[:pos] + " }" + src[pos:]
     # Include deferred rows in the adaptive simplification schedule.
     pos = src.index("uint64_t old_table_size = 0;", src.index("void Species::CheckAutoSimplification("))
-    src = src[:pos] + "generationLoop().drain();\n            uint64_t old_table_size = treeWindow().rows.size()*TreeWindow::n + treeWindow().edgeCount;" + src[src.index(";",pos)+1:]
+    src = src[:pos] + """generationLoop().drain();
+            // Each deferred event accounts for one site and one mutation.
+            uint64_t old_table_size = treeWindow().rows.size()*TreeWindow::n + treeWindow().edgeCount
+                + 2*wfPool().pending.size();""" + src[src.index(";",pos)+1:]
     for phase in ("old", "new"):
         for table in ("nodes", "edges"):
             term = f"{phase}_table_size += (uint64_t)tsinfo.tables_.{table}.num_rows;"

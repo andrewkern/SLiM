@@ -312,6 +312,7 @@ const WindowLink *compactWindow(int generations, bool simplify, int first,
 #endif
 #include "wf_records.h"
 #ifndef __CUDACC__
+#include "wf_pool.h"
 // Only the most recent fixed-size cohort is externally observable. Scripts
 // and departures from the eligible WF loop flush all pending generations.
 // Only a scheduled simplification can request lossy compaction.
@@ -329,6 +330,7 @@ struct TreeWindow {
     int parent(int i) const { return rows.size()==1 ? bases[i] : base()-n+2*i; }
     std::function<void(bool)> write;
     void flush(bool simplify=false) {
+        wfPool().publish();
         wfRecords().flush();
         if (rows.empty()) return;
         write(simplify);

@@ -11,8 +11,6 @@ auto precedes = [&](int a, int b) {
 };
 static std::vector<char> states;
 static std::vector<double> times;
-states.clear();
-times.clear();
 int kept = 0;
 while (kept < int(siteOrder.size()) && mapped[siteOrder[kept]].node >= 0) {
     int first = kept++;
@@ -25,8 +23,11 @@ while (kept < int(siteOrder.size()) && mapped[siteOrder[kept]].node >= 0) {
 // Only variable-length states and times need scratch space. The mapped
 // array owns the surviving positions and node IDs. Empty metadata and
 // ancestral-state offsets remain valid when truncating the tables.
-states.reserve(mutations.derived_state_length);
-times.reserve(kept);
+states.resize(mutations.derived_state_length);
+times.resize(kept);
+tsk_size_t offset = 0;
+static std::vector<tsk_size_t> stateOffsets;
+stateOffsets.resize(kept+1);
 int unique = 0, last = -1;
 for (int i=0; i<kept; ++i) {
     int k = siteOrder[i];
@@ -34,21 +35,18 @@ for (int i=0; i<kept; ++i) {
     if (last != row.position) sites.position[unique++] = last = row.position;
     mutations.site[i] = unique-1;
     mutations.node[i] = row.node;
-    times.push_back(mutations.time[k]);
+    times[i] = mutations.time[k];
     auto start = mutations.derived_state_offset[k], stop = mutations.derived_state_offset[k+1];
-    if (stop > start) states.insert(states.end(),mutations.derived_state+start,mutations.derived_state+stop);
-}
-tsk_size_t offset = 0;
-static std::vector<tsk_size_t> stateOffsets;
-stateOffsets.resize(kept+1);
-for (int i=0; i<kept; ++i) {
-    int k = siteOrder[i];
-    offset += mutations.derived_state_offset[k+1]-mutations.derived_state_offset[k];
+    if (stop-start==sizeof(slim_mutationid_t))
+        std::memcpy(states.data()+offset,mutations.derived_state+start,sizeof(slim_mutationid_t));
+    else if (stop>start)
+        std::memcpy(states.data()+offset,mutations.derived_state+start,stop-start);
+    offset += stop-start;
     stateOffsets[i+1] = offset;
 }
 std::copy(stateOffsets.begin(),stateOffsets.end(),mutations.derived_state_offset);
 std::copy(times.begin(),times.end(),mutations.time);
-if (!states.empty()) std::memcpy(mutations.derived_state,states.data(),states.size());
+if (offset) std::memcpy(mutations.derived_state,states.data(),offset);
 err = tsk_site_table_truncate(&sites,unique);
 if (err < 0) handle_error("site truncate",err);
 err = tsk_mutation_table_truncate(&mutations,kept);

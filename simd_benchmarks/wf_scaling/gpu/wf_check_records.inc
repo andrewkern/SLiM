@@ -4,6 +4,8 @@ if (recorded.active()) recorded.restore();
 int rc = tsk_table_collection_copy(&tables,&reference,0);
 if (rc<0) handle_error("copy resident WF reference",rc);
 std::swap(reference,tables);
+// Include even lost mutations in the independent tskit calculation.
+if (!wfPool().pending.empty()) wfPool().write(false);
 win.write(true);
 std::swap(reference,tables);
 rc = tsk_table_collection_sort(&reference,nullptr,0);

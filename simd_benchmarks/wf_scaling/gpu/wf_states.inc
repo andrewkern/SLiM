@@ -1,6 +1,5 @@
 // A complete event stream is in stock child/site order. Read only deeper
 // inherited stacks from the arena. A single previous ID is in the reply.
-TreeClock stateTimer("mutation_states");
 auto &tables = *static_cast<tsk_table_collection_t *>(treeRequest().tables);
 auto *block = mutation_block_->mutation_buffer_;
 auto &pool = wfPool();

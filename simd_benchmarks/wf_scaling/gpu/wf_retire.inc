@@ -24,8 +24,31 @@ for (int i=0;i<group.pending;++i) {
     group.retiring = i+1;
     const auto &added = item.added;
     if (item.states && !added.empty()) {
+        TreeClock stateTimer("mutation_states");
         const auto *stacks = wfStacks(i);
+        auto deferSites = [&]() {
+            auto &cache = wfPool();
+            if (!cache.active() || !chrom.treeseq_substitutions_map_.empty()) return false;
+            auto &rows = cache.pending;
+            auto start = rows.size();
+            int base = window.first+item.generation*TreeWindow::n;
+            int singles = 0;
+            for (size_t k=0;k<added.size();++k) {
+                if (stacks[k].depth>1) {
+                    rows.resize(start);
+                    return false;
+                }
+                singles += stacks[k].depth;
+                rows.push_back({added[k].id,base+added[k].child,stacks[k].previous});
+            }
+            if (std::getenv("SLIM_GPU_TREE_TIMING"))
+                std::cerr << "STATE_ROWS " << added.size() << " " << singles << " 0 0" << std::endl;
+            return true;
+        };
+        if (!deferSites()) {
+            wfPool().publish();
 #include "wf_states.inc"
+        }
     }
     group.removed = wfRemoved(i);
     if (wfPool().active()) {

@@ -10,6 +10,43 @@ __device__ int wfMinimum(int end) {
     return end;
 #endif
 }
+// Stage a parent's output so the warp allocates a consecutive chunk at
+// a time. Successive segment loads by the next ancestor often share L1.
+__device__ bool wfStoreSegments(WFWork w,int p,int &tail,int &size,Segment seg) {
+    int lane = threadIdx.x%32;
+    int k = !lane ? atomicAdd(w.sizes+1,size) : 0;
+    k = __shfl_sync(0xffffffffu,k,0);
+    if (k>w.capacity-size) {
+        if (!lane) atomicExch(w.sizes+2,1);
+        return false;
+    }
+    if (!lane) {
+        if (tail<0) w.nodes[p].head = k;
+        else w.segments[tail].next = k;
+        tail = k+size-1;
+    }
+    if (lane<size) {
+        seg.next = lane+1<size ? k+lane+1 : -1;
+        w.segments[k+lane] = seg;
+    }
+    __syncwarp();
+    size = 0;
+    return true;
+}
+__device__ bool wfStoreEdges(WFWork w,WFEdge *buffer,int &size) {
+    int lane = threadIdx.x%32;
+    int k = !lane ? atomicAdd(w.sizes,size) : 0;
+    k = __shfl_sync(0xffffffffu,k,0);
+    if (k>w.capacity-size) {
+        if (!lane) atomicExch(w.sizes+2,1);
+        return false;
+    }
+    __syncwarp();
+    for (int i=lane;i<size;i+=32) w.result[k+i] = buffer[i];
+    __syncwarp();
+    size = 0;
+    return true;
+}
 __device__ void wfWarpSweep(WFWork w,int p,int length) {
     constexpr unsigned all = 0xffffffffu;
     int lane = threadIdx.x%32;
@@ -27,6 +64,10 @@ __device__ void wfWarpSweep(WFWork w,int p,int length) {
     bool root = false;
     int rootEnd = 0, tail = -1, previous = -1;
     int flags = w.flags[p];
+    int edgeCount = 0, segCount = 0, start = 0;
+    Segment output{};
+    __shared__ WFEdge storage[4][64];
+    WFEdge *buffer = storage[threadIdx.x/32];
     for (int x=0;x<length;) {
         int end = length, label = -1;
         if (x<edge.left) end = edge.left;
@@ -66,33 +107,30 @@ __device__ void wfWarpSweep(WFWork w,int p,int length) {
         end = wfMinimum(unary ? min(end,rootEnd) : end);
         int ancestor = -1;
         if (count && (!unary || root)) {
-            int k = !lane ? atomicAdd(w.sizes,count) : 0;
-            k = __shfl_sync(all,k,0);
-            if (k>w.capacity-count) { if (!lane) atomicExch(w.sizes+2,1); return; }
             if (label>=0) {
                 int rank = __popc(active & ((1u<<lane)-1));
-                w.result[k+rank] = {x,unary ? -end : end,p,label};
+                buffer[edgeCount+rank] = {x,unary ? -end : end,p,label};
             }
+            edgeCount += count;
+            if (edgeCount>=32 && !wfStoreEdges(w,buffer,edgeCount)) return;
             ancestor = p;
         } else if (unary) ancestor = __shfl_sync(all,label,__ffs(active)-1);
-        if (ancestor>=0 && !(flags&1)) {
-            if (previous==ancestor) {
-                if (!lane) w.segments[tail].right = end;
-            } else {
-                int k = !lane ? atomicAdd(w.sizes+1,1) : 0;
-                k = __shfl_sync(all,k,0);
-                if (k>=w.capacity) { if (!lane) atomicExch(w.sizes+2,1); return; }
-                if (!lane) {
-                    w.segments[k] = {x,end,ancestor,-1};
-                    if (tail<0) w.nodes[p].head = k;
-                    else w.segments[tail].next = k;
-                    tail = k;
-                }
+        if (previous!=ancestor && !(flags&1)) {
+            if (previous>=0) {
+                if (lane==segCount) output = {start,x,previous,-1};
+                if (++segCount==32 && !wfStoreSegments(w,p,tail,segCount,output)) return;
             }
+            start = x;
         }
         previous = ancestor;
         x = end;
     }
+    if (previous>=0 && !(flags&1)) {
+        if (lane==segCount) output = {start,length,previous,-1};
+        ++segCount;
+    }
+    if (segCount && !wfStoreSegments(w,p,tail,segCount,output)) return;
+    if (edgeCount) wfStoreEdges(w,buffer,edgeCount);
 }
 
 __global__ void wfWarpAdvance(WFWork w,int n,int depth,int length) {

@@ -23,6 +23,9 @@ if (canDefer()) {
     pool.entries.resize(mutation_block_->last_used_index_+1);
     if (registered) pool.live.assign(registry,registry+registered);
     chr.MutationRegistryClear();
+    pool.write = [this](bool liveOnly) {
+#include "wf_pool_sites.inc"
+    };
     pool.restore = [this,subpop]() {
         auto &cache = wfPool();
         auto &chrom = *species_.Chromosomes()[0];

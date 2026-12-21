@@ -14,6 +14,15 @@ struct WFPool {
     };
     std::vector<Event> entries;
     std::vector<int> live, unused;
+    struct Row { int id, node, previous; };
+    std::vector<Row> pending;
+    std::function<void(bool)> write;
+    void publish(bool liveOnly=false) {
+        if (!pending.empty()) {
+            write(liveOnly);
+            pending.clear();
+        }
+    }
     std::function<void()> restore;
     bool active() const { return bool(restore); }
     bool reserved(int id) const { return active() && entries[id].type; }
@@ -23,7 +32,9 @@ struct WFPool {
     }
     void finish() {
         if (!active()) return;
+        publish();
         restore();
+        write = nullptr;
         restore = nullptr;
         entries.clear();
         unused.clear();

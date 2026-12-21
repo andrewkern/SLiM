@@ -57,11 +57,24 @@ __device__ void put(EdgeColumns out,int i,int left,int right,int parent,int chil
     out.left[i] = left;
     out.right[i] = right;
 }
-__global__ void previousEdges(EdgeColumns out,const WFEdge *edges,int count) {
+__global__ void previousEdges(EdgeColumns out,const WFEdge *edges,int count,int offset) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=count) return;
     WFEdge e = edges[i];
-    put(out,i,e.left,e.right,e.parent,e.child);
+    put(out,i+offset,e.left,e.right,e.parent,e.child);
+}
+// The previous sample cohort has no outgoing edges. Every new edge
+// therefore precedes every previously simplified edge in parent-time
+// order. Group just the new parents by birth cohort and ID. The sweep
+// needs no order within a parent, and sorts the emitted child intervals.
+__global__ void parentRanks(WindowDevice d,EdgeColumns in,int *order,uint64_t *keys,
+                            int count,int first,int generations) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=count) return;
+    int p = in.parent[i];
+    int age = p<first ? generations : generations-1-d.out[p-first].id/cohort;
+    order[i] = i;
+    keys[i] = (uint64_t(age)<<24) | unsigned(p);
 }
 // Output order is immaterial before the full stable parent/time/child/left
 // sort. Distinct edges of a child have nonoverlapping intervals.
@@ -134,8 +147,9 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
     sort.reserve(std::max(n,maxEdges));
     auto d = windowStorage().d;
     auto *bases = in.initialNodes ? s.bases.data : nullptr;
-    s.size.upload(&in.edges,1);
-    if (in.edges) previousEdges<<<(in.edges+255)/256,256>>>(sort.in,s.edges.data,in.edges);
+    int seedCount = in.initialNodes ? in.edges : 0;
+    s.size.upload(&seedCount,1);
+    if (seedCount) previousEdges<<<(seedCount+255)/256,256>>>(sort.in,s.edges.data,seedCount,0);
     append<<<(n+255)/256,256>>>(d,in.first,retained,in.end,s.rows.data,bases,s.nodes.data,
                                 sort.times,sort.in,s.size.data);
     if (in.extras) intervals<<<(in.extras+255)/256,256>>>(d,in.first,bases,s.extra.data,
@@ -143,7 +157,18 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
     check(cudaGetLastError());
     int count;
     check(cudaMemcpy(&count,s.size.data,sizeof(int),cudaMemcpyDeviceToHost));
-    sortDeviceEdges(sort,count);
+    if (in.initialNodes) {
+        sortDeviceEdges(sort,count);
+    } else {
+        static_assert(windowGenerations<64,"increase the cohort radix range");
+        parentRanks<<<(count+255)/256,256>>>(d,sort.in,sort.a,sort.keys,count,in.first,in.generations);
+        size_t scratch = sort.bytes;
+        check(cub::DeviceRadixSort::SortPairs(sort.scratch,scratch,sort.keys,sort.sorted,
+                                              sort.a,sort.b,count,0,30));
+        gatherEdges<<<(count+255)/256,256>>>(sort.in,sort.out,sort.b,count);
+        if (in.edges) previousEdges<<<(in.edges+255)/256,256>>>(sort.out,s.edges.data,in.edges,count);
+        count += in.edges;
+    }
     if (!simplifyWF(n,in.end,nullptr,count,nullptr,newEdges,mutations,sites,order,true)) return false;
 
     // Stock SLiM keeps every sample and every simplified edge endpoint,

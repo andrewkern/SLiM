@@ -45,11 +45,12 @@ auto tryRecords = [&]() -> bool {
     }
     static std::vector<WFMutation> mapped;
     static std::vector<int> siteOrder, fresh;
+    auto &pool = wfPool();
+    if (mutations.num_rows+pool.pending.size()>(1u<<24)) return false;
     int count = int(mutations.num_rows);
     if (win.firstMutation<0 || win.firstMutation>count) return false;
     int nodeLimit = win.base()+TreeWindow::n;
     mapped.resize(count);
-    siteOrder.resize(count);
     for (int j=0;j<count;++j) {
         int node = mutations.node[j];
         if (j<win.firstMutation ? (node<0 || node>=win.first) : (node<win.first || node>=nodeLimit)) return false;
@@ -68,6 +69,17 @@ auto tryRecords = [&]() -> bool {
     // the batch. A fallback can still emit the original pending window.
     fresh.clear();
     if (count>win.firstMutation) fresh.assign(mutations.node+win.firstMutation,mutations.node+count);
+    // No remembered individuals, callbacks, removals or stacking
+    // replacement in this interval. A new allele lost before this
+    // simplification has no sampled descendant at its coordinate.
+    for (const auto &row : pool.pending) {
+        auto &event = pool.entries[row.id];
+        if (event.state!=WFPool::Live) continue;
+        fresh.push_back(row.node);
+        mapped.push_back({row.node,event.position});
+    }
+    count = int(mapped.size());
+    siteOrder.resize(count);
     int retained, newNodes, newEdges;
     int generations = int(win.rows.size());
     compactWindow(generations,true,win.first,fresh.data(),int(fresh.size()),retained,nullptr);
@@ -80,6 +92,7 @@ auto tryRecords = [&]() -> bool {
         if (check) tsk_table_collection_free(&reference);
         return false;
     }
+    pool.publish(true);
     if (count) {
         int err;
         const double *nodeTimes = nullptr;
