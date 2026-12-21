@@ -21,8 +21,9 @@ and audited 182,187 resident generations including the padding checks.
 
 Another 80 comparisons at lengths 2–9 passed using padded stock runs.
 The original unpadded stock executable can crash at these lengths.
-These totals exclude the [24 nonWF comparisons](#nonwf-overlapping-generations),
-repeat runs, harness controls and the separate GSL sampler checks.
+These totals exclude the [24 nonspatial](#nonwf-overlapping-generations)
+and [12 spatial](#spatial-nonwf) nonWF comparisons, repeat runs, harness
+controls and the separate GSL sampler checks.
 Agreement is specific to the tested models and seeds.
 
 The [runner](../../gpu/fuzz_wf.py) compares the CUDA WF build on `gpu`
@@ -140,6 +141,34 @@ used CUDA for 121 edge sorts. All 122 simplifications used the fallback
 path. These comparisons establish agreement for the two tested histories
 and give no estimate of a nonWF speedup.
 
+## Spatial nonWF
+
+The [2D model](../../gpu/nonwf_spatial.slim) passed [12 comparisons](spatial.csv)
+against the same serial stock binary with the [sparse GPU builds](../gpu_wf_sparse/builds.csv)
+from `1a3cec56`. The installed command reproduced all 12 results from
+cached stock outputs. Each row combines fast and audit runs for one
+recording setting. The two N = 1,000 cases are part of `--suite nonwf`.
+The N = 10,000 case runs separately using `--scenario spatial`.
+
+Individuals start uniformly distributed on a periodic unit square. Each
+parent crosses with its nearest neighbor within a radius of 2/√N, skipping
+reproduction if no mate is in range. Offspring move independently in X
+and Y with Gaussian displacement of standard deviation one quarter of
+that radius. The model then recomputes local density for viability selection.
+
+| Target N | Case | Survivors at observations | XY pairs checked | Births crossing a boundary | Final tree locations |
+|---:|---:|---:|---:|---:|---:|
+| 1,000 | 0 | 998–1,087 | 4,156 | 3,475 | 1,020 |
+| 1,000 | 1 | 1,002–1,078 | 4,119 | 3,507 | 1,033 |
+| 10,000 | 0 | 10,117–10,300 | 40,872 | 11,181 | 10,204 |
+
+The ordered coordinates matched at all four observations with recording
+off and on. In a separate check, the 12,257 final XY pairs also matched
+the individual locations in the three recorded stock tree sequences.
+The GPU builds matched the encoded tables except for provenance. Only
+the first pre-selection population matched the compiled size in these
+runs. CUDA fitness ran then and tree simplification used the fallback.
+
 ## What the comparison checks
 
 A [case](cases.csv) is one stock process identified by the model, seed
@@ -248,7 +277,7 @@ for suite in demes nonwf; do
     python3 "$d/gpu/fuzz_wf.py" "$a/slim" "$d/gpu/build" "$work/$suite" \
         --suite "$suite" --stock-cache "$a"
 done
-for scenario in three four five nonwf; do
+for scenario in three four five nonwf spatial; do
     cases=1
     if [ "$scenario" = nonwf ]; then cases=2; fi
     python3 "$d/gpu/fuzz_wf.py" "$a/slim" "$d/gpu/build" "$work/large-$scenario" \

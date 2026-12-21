@@ -83,7 +83,8 @@ The [WF comparison harness](simd_benchmarks/wf_scaling/gpu/WF_EQUIVALENCE.md)
 checks population state, fitness, random draws and recorded tree tables.
 Use `--fast` for 12 short cases with one N = 1,000 build, or `--suite full`
 to replay the WF matrix. Use `--suite demes` for three to five populations
-and `--suite nonwf` for an exploratory check of overlapping generations.
+and `--suite nonwf` for overlapping generations, including local mating
+and dispersal in a 2D habitat.
 The optional `wf-equivalence` CMake component installs the same tool as
 `slim-wf-compare`.
 

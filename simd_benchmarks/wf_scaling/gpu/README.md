@@ -9,8 +9,9 @@ Use [the comparison harness](WF_EQUIVALENCE.md) after changes to the GPU
 build. The `--fast` preset runs 12 comparisons with one N = 1,000 binary.
 The [full results](../results/gpu_wf_fuzz/README.md) also cover
 [two migrating populations](wf_two_pop.slim), [three to five demes](wf_multi_pop.slim),
-and leaving and re-entering the resident loop. A separate
-[nonWF probe](nonwf_overlap.slim) checks overlapping generations.
+and leaving and re-entering the resident loop. The separate `--suite nonwf`
+checks [overlapping generations](nonwf_overlap.slim) and a
+[2D spatial habitat](nonwf_spatial.slim) with local mating and dispersal.
 
 See the [GPU mutation-run reference counts and timings](../results/gpu_run_counts/README.md).
 

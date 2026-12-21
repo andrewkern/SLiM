@@ -205,6 +205,9 @@ done
 Add `--legacy-spans`, `--eager-mutations` or both to the final build
 for the controls. To regenerate the figure from the checked-in data,
 run `python3 "$g/wf_speedup_plot.py"` with Matplotlib installed.
+To plot the speedup over serial stock instead, run
+`python3 "$g/wf_stock_speedup_plot.py" "$out"`. This writes
+`slim_gpu_speedup.png` and a scalable `slim_gpu_speedup.svg`.
 Run verification separately from timings. The
 following commands use existing stock results only.
 

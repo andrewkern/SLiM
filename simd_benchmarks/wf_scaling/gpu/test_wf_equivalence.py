@@ -72,7 +72,7 @@ class Plans(unittest.TestCase):
             self.assertEqual({t.scenario for t in cases}, {"three", "four", "five"})
             self.assertEqual(len({t.case.seed for t in cases}), 1)
             self.assertTrue(all(t.n == 1000 and full[t.name] == t for t in cases))
-        probes = list(suite("nonwf"))
+        probes = [t for t in suite("nonwf") if t.scenario == "nonwf"]
         self.assertEqual(len(probes), 4)
         for first, second in zip(probes[::2], probes[1::2]):
             self.assertEqual(first.case.seed, second.case.seed)
@@ -83,6 +83,22 @@ class Plans(unittest.TestCase):
             keys = {row["stock_archive_key"] for row in csv.DictReader(source)}
         self.assertEqual({reference_key(t, r) for t in probes for r in t.recordings}, keys)
         self.assertEqual(len(keys), 12)
+
+    def test_spatial_nonwf_plan(self):
+        spatial = [t for t in suite("nonwf") if t.scenario == "spatial"]
+        self.assertEqual([(t.n, t.index) for t in spatial], [(1000, 0), (1000, 1)])
+        spatial.append(randomized("spatial", 10000, 7301, 0))
+        for t in spatial:
+            self.assertTrue(t.is_nonwf)
+            self.assertEqual(t.case.family, "spatial_2d")
+            self.assertIsNone(t.archive)
+            paired = randomized("nonwf", t.n, t.master, 2 * t.index)
+            self.assertEqual(t.case.seed, paired.case.seed)
+            self.assertEqual(t.case.defines, paired.case.defines[:-1])
+        with (RESULTS / "spatial.csv").open() as source:
+            keys = {row["stock_archive_key"] for row in csv.DictReader(source)}
+        self.assertEqual(len(keys), 6)
+        self.assertEqual({reference_key(t, r) for t in spatial for r in t.recordings}, keys)
 
     def test_cli_plans(self):
         def preview(*args):
@@ -101,14 +117,17 @@ class Plans(unittest.TestCase):
         self.assertIn("'same_settings': 24", preview("--fast", "--record", "both"))
         self.assertIn("'same_settings': 32", preview("--mode", "fast"))
         self.assertIn("'same_settings': 24", preview("--suite", "demes"))
-        self.assertIn("'same_settings': 16", preview("--suite", "nonwf"))
+        self.assertIn("'same_settings': 24", preview("--suite", "nonwf"))
+        self.assertIn("spatial-n1000-s7301-i1-t140 spatial_2d off,on fast,audit", preview("--suite", "nonwf"))
+        self.assertIn("spatial-n1000-s7301-i0-t87", preview("--scenario", "spatial", "--cases", "1", "--steps", "87"))
         self.assertIn("five-n10000-s7301-i0-t140 hub off,on fast,audit", preview("--suite", "full"))
         self.assertIn("four-n1000-s7301-i0-t87", preview("--scenario", "four", "--cases", "1", "--steps", "87"))
         self.assertIn("'same_settings': 1", preview("--fast", "--only", next(suite("fast")).name))
         with contextlib.redirect_stderr(io.StringIO()):
             for options in (("--suite", "full", "--cases", "2"), ("--fast", "--population", "10"),
                             ("--scenario", "five", "--steps", "86"), ("--scenario", "nonwf", "--steps", "86"),
-                            ("--scenario", "mixed", "--steps", "98"), ("--scenario", "split", "--steps", "87"),
+                            ("--scenario", "spatial", "--steps", "86"), ("--scenario", "mixed", "--steps", "98"),
+                            ("--scenario", "split", "--steps", "87"),
                             ("--fast", "--only", "unknown"), ("--fast", "--suite", "standard")):
                 with self.assertRaises(SystemExit) as error:
                     preview(*options)
@@ -152,7 +171,9 @@ class Comparison(unittest.TestCase):
                     dest.write_bytes(b"invalid")
                 elif not (target and change.endswith("missing_tree")):
                     tables = runner.tskit.TableCollection(8)
-                    tables.nodes.add_row(flags=3 if target and change == "tree" else 1, time=0)
+                    x = 0.75 if target and change == "location" else 0.25
+                    ind = tables.individuals.add_row(location=[x, 0.5, 0.0])
+                    tables.nodes.add_row(flags=3 if target and change == "tree" else 1, time=0, individual=ind)
                     tables.provenances.add_row(record=mode)
                     tables.tree_sequence().dump(dest)
             return subprocess.CompletedProcess([], code, output, stderr)
@@ -180,6 +201,7 @@ class Comparison(unittest.TestCase):
     @unittest.skipUnless(runner.tskit, "requires Python tskit")
     def test_only_provenance_is_ignored(self):
         for change, result in (("provenance", "ok"), ("tree", "trees"),
+                               ("location", "trees"),
                                ("missing_tree", "invalid_trees"), ("broken_tree", "invalid_trees"),
                                ("stock_missing_tree", "stock_invalid_trees"),
                                ("stock_broken_tree", "stock_invalid_trees")):
@@ -236,6 +258,24 @@ class Comparison(unittest.TestCase):
             runner.observations(trial, output.replace("CANDIDATES 2 1000", "CANDIDATES 2 950"))
         with self.assertRaisesRegex(ValueError, "newborn"):
             runner.observations(trial, output.replace("510 231 8", "510 510 0"))
+
+    def test_spatial_nonwf_observations(self):
+        trial = randomized("spatial", 1000, 7301, 0)
+        lines = [f"CANDIDATES {tick} 1000" for tick in range(1, 141)]
+        for tick in (24, 50, 86, 140):
+            lines.extend([f"SURVIVORS {tick} 2 1 3", f"XY {tick} 0 0.5 0.75 1"])
+        output = "\n".join(lines + ["WRAPPED_BIRTHS 12"])
+        counts = runner.observations(trial, output)
+        self.assertEqual((counts["xy_positions"], counts["wrapped_births"]), (8, 12))
+        for old, new, error in (("XY 50", "XY 51", "Missing spatial"),
+                                ("0.75 1", "0.75", "XY pairs"),
+                                ("0.75 1", "0.75 1.01", "outside"),
+                                ("0.75 1", "nan 1", "outside"),
+                                ("0.75 1", "0 1", "spatial axis"),
+                                ("0.75 1", "0.75 0.5", "spatial axis"),
+                                ("WRAPPED_BIRTHS 12", "WRAPPED_BIRTHS 0", "periodic boundary")):
+            with self.subTest(new=new), self.assertRaisesRegex(ValueError, error):
+                runner.observations(trial, output.replace(old, new, 1))
 
 
 class Archive(unittest.TestCase):

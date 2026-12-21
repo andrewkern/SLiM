@@ -47,7 +47,7 @@ executables run on the first available CPU by default. Override it with
 | `--suite standard` | 88 | 1,000 | All 16 single-deme families and two seeds per two-deme history, both settings and modes |
 | `--suite demes` | 24 | 1,000 | Three, four and five demes, two seeds per history, both settings and modes |
 | `--suite full` | 2,866 + 80 padded | 24 sizes | The WF matrix, including `demes`, three more histories at N = 10,000, 5,000-tick runs and short chromosomes |
-| `--suite nonwf` | 16 | 1,000 | Separate exploratory tests of overlapping generations, two seeds per reproduction rule, both settings and modes |
+| `--suite nonwf` | 24 | 1,000 | Two nonspatial models and a 2D spatial model, two seeds each, both recording settings and GPU modes |
 
 The fast set covers strong selection, hotspots, mutation stacking,
 high crossover rates, forced fixation, fitness scaling, changing maps,
@@ -113,16 +113,34 @@ number of ordinary CUDA fitness batches. The migrant columns sum the
 observations at those snapshots. `pulse_migrants_p2` counts all migrants
 in p2 at tick 86, including those from the hub.
 
-The nonWF tests use age-structured survivors and sexual reproduction.
-At even case indices each parent produces one offspring, then population
-density regulates survival around N. At odd indices births refill the
-population to N before viability selection. Paired cases share a seed
-and rates. The runner checks that newborns and older individuals coexist.
+The nonWF tests use sexual reproduction and overlapping generations.
+For `--scenario nonwf`, each parent produces one offspring at even case
+indices and density regulates survival around N. At odd indices births
+refill the population to N before viability selection.
+
+For `--scenario spatial`, individuals mate with their nearest neighbor
+within a fixed radius on a periodic unit square. Offspring disperse in
+both dimensions before local density affects survival. Spatial case
+`i` shares its seed and genetic rates with nonspatial cases `2*i` and
+`2*i+1`. To run just the two spatial cases in the suite, use
+
+```sh
+python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/spatial" \
+    --scenario spatial --cases 2 --stock-cache "$d/.stock-cache"
+```
+
+The spatial checks compare ordered X and Y coordinates at 17 significant
+digits at ticks 24, 50, 86 and the final tick. Each survivor must have
+one position inside the square and both axes must show variation.
+`xy_positions` counts positions across the four observations.
+`wrapped_births` counts offspring that crossed a periodic boundary
+before selection over the whole run. At least one must do so.
+
+For all three models, the runner checks that newborns and older individuals coexist.
 It records when fitness first used CUDA, when a batch was first declined,
 and how often the pre-selection size equalled N. The WF loop fields stay
-empty because nonWF ticks do not emit that report. A passing comparison
-establishes agreement for this simulation. It does not establish GPU
-acceleration of the nonWF life cycle.
+empty because nonWF ticks do not emit that report. These checks establish
+compatibility for the tested models. They do not measure nonWF speedup.
 
 ## Replaying and expanding tests
 
@@ -144,7 +162,7 @@ python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/new" \
 
 Without a suite, `--scenario resident` cycles through the single-deme
 families. Select `two`, `mixed` or `split` for two demes, `three`, `four`
-or `five` for larger networks, or `nonwf` for overlapping generations.
+or `five` for larger networks, or `nonwf` or `spatial` for overlapping generations.
 Use `--steps` to change the default 140 ticks. The demographic events
 require at least 99 ticks for `mixed`, 88 for `split` and 87 for the other
 histories. The generator seed, index and N

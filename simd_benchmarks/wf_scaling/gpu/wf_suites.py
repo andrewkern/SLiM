@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 from check_wf_models import short_models
-from wf_fuzz_models import MULTI_DEMES, Case, benchmark_script, generate, population_model, two_populations
+from wf_fuzz_models import MULTI_DEMES, NONWF, Case, benchmark_script, generate, population_model, two_populations
 
 
 SIZES = (1, 7, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 257, 511,
@@ -44,6 +44,10 @@ class Trial:
         return f"{self.scenario}-n{self.n}-s{self.master}-i{self.index}-t{self.case.ticks}"
 
     @property
+    def is_nonwf(self):
+        return self.scenario in NONWF
+
+    @property
     def stock_script(self):
         if self.padded:
             return self.case.script.replace("doMutationRunExperiments=F", "doMutationRunExperiments=T")
@@ -52,7 +56,7 @@ class Trial:
     @property
     def archive(self):
         """Subdirectory used by the original, pre-suite stock archives."""
-        if self.scenario in MULTI_DEMES or self.scenario == "nonwf":
+        if self.scenario in MULTI_DEMES or self.is_nonwf:
             return None
         if self.scenario == "short":
             return "fuzz-short-06e1585c"
@@ -109,6 +113,8 @@ def suite(name):
     if name == "nonwf":
         for i in range(4):
             yield randomized("nonwf", 1000, 7301, i)
+        for i in range(2):
+            yield randomized("spatial", 1000, 7301, i)
         return
     if name == "demes":
         for scenario in MULTI_DEMES:

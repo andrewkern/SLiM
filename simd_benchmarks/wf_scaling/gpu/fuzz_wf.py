@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the CUDA WF build with serial SLiM, including an optional nonWF probe."""
+"""Compare the CUDA WF build with serial SLiM, including optional nonWF models."""
 import argparse
 from collections import Counter
 import csv
@@ -16,7 +16,7 @@ import time
 import stock_cache
 import wf_loop
 import wf_suites
-from wf_fuzz_models import MULTI_DEMES
+from wf_fuzz_models import MULTI_DEMES, NONWF
 
 try:
     import _tskit
@@ -73,10 +73,30 @@ def counters(stderr, *, nonwf=False):
                 **trees)
 
 
+def spatial_observations(samples, stdout):
+    """Require one in-bounds XY pair per survivor and exercise periodic dispersal."""
+    snapshots = re.findall(r"^XY (\d+) (.+)$", stdout, re.M)
+    if [int(t) for t, _ in snapshots] != [s[0] for s in samples]:
+        raise ValueError("Missing spatial observations")
+    for (tick, total, _, _), (_, values) in zip(samples, snapshots):
+        coords = list(map(float, values.split()))
+        if len(coords) != 2 * total:
+            raise ValueError(f"Expected {total} XY pairs at tick {tick}")
+        if not all(0.0 <= x <= 1.0 for x in coords):
+            raise ValueError(f"Position outside the unit square at tick {tick}")
+        for axis in (coords[::2], coords[1::2]):
+            if total > 1 and min(axis) == max(axis):
+                raise ValueError(f"No variation along a spatial axis at tick {tick}")
+    wrapped = re.findall(r"^WRAPPED_BIRTHS (\d+)$", stdout, re.M)
+    if len(wrapped) != 1 or not int(wrapped[0]):
+        raise ValueError("No observed births across a periodic boundary")
+    return dict(xy_positions=sum(s[1] for s in samples), wrapped_births=int(wrapped[0]))
+
+
 def observations(trial, stdout):
     """Validate the demographic events independently of matching stdout."""
-    ticks = [24, 50, 86, trial.case.ticks if trial.scenario == "nonwf" else trial.case.ticks + 1]
-    if trial.scenario == "nonwf":
+    ticks = [24, 50, 86, trial.case.ticks if trial.is_nonwf else trial.case.ticks + 1]
+    if trial.is_nonwf:
         candidates = re.findall(r"^CANDIDATES (\d+) (\d+)$", stdout, re.M)
         if [int(t) for t, size in candidates] != list(range(1, trial.case.ticks + 1)):
             raise ValueError("Missing pre-selection population counts")
@@ -89,9 +109,12 @@ def observations(trial, stdout):
         matching = sum(int(size) == trial.n for t, size in candidates)
         if trial.case.family == "fixed_cohort" and matching != trial.case.ticks:
             raise ValueError("The fixed pre-selection cohort changed size")
-        return dict(matching_size_ticks=matching,
-                    min_survivors=min(s[1] for s in samples), max_survivors=max(s[1] for s in samples),
-                    oldest_age=max(s[3] for s in samples))
+        result = dict(matching_size_ticks=matching,
+                      min_survivors=min(s[1] for s in samples), max_survivors=max(s[1] for s in samples),
+                      oldest_age=max(s[3] for s in samples))
+        if trial.scenario == "spatial":
+            result.update(spatial_observations(samples, stdout))
+        return result
     if trial.scenario not in MULTI_DEMES:
         return {}
     count = MULTI_DEMES[trial.scenario]
@@ -115,7 +138,7 @@ def observations(trial, stdout):
 
 def coverage(trial, mode, record, result, stderr):
     case = trial.case
-    if trial.scenario == "nonwf":
+    if trial.is_nonwf:
         if result["first_gpu_fitness_tick"] != 1:
             return "Missing initial CUDA fitness batch at the target size"
         if record and not result["simplified"]:
@@ -159,10 +182,10 @@ def invoke(args, gpu, trial, record, mode, path):
     audit = mode == "audit"
     env = ({k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")} if stock
            else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth))
-    if not stock and trial.scenario == "nonwf":
+    if not stock and trial.is_nonwf:
         env["SLIM_GPU_TREE_TIMING"] = "1"
         env["SLIM_GPU_TRACE_FALLBACK"] = "1"
-    if audit and (trial.scenario in ("two", "mixed", "nonwf") or trial.scenario in MULTI_DEMES):
+    if audit and (trial.is_nonwf or trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES):
         # Compare every ordinary GPU phenotype to SLiM's CPU implementation.
         env["SLIM_GPU_VERIFY"] = "1"
     cmd = ["taskset", "-c", str(args.cpu), args.stock if stock else gpu, *trial.arguments(record)]
@@ -261,7 +284,7 @@ def compare(args, gpu, trial, record, directory):
             failed = "gpu_" + failed
         else:
             try:
-                result.update(counters(run.stderr, nonwf=trial.scenario == "nonwf"))
+                result.update(counters(run.stderr, nonwf=trial.is_nonwf))
             except (TypeError, ValueError) as exc:
                 failed, detail = "missing_report", str(exc)
             if ref.stdout != run.stdout:
@@ -331,7 +354,7 @@ def main(argv=None):
     parser.add_argument("out", type=Path, nargs="?", help="new directory for results and failure artifacts")
     preset = parser.add_mutually_exclusive_group()
     preset.add_argument("--suite", choices=wf_suites.SUITES,
-                        help="demes tests three to five populations, full covers WF, nonwf probes overlapping generations")
+                        help="demes tests three to five populations, full covers WF, nonwf includes 2D spatial models")
     preset.add_argument("--fast", dest="suite", action="store_const", const="fast",
                         help="12 diverse short comparisons at N=1000, equivalent to --suite fast")
     preview = parser.add_mutually_exclusive_group()
@@ -349,8 +372,8 @@ def main(argv=None):
     custom.add_argument("--seed", type=int, help="generator seed (default 7301)")
     custom.add_argument("--start", type=int, help="first case index (default 0)")
     custom.add_argument("--cases", type=int, help="case count per population (default 16)")
-    custom.add_argument("--scenario", choices=("resident", *wf_suites.HISTORIES, *MULTI_DEMES, "nonwf"),
-                        help="single deme (default), migrating demes, or nonWF overlapping generations")
+    custom.add_argument("--scenario", choices=("resident", *wf_suites.HISTORIES, *MULTI_DEMES, *NONWF),
+                        help="single deme (default), migrating demes, or nonWF with or without 2D space")
     custom.add_argument("--steps", type=int, help="duration of demographic models in ticks (default 140)")
     stock_cache.add_options(parser, incremental=True)
     args = parser.parse_args(argv)
@@ -423,9 +446,11 @@ def main(argv=None):
               "simplified stdout_sha256 ordinary_gpu_fitness").split()
     if any(t.scenario in MULTI_DEMES for t in trials):
         fields.extend("migrants_p1 migrants_p2 migrants_p3 migrants_p4 migrants_p5 pulse_migrants_p2".split())
-    if any(t.scenario == "nonwf" for t in trials):
+    if any(t.is_nonwf for t in trials):
         fields.extend(("matching_size_ticks min_survivors max_survivors oldest_age "
                        "first_gpu_fitness_tick first_declined_tick gpu_edge_sorts").split())
+    if any(t.scenario == "spatial" for t in trials):
+        fields.extend(("xy_positions", "wrapped_births"))
     counts = Counter()
     passed = Counter()
     with (args.out / "results.csv").open("w", newline="") as out:

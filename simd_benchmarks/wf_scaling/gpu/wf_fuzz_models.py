@@ -8,6 +8,7 @@ FAMILIES = ("uniform", "hotspots", "gaps", "stacks", "crossovers", "dense",
             "fixation", "scaling", "maps", "resize", "remember", "effects",
             "silent", "restart", "long", "selection")
 MULTI_DEMES = {"three": 3, "four": 4, "five": 5}
+NONWF = ("nonwf", "spatial")
 
 
 @dataclass(frozen=True)
@@ -71,27 +72,30 @@ def two_populations(master, index, n, scenario, ticks=140):
 
 
 def population_model(master, index, n, scenario, ticks):
-    # Hold seed, mutation, recombination and migration rates constant across
-    # the three WF histories. The nonWF model has its own random stream.
-    nonwf = scenario == "nonwf"
+    # Preserve the paired nonspatial indices. Spatial case i uses the same
+    # seed and rates as nonspatial cases 2*i and 2*i+1.
+    nonwf = scenario in NONWF
     group = "nonwf" if nonwf else "demes"
-    # A pair of nonWF cases shares its seed, rates and simplification interval.
-    draw = index // 2 if nonwf else index
+    draw = index // 2 if scenario == "nonwf" else index
     rng = random.Random(f"{group}-v1/{master}/{draw}/{n}")
     seed = rng.randrange(1, 1 << 62)
-    filename = "nonwf_overlap.slim" if nonwf else "wf_multi_pop.slim"
-    script = Path(__file__).with_name(filename).read_text()
     # Observe the survivors in late() for nonWF and the next first() for WF.
     definitions = (f"FINAL_TICK={ticks if nonwf else ticks + 1}",
                    f"MU={rng.uniform(4e-9, 2.5e-8)}", f"RR={10**rng.uniform(-9, -7.2)}",
                    f"INTERVAL={rng.choice([5, 11, 17, 23, 31, 32, 33])}")
-    if nonwf:
+    if scenario == "spatial":
+        filename = "nonwf_spatial.slim"
+        family = "spatial_2d"
+    elif scenario == "nonwf":
+        filename = "nonwf_overlap.slim"
         definitions += (f"FIXED_COHORT={'T' if index % 2 else 'F'}",)
         family = "fixed_cohort" if index % 2 else "overlap"
     else:
+        filename = "wf_multi_pop.slim"
         definitions += (f"DEMES={MULTI_DEMES[scenario]}",
                         f"A={rng.uniform(0.003, 0.04)}", f"B={rng.uniform(0.04, 0.11)}")
         family = {"three": "stepping_stone", "four": "bottleneck", "five": "hub"}[scenario]
+    script = Path(__file__).with_name(filename).read_text()
     return Case(family, seed, 2, ticks, script, definitions)
 
 
