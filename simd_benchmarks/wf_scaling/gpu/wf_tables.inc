@@ -16,8 +16,13 @@ auto tryWF = [&]() -> bool {
     if (flags & TSK_SIMPLIFY_KEEP_UNARY_IN_INDIVIDUALS)
         for (size_t i=0; i<nodes.num_rows; ++i)
             if (nodes.individual[i] != TSK_NULL) mode[i] |= 2;
-    std::vector<WFEdge> rows(edges.num_rows);
-    for (size_t i=0; i<rows.size(); ++i) {
+    static std::vector<WFEdge> rows;
+    rows.resize(edges.num_rows);
+    if (residentEdges) {
+        TreeClock timer("resident_sort");
+        sortTreeEdges(int(edges.num_rows),int(nodes.num_rows),edges.parent,edges.child,
+                      edges.left,edges.right,nodes.time,true);
+    } else for (size_t i=0; i<rows.size(); ++i) {
         if (int(edges.left[i]) != edges.left[i] || int(edges.right[i]) != edges.right[i]) return false;
         rows[i] = {int(edges.left[i]),int(edges.right[i]),edges.parent[i],edges.child[i]};
     }
@@ -30,7 +35,7 @@ auto tryWF = [&]() -> bool {
     std::vector<int> siteOrder(deferSites ? mapped.size() : 0);
     int size = 0;
     if (!simplifyWF(nodes.num_rows, int(tables.sequence_length), mode.data(), rows.size(),
-                    rows.data(), size, mapped.size(), mapped.data(), deferSites ? siteOrder.data() : nullptr)) return false;
+                    rows.data(), size, mapped.size(), mapped.data(), deferSites ? siteOrder.data() : nullptr, residentEdges)) return false;
 
     for (int i=0; i<size; ++i) {
         auto e = rows[i];
@@ -72,6 +77,7 @@ if (std::getenv("SLIM_GPU_SIMPLIFY")) {
     if (audit) {
         int err = tsk_table_collection_copy(&tables, &reference, 0);
         if (err < 0) handle_error("tsk_table_collection_copy",err);
+        if (residentEdges) restoreEdgeOrder(reference);
         if (deferSites) normalizeSites(reference);
         err = tsk_table_collection_simplify(&reference, samples.data(), samples.size(), flags, nullptr);
         if (err < 0) handle_error("reference simplification",err);
@@ -86,5 +92,6 @@ if (std::getenv("SLIM_GPU_SIMPLIFY")) {
     accelerated += done;
     std::cerr << "WF_SIMPLIFY " << accelerated << " " << ++calls << std::endl;
     if (done) return 0;
+    if (residentEdges) restoreEdgeOrder(tables);
     if (deferSites) normalizeSites(tables);
 }

@@ -1,5 +1,7 @@
 # Experimental CUDA fitness batch
 
+See the [GPU ancestry scheduler and 100k timings](../results/gpu_ancestry/README.md).
+
 See the [CUDA site sort and 100k simplification results](../results/gpu_radix_sites/README.md).
 
 See the [batched mutation recorder and matched 100k timings](../results/gpu_mutation_events/README.md).

@@ -210,6 +210,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     src = src[:pos] + '#include "wf_sites.inc"\n    ' + src[pos:]
     pos = src.index("ret = tsk_table_sorter_run(&sorter, NULL);", start)
     src = src[:pos] + """
+            if (residentEdges) sorter.sort_edges = nullptr;
             tsk_bookmark_t skip{};
             skip.sites = tsinfo.tables_.sites.num_rows;
             skip.mutations = tsinfo.tables_.mutations.num_rows;

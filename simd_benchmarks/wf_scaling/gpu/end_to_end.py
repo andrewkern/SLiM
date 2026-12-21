@@ -37,12 +37,19 @@ parser.add_argument("--require-deep-stack", action="store_true", help="require a
 sites = parser.add_mutually_exclusive_group()
 sites.add_argument("--stock-sites", action="store_true", help="use tskit site sorting and deduplication as a control")
 sites.add_argument("--require-radix-sites", action="store_true", help="verify that at least one simplification used CUDA site sorting")
+schedule = parser.add_mutually_exclusive_group()
+schedule.add_argument("--host-schedule", action="store_true", help="use CPU pruning and dependency levels as a control")
+schedule.add_argument("--require-resident-edges", action="store_true", help="check that CUDA scheduled at least one full simplification")
 stock_cache.add_options(parser)
 args = parser.parse_args()
 if args.require_deep_stack and (not args.window_stress or args.scalar_states or args.ancestry_only):
     parser.error("--require-deep-stack needs --window-stress with batched mutation recording")
 if args.window_stress:
     args.window = args.stress = True
+if args.require_resident_edges:
+    if not args.window:
+        parser.error("--require-resident-edges needs --window")
+    args.tree_timing = True
 if args.require_radix_sites:
     if not args.window or args.ancestry_only:
         parser.error("--require-radix-sites needs --window with mutation recording")
@@ -120,6 +127,8 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                     env.update({"SLIM_GPU"+flag:"1" for flag in flags})
                     if args.tree_timing or args.window_stress:
                         env["SLIM_GPU_TREE_TIMING"] = "1"
+                    if args.host_schedule:
+                        env["SLIM_GPU_HOST_SCHEDULE"] = "1"
                     if args.stock_sites:
                         env["SLIM_GPU_STOCK_SITES"] = "1"
                     if args.scalar_states:
@@ -186,6 +195,21 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                     reports = re.findall(r"^WF_SIMPLIFY (\d+) (\d+)$", result.stderr, re.M)
                     if not reports or not int(reports[-1][0]):
                         raise ValueError("Missing GPU simplification")
+                    if args.require_resident_edges:
+                        # A device sort may still lead to a capacity fallback.
+                        # Match the sort with the next cumulative result marker.
+                        previous = 0
+                        resident = False
+                        for line in result.stderr.splitlines():
+                            if line.startswith("TREE_TIME resident_sort "):
+                                resident = True
+                            if line.startswith("WF_SIMPLIFY "):
+                                accelerated = int(line.split()[1])
+                                if resident and accelerated > previous:
+                                    break
+                                previous, resident = accelerated, False
+                        else:
+                            raise ValueError("No successful CUDA simplification with resident edges")
                     simplifies = reports[-1]
                     print("CUDA simplifications", *simplifies, flush=True)
                 mutations, selected = re.search(r"^END (\d+) (\d+)$",result.stdout,re.M).groups()

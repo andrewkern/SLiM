@@ -36,9 +36,12 @@ counts are exact.
   edges in child order. The [mutation recorder](tree_edits.inc) uses the
   inherited strand and reverse stack order for existing alleles at a site.
 * [CUDA radix sorting](tree_sort.cuh) orders edges by parent time, parent
-  ID, child ID and left coordinate. A [host pass](tree_prune.inc) discards
-  lineages with no path to any sample. This conservative pass ignores
-  intervals. Only the subsequent merge decides marginal ancestry.
+  ID, child ID and left coordinate. With buffered WF recording and
+  at least 4,096 edges, sorted columns stay on the GPU. Each parent
+  waits for its child edges, then enters the next CUDA queue. Branches
+  with no sample ancestry contribute no labels. The [host pruning
+  pass](tree_prune.inc) and CPU scheduler remain available as a control.
+  See [measurements and validation](../results/gpu_ancestry/README.md).
 * The [WF simplifier](wf_simplify.cuh) schedules independent parents by
   dependency depth. CUDA sweeps marginal intervals, propagates ancestry
   labels, retains coalescences, samples, input roots and requested unary
@@ -50,7 +53,7 @@ counts are exact.
   mutations last. The [host writer](wf_emit_sites.inc) restores tskit's
   order within each original site, merges equal positions and emits
   surviving states. See the [100k results](../results/gpu_radix_sites/README.md).
-* The CPU schedules levels and performs SLiM's shared node and individual table
+* The CPU performs SLiM's shared node and individual table
   updates. It also runs file output and provenance handling. The GPU
   replaces the ancestry merge inside the simplification call.
 * The [table adapter](wf_tables.inc) accepts integer coordinates, one

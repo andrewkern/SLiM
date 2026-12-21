@@ -3,10 +3,11 @@
 namespace {
 struct WFNode { int first, stop, incoming, head; };
 struct Segment { int left, right, label, next; };
+constexpr int maxDepth = 2048;
 struct WFWork {
     WFNode *nodes;
     WFEdge *edges, *result;
-    int *next, *order, *sizes;
+    int *next, *order, *sizes, *pending, *counts;
     uint8_t *flags;
     Segment *segments;
     WFMutation *mut;
@@ -23,6 +24,7 @@ struct WFStorage {
     void release() {
         cudaFree(scratch);
         cudaFree(w.nodes); cudaFree(w.edges); cudaFree(w.result);
+        cudaFree(w.pending); cudaFree(w.counts);
         cudaFree(w.next); cudaFree(w.order); cudaFree(w.sizes);
         cudaFree(w.flags); cudaFree(w.segments); cudaFree(w.mut);
     }
@@ -40,7 +42,9 @@ struct WFStorage {
         check(cub::DeviceSelect::If(scratch,bytes,w.edges,w.result,w.sizes,w.capacity,KeepEdge{}));
         check(cudaMalloc(&scratch,bytes));
         check(cudaMalloc(&w.next, capacity*sizeof(int)));
-        check(cudaMalloc(&w.order, capacity*sizeof(int)));
+        check(cudaMalloc(&w.order, 2*capacity*sizeof(int)));
+        check(cudaMalloc(&w.pending, capacity*sizeof(int)));
+        check(cudaMalloc(&w.counts, (maxDepth+1)*sizeof(int)));
         check(cudaMalloc(&w.sizes, 3*sizeof(int)));
         check(cudaMalloc(&w.segments, w.capacity*sizeof(Segment)));
         check(cudaMalloc(&w.mut, capacity*sizeof(WFMutation)));
@@ -54,6 +58,31 @@ __global__ void wfIndex(WFWork w, int count) {
     if (!i || w.edges[i-1].parent != e.parent) w.nodes[e.parent].first = i;
     if (i+1 == count || w.edges[i+1].parent != e.parent) w.nodes[e.parent].stop = i+1;
     w.next[i] = atomicExch(&w.nodes[e.child].incoming, i);
+}
+
+// Consume the device columns produced by sortTreeEdges. A failed
+// conversion invalidates the batch before any host columns are changed.
+__global__ void wfPack(WFWork w, EdgeColumns sorted, int count, int length) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= count) return;
+    double l = sorted.left[i], r = sorted.right[i];
+    if (!(0 <= l && l < r && r <= length && l == int(l) && r == int(r))) {
+        atomicExch(w.sizes+2,1);
+        l = 0; r = length;
+    }
+    w.edges[i] = {int(l),int(r),sorted.parent[i],sorted.child[i]};
+}
+
+// Leaves have no outgoing edges and their sample flags are already final.
+// Count one dependency per edge, including disjoint spans of a child.
+__global__ void wfReady(WFWork w, int n) {
+    int p = blockIdx.x*blockDim.x+threadIdx.x;
+    if (p >= n || w.nodes[p].first < 0) return;
+    int waiting = 0;
+    for (int j=w.nodes[p].first; j<w.nodes[p].stop; ++j)
+        waiting += w.nodes[w.edges[j].child].first >= 0;
+    w.pending[p] = waiting;
+    if (!waiting) w.order[atomicAdd(w.counts,1)] = p;
 }
 
 // Return the descendant carrying ancestry here and the next change point.
@@ -78,35 +107,49 @@ __device__ int wfContribution(WFWork w, WFEdge e, int x, int &end) {
 
 // One independent sweep per parent. Levels form a topological schedule,
 // so all child labels are final before a parent reads them.
-__global__ void wfMerge(WFWork w, int start, int count, int length) {
-    int i = blockIdx.x*blockDim.x+threadIdx.x;
-    if (i >= count) return;
-    int p = w.order[start+i];
+__device__ void wfSweep(WFWork w, int p, int length) {
     WFNode node = w.nodes[p];
-    int tail = -1;
+    int tail = -1, rootEnd = 0;
+    bool root = false;
     for (int x=0; x<length; ) {
-        int end = length, contributions = 0, label = -1;
+        int end = length, contributions = 0, label = -1, first = -1;
         for (int j=node.first; j<node.stop; ++j) {
             int c = wfContribution(w,w.edges[j],x,end);
-            if (c >= 0) { ++contributions; label = c; }
+            if (c >= 0) {
+                if (!contributions) first = c;
+                ++contributions;
+                label = c;
+            }
         }
-        bool root = true;
-        for (int j=node.incoming; j>=0; j=w.next[j]) {
-            WFEdge e = w.edges[j];
-            if (x < e.left) end = min(end,e.left);
-            else if (x < e.right) { root = false; end = min(end,e.right); }
+        // Incoming intervals affect retention only for an unmarked
+        // unary node. Reuse the decision up to the next incoming boundary.
+        bool unary = contributions == 1 && !w.flags[p];
+        if (unary) {
+            if (x >= rootEnd) {
+                root = true;
+                rootEnd = length;
+                for (int j=node.incoming; j>=0; j=w.next[j]) {
+                    WFEdge e = w.edges[j];
+                    if (x < e.left) rootEnd = min(rootEnd,e.left);
+                    else if (x < e.right) { root = false; rootEnd = min(rootEnd,e.right); }
+                }
+            }
+            end = min(end,rootEnd);
         }
-        if (contributions && (contributions > 1 || w.flags[p] || root)) {
-            // tskit flushes retained unary input roots separately from
-            // ordinary edges. Preserve this boundary during squashing.
-            bool rootOnly = root && contributions == 1 && !w.flags[p];
-            for (int j=node.first; j<node.stop; ++j) {
-                int bound = end;
-                int c = wfContribution(w,w.edges[j],x,bound);
-                if (c < 0) continue;
-                int k = atomicAdd(w.sizes,1);
-                if (k >= w.capacity) { atomicExch(w.sizes+2,1); return; }
-                w.result[k] = {x, rootOnly ? -end : end, p, c};
+        if (contributions && (!unary || root)) {
+            // Negative right endpoints keep retained unary roots separate
+            // during squashing. Only higher arities need a second scan.
+            int k = atomicAdd(w.sizes,contributions);
+            if (k > w.capacity-contributions) { atomicExch(w.sizes+2,1); return; }
+            if (contributions <= 2) {
+                w.result[k] = {x,unary ? -end : end,p,first};
+                if (contributions == 2) w.result[k+1] = {x,end,p,label};
+            } else {
+                for (int j=node.first; j<node.stop; ++j) {
+                    int bound = end;
+                    int c = wfContribution(w,w.edges[j],x,bound);
+                    if (c >= 0) w.result[k++] = {x,end,p,c};
+                }
             }
             label = p;
         }
@@ -123,6 +166,28 @@ __global__ void wfMerge(WFWork w, int start, int count, int length) {
             }
         }
         x = end;
+    }
+}
+
+__global__ void wfMerge(WFWork w, int start, int count, int length) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i < count) wfSweep(w,w.order[start+i],length);
+}
+
+// Alternating queues are separated by kernel boundaries. The last edge
+// to finish releases its parent for the next level, never the current one.
+__global__ void wfAdvance(WFWork w, int n, int depth, int length) {
+    int count = w.counts[depth];
+    int *current = w.order + (depth&1)*n;
+    int *next = w.order + ((depth+1)&1)*n;
+    for (int i=blockIdx.x*blockDim.x+threadIdx.x; i<count; i+=blockDim.x*gridDim.x) {
+        int p = current[i];
+        wfSweep(w,p,length);
+        for (int j=w.nodes[p].incoming; j>=0; j=w.next[j]) {
+            int parent = w.edges[j].parent;
+            if (atomicSub(w.pending+parent,1) == 1)
+                next[atomicAdd(w.counts+depth+1,1)] = parent;
+        }
     }
 }
 
@@ -179,37 +244,58 @@ __global__ void wfSquash(WFWork w, const int *order, int n) {
 }
 
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
-                int &output, int mutations, WFMutation *sites, int *siteOrder) {
+                int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident) {
     // Edges arrive sorted by parent time. Count dependency levels in a
     // single pass, including cross-generation links from prior simplification.
-    std::vector<int> level(n), order, offsets(2);
-    for (int i=0; i<count; ++i) {
-        auto e = edges[i];
-        level[e.parent] = std::max(level[e.parent],level[e.child]+1);
-        if (i+1 == count || edges[i+1].parent != e.parent) {
-            int depth = level[e.parent];
-            if (depth > 2048) return false;
-            if (int(offsets.size()) <= depth+1) offsets.resize(depth+2);
-            ++offsets[depth+1];
+    std::vector<int> order, offsets(2);
+    if (!resident) {
+        std::vector<int> level(n);
+        for (int i=0; i<count; ++i) {
+            auto e = edges[i];
+            level[e.parent] = std::max(level[e.parent],level[e.child]+1);
+            if (i+1 == count || edges[i+1].parent != e.parent) {
+                int depth = level[e.parent];
+                if (depth > maxDepth) return false;
+                if (int(offsets.size()) <= depth+1) offsets.resize(depth+2);
+                ++offsets[depth+1];
+            }
         }
+        for (size_t i=1; i<offsets.size(); ++i) offsets[i] += offsets[i-1];
+        order.resize(offsets.back());
+        auto cursor = offsets;
+        for (int i=0; i<count; ++i)
+            if (!i || edges[i-1].parent != edges[i].parent)
+                order[cursor[level[edges[i].parent]]++] = edges[i].parent;
     }
-    for (size_t i=1; i<offsets.size(); ++i) offsets[i] += offsets[i-1];
-    order.resize(offsets.back());
-    auto cursor = offsets;
-    for (int i=0; i<count; ++i)
-        if (!i || edges[i-1].parent != edges[i].parent)
-            order[cursor[level[edges[i].parent]]++] = edges[i].parent;
     static WFStorage storage;
     storage.reserve(std::max(n,std::max(count,mutations)));
     WFWork w = storage.w;
     check(cudaMemset(w.nodes,0xff,n*sizeof(WFNode)));
     check(cudaMemset(w.sizes,0,3*sizeof(int)));
     check(cudaMemcpy(w.flags,flags,n,cudaMemcpyHostToDevice));
-    check(cudaMemcpy(w.edges,edges,count*sizeof(WFEdge),cudaMemcpyHostToDevice));
-    check(cudaMemcpy(w.order,order.data(),order.size()*sizeof(int),cudaMemcpyHostToDevice));
+    if (resident) {
+        check(cudaMemset(w.counts,0,(maxDepth+1)*sizeof(int)));
+        wfPack<<<(count+255)/256,256>>>(w,edgeWorkspace().out,count,length);
+    } else {
+        check(cudaMemcpy(w.edges,edges,count*sizeof(WFEdge),cudaMemcpyHostToDevice));
+        check(cudaMemcpy(w.order,order.data(),order.size()*sizeof(int),cudaMemcpyHostToDevice));
+    }
     if (mutations) check(cudaMemcpy(w.mut,sites,mutations*sizeof(WFMutation),cudaMemcpyHostToDevice));
     wfIndex<<<(count+255)/256,256>>>(w,count);
-    for (size_t i=1; i+1<offsets.size(); ++i) {
+    if (resident) {
+        wfReady<<<(n+255)/256,256>>>(w,n);
+        // Poll once per group of levels rather than synchronizing every
+        // generation. An empty frontier leaves all later counters at zero.
+        int active = n;
+        for (int depth=0; depth<maxDepth && active; depth+=16) {
+            int blocks = std::min(512,(active+127)/128);
+            for (int j=0; j<16; ++j)
+                wfAdvance<<<blocks,128>>>(w,n,depth+j,length);
+            check(cudaGetLastError());
+            check(cudaMemcpy(&active,w.counts+depth+16,sizeof(int),cudaMemcpyDeviceToHost));
+        }
+        if (active) return false;
+    } else for (size_t i=1; i+1<offsets.size(); ++i) {
         int amount = offsets[i+1]-offsets[i];
         if (amount) wfMerge<<<(amount+127)/128,128>>>(w,offsets[i],amount,length);
     }

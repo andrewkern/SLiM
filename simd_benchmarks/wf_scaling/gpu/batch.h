@@ -255,14 +255,14 @@ inline bool flatEnabled() {
     return enabled;
 }
 #endif
-void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, double *right, const double *time);
+void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, double *right, const double *time, bool resident = false);
 
 // One autosome, integer coordinates. CUDA computes the marginal ancestry
 // labels, coalescences and mutation-node assignments in input node IDs.
 struct WFEdge { int left, right, parent, child; };
 struct WFMutation { int node, position; };
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
-                int &output, int mutations, WFMutation *sites, int *siteOrder);
+                int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident);
 
 #ifndef __CUDACC__
 #include <chrono>

@@ -1,3 +1,15 @@
+// Leave host edges untouched until the CUDA result fits. In this mode
+// the ancestry sweep ignores branches without any sample contribution.
+const bool residentEdges = std::getenv("SLIM_GPU_WINDOW") && std::getenv("SLIM_GPU_SIMPLIFY") &&
+    std::getenv("SLIM_GPU_TREES") && !std::getenv("SLIM_GPU_HOST_SCHEDULE") &&
+    model_type_ == SLiMModelType::kModelTypeWF && chromosomes_.size() == 1 &&
+    !tsinfo.tables_.edges.metadata_length && tsinfo.tables_.edges.num_rows >= 4096;
+auto restoreEdgeOrder = [&](tsk_table_collection_t &t) {
+    tsk_table_sorter_t sorter{};
+    sorter.tables = &t;
+    int err = slim_sort_edges(&sorter,0);
+    if (err < 0) handle_error("edge sort",err);
+};
 // SLiM appends one new site per recorded state. Older, simplified sites
 // can have several mutations. Keep tskit's general path for imported
 // metadata, parent chains, unknown times and non-grouped mutations.
@@ -13,7 +25,7 @@ const bool deferSites = [&]() {
             (i && m.site[i] < m.site[i-1])) return false;
     return true;
 }();
-// Edges are already sorted and pruned. On fallback or audit, normalize
+// On fallback or audit, normalize
 // the original site and mutation columns before handing them to tskit.
 auto normalizeSites = [&](tsk_table_collection_t &t) {
     tsk_table_sorter_t sorter{};

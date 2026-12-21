@@ -73,7 +73,7 @@ __global__ void gatherEdges(EdgeColumns in, EdgeColumns out, const int *order, i
 }
 }
 static EdgeWorkspace &edgeWorkspace() { static EdgeWorkspace storage; return storage; }
-void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, double *right, const double *time) {
+void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, double *right, const double *time, bool resident) {
     auto &w = edgeWorkspace();
     w.reserve(n > nodes ? n : nodes);
     EdgeColumns host{parent,child,left,right};
@@ -89,5 +89,5 @@ void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, doub
     }
     gatherEdges<<<(n+255)/256,256>>>(w.in,w.out,order,n);
     check(cudaGetLastError());
-    host.copy(w.out,n,cudaMemcpyDeviceToHost);
+    if (!resident) host.copy(w.out,n,cudaMemcpyDeviceToHost);
 }
