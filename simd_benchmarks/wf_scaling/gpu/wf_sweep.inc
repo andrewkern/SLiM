@@ -9,12 +9,17 @@ auto sweep = [&]() -> bool {
         mutations.derived_state_length%sizeof(slim_mutationid_t) ||
         std::getenv("SLIM_GPU_HOST_TRACKED")) return false;
     auto *block = mutation_block_->mutation_buffer_;
+    auto &pool = wfPool();
     static std::vector<slim_mutationid_t> ids;
     static std::vector<int> keep;
     size_t n = tracked.size();
     ids.resize(n);
     keep.resize(n+1);
     for (size_t i=0;i<n;++i) {
+        if (pool.reserved(tracked[i])) {
+            ids[i] = pool.entries[tracked[i]].key;
+            continue;
+        }
         const auto &mutation = block[tracked[i]];
         if (!mutation.retained_by_treeseq_ || mutation.mutation_id_<0) return false;
         ids[i] = mutation.mutation_id_;
@@ -29,18 +34,24 @@ auto sweep = [&]() -> bool {
                 EIDOS_TERMINATION << "GPU WF tracked mutation mismatch at tick " << community_.Tick() << EidosTerminate();
     }
     for (size_t i=0;i<n;) {
-        auto *m = block+tracked[i];
-        m->scratch_ = keep[i];
+        int id = tracked[i];
+        auto *m = pool.reserved(id) ? nullptr : block+id;
+        if (m) m->scratch_ = keep[i];
         if (keep[i]) ++i;
         else {
             --n;
             tracked[i] = tracked[n];
             keep[i] = keep[n];
-            m->retained_by_treeseq_ = false;
-            m->Release();
+            if (m) {
+                m->retained_by_treeseq_ = false;
+                m->Release();
+            } else pool.recycle(id);
         }
     }
     tracked.resize(n);
     return true;
 };
-if (!sweep()) _MarkAndSweepTrackedMutations();
+if (!sweep()) {
+    wfPool().finish();
+    _MarkAndSweepTrackedMutations();
+}

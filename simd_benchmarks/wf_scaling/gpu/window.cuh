@@ -12,10 +12,10 @@ struct WindowStorage {
     int capacity = 0, mutCapacity = 0;
     void *scratch = nullptr;
     size_t bytes = 0;
-    WindowLink *host = nullptr;
+    std::vector<WindowLink> host;
     void release() {
         cudaFree(d.src); cudaFree(d.cut); cudaFree(d.target); cudaFree(d.index);
-        cudaFree(d.patch); cudaFree(d.out); cudaFree(scratch); cudaFreeHost(host);
+        cudaFree(d.patch); cudaFree(d.out); cudaFree(scratch);
     }
     ~WindowStorage() { release(); cudaFree(d.mut); }
     void reserve() {
@@ -27,7 +27,6 @@ struct WindowStorage {
         check(cudaMalloc(&d.target,capacity*sizeof(int)));
         check(cudaMalloc(&d.patch,width*sizeof(WindowCut)));
         check(cudaMalloc(&d.out,capacity*sizeof(WindowLink)));
-        check(cudaMallocHost(&host,capacity*sizeof(WindowLink)));
         check(cub::DeviceScan::InclusiveSum(scratch,bytes,d.index,d.index,capacity));
         check(cudaMalloc(&scratch,bytes));
     }
@@ -125,7 +124,8 @@ const WindowLink *compactWindow(int generations,bool simplify,int first,int *mut
     }
     check(cudaMemcpy(&retained,d.index+n-1,sizeof(int),cudaMemcpyDeviceToHost));
     if (!lastSources) return nullptr;  // Resident simplification consumes the device links.
-    check(cudaMemcpy(s.host,d.out,retained*sizeof(WindowLink),cudaMemcpyDeviceToHost));
+    s.host.resize(retained);
+    if (retained) check(cudaMemcpy(s.host.data(),d.out,retained*sizeof(WindowLink),cudaMemcpyDeviceToHost));
     check(cudaMemcpy(lastSources,d.src+n-width,width*sizeof(HaploIndex),cudaMemcpyDeviceToHost));
-    return s.host;
+    return s.host.data();
 }

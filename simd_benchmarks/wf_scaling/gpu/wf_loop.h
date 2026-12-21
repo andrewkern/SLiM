@@ -51,6 +51,7 @@ void wfReadIDs(int offset, int count, int *ids);
 const WFProof *wfProof(int slot);
 
 #ifndef __CUDACC__
+#include "wf_pool.h"
 // Device masks refer to the registry *before* the stock swap/pop pass.
 // A removed tail element is revisited at the same index. Otherwise
 // advance directly to the next set bit in the unvisited prefix.
@@ -136,6 +137,9 @@ struct WFSingle {
     uint64_t limit, breakpoint, mutation, scale[2];
     double zero[2], one[2];
     int start[2], length[2];
+    static constexpr int maxTypes = 16;
+    int types, alias[maxTypes];
+    double threshold[maxTypes];
 };
 struct WFWord {
     uint32_t events, position[2];
@@ -145,7 +149,7 @@ const WFWord *wfEventFlags(ParentSeed start, const WFSingle &model, const WFJump
 // Candidate draws are in PCG order, independent of which ones the stock
 // samplers will actually use. An overflowing page is replayed on the host.
 constexpr int wfPageSize = 1024, wfPages = wfScanTiles*4;
-struct WFCandidate { int offset; unsigned position; };
+struct WFCandidate { uint16_t offset, type; unsigned position; };
 struct WFPage {
     static constexpr int capacity = 48;
     int count;

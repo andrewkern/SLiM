@@ -21,7 +21,9 @@ __global__ void page(ParentSeed seed,const WFJumps *jumps,WFSingle model,WFPage 
         int k = __ffs(flags)-1;
         ParentSeed here = multiply(start,jumps->local[k]);
         uint64_t draw = next(here)>>11;
-        out.events[index++] = {first+k,position(model,here,draw,0)};
+        uint16_t type = 0;
+        auto pos = position(model,here,draw,0,&type);
+        out.events[index++] = {uint16_t(first+k),type,pos};
         flags &= flags-1;
     } while (flags);
 }

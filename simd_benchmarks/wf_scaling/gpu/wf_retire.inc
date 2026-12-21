@@ -12,6 +12,9 @@ group.serial += status.serial;
 group.launches += status.launches;
 group.longestGraph = std::max(group.longestGraph,status.longestGraph);
 group.fixed += status.fixed;
+// Substitution handling needs a complete Mutation, including the original
+// origin tick. Restore the group before replaying any step with a fixation.
+if (status.fixed) wfPool().finish();
 for (int i=0;i<group.pending;++i) {
     const auto &item = group.queue[i];
     if (!item.verify.empty()) {
@@ -20,18 +23,26 @@ for (int i=0;i<group.pending;++i) {
     group.tick = item.tick;
     group.retiring = i+1;
     const auto &added = item.added;
-    for (const auto &m : added)
-        chrom.MutationRegistryAdd_PARALLEL(mutation_block_->mutation_buffer_+m.id,true);
     if (item.states && !added.empty()) {
         const auto *stacks = wfStacks(i);
 #include "wf_states.inc"
     }
     group.removed = wfRemoved(i);
-    RemoveAllFixedMutations();
+    if (wfPool().active()) {
+#include "wf_pool_retire.inc"
+    } else {
+        for (const auto &m : added)
+            chrom.MutationRegistryAdd_PARALLEL(mutation_block_->mutation_buffer_+m.id,true);
+        RemoveAllFixedMutations();
+    }
 }
 if (group.queue[0].verify.size()) {
     int size;
     const auto *liveIDs = chrom.MutationRegistry(&size);
+    if (wfPool().active()) {
+        liveIDs = wfPool().live.data();
+        size = int(wfPool().live.size());
+    }
     if (!wfCheckRegistry(liveIDs,size))
         EIDOS_TERMINATION << "GPU WF registry mismatch at tick " << group.tick << EidosTerminate();
 }

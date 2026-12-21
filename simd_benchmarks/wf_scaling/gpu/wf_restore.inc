@@ -1,6 +1,7 @@
 // Called after the WF population swap, before scripted access
 // or a return to stock reproduction. Preserve sharing of inherited runs.
 TreeClock timer("wf_restore");
+wfPool().finish();
 wfRecords().flush();
 auto &residentState = generationLoop();
 auto *chromosome = species_.Chromosomes()[0];

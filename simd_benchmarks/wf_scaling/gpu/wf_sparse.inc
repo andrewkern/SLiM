@@ -29,8 +29,29 @@ auto consumed = [&](PairEngine before) {
     }
     return k;
 };
+// When all mutations share one genomic element, CUDA can also resolve
+// the type. Its alias table is invariant until the next script boundary.
+MutationType **choices = nullptr;
+if (pool.active() && model.length[1]) {
+    auto &element = *chr.GenomicElements()[0]->genomic_element_type_ptr_;
+    int size = int(element.mutation_type_ptrs_.size());
+    if (size && size<=WFSingle::maxTypes) {
+        choices = element.mutation_type_ptrs_.data();
+        if (scan.pages && scan.pageModel.types==size) {
+            model = scan.pageModel;
+        } else {
+            auto *aliases = gsl_ran_discrete_preproc(size,element.mutation_fractions_.data());
+            model.types = size;
+            for (int i=0;i<size;++i) {
+                model.threshold[i] = aliases->F[i];
+                model.alias[i] = int(aliases->A[i]);
+            }
+            gsl_ran_discrete_free(aliases);
+        }
+    }
+}
 int extra = 0, last = -1;
-auto accept = [&](int raw,unsigned single) {
+auto accept = [&](int raw,unsigned single,int choice) {
     int v = raw-extra;
     if (v<=last || v>=regular) return;
     int h = ordinal[v%254];
@@ -42,13 +63,23 @@ auto accept = [&](int raw,unsigned single) {
         int pos = int(single&0x3fffffff)-1;
         changes.push_back({j,int(breakpoints.size()),int(!mut),int(added.size()),int(mut),0});
         if (mut) {
-            auto count = at(raw+1);
-            rng = count.jump(m*m*m);
-            std::pair<slim_position_t,GenomicElement *> site(pos,chr.GenomicElements()[0]);
-            mutationAt(j,site);
+            if (choice && choices[choice-1]->all_neutral_DES_) {
+                deferMutation(j,pos,choices[choice-1]);
+                extra += 4;
+            } else {
+                auto count = at(raw+1);
+                if (choice) {
+                    rng = count.jump(four);
+                    deferMutation(j,pos,choices[choice-1]);
+                } else {
+                    rng = count.jump(m*m*m);
+                    std::pair<slim_position_t,GenomicElement *> site(pos,chr.GenomicElements()[0]);
+                    mutationAt(j,site);
+                }
+                extra += consumed(count);
+            }
             maxNew = std::max(maxNew,1);
             ++loop.mutations;
-            extra += consumed(count);
         } else {
             breakpoints.push_back(pos);
             ++loop.crossovers;
@@ -86,11 +117,11 @@ while (page*wfPageSize-scan.cursor<regular+extra) {
         int first = std::max(0,base);
         auto replay = at(first);
         for (int q=first;q<base+wfPageSize;++q)
-            if ((replay()>>11)>limit) accept(q,0);
+            if ((replay()>>11)>limit) accept(q,0,0);
     } else {
         for (int k=0;k<chunk.count;++k) {
             auto &event = chunk.events[k];
-            accept(base+event.offset,event.position);
+            accept(base+event.offset,event.position,event.type);
         }
     }
     ++page;

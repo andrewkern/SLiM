@@ -112,3 +112,4 @@ auto tryRecords = [&]() -> bool {
     return true;
 };
 if (tryRecords()) return;
+wfPool().finish();

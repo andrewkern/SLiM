@@ -15,7 +15,8 @@ __device__ uint64_t next(ParentSeed &state) {
 // Match Eidos_FastRandomPoisson_NONZERO's first iteration, then GSL's
 // single-interval lookup and Eidos_rng_interval_uint64. A rejection or a
 // higher multiplicity takes the unchanged SLiM path on the original RNG.
-__device__ uint32_t position(const WFSingle &model,ParentSeed state,uint64_t draw,int side) {
+__device__ uint32_t position(const WFSingle &model,ParentSeed state,uint64_t draw,int side,
+                             uint16_t *choice=nullptr) {
     if (draw>model.mutation) return 0;
     int type = draw>model.breakpoint;
     if (!model.length[type]) return 0;
@@ -26,6 +27,13 @@ __device__ uint32_t position(const WFSingle &model,ParentSeed state,uint64_t dra
     next(state);
     uint64_t offset = next(state)/model.scale[type];
     if (offset>=model.length[type]) return 0;
+    if (type && choice && model.types) {
+        // The alias thresholds come from the same bundled GSL table as
+        // GenomicElementType::DrawMutationType(). Zero requests replay.
+        double uniform = double(next(state)>>11)*(1./9007199254740992.);
+        int c = int(uniform*model.types);
+        *choice = 1+(uniform<model.threshold[c] ? c : model.alias[c]);
+    }
     return uint32_t(offset+model.start[type]+1) | (unsigned(side)<<30) | (unsigned(type)<<31);
 }
 

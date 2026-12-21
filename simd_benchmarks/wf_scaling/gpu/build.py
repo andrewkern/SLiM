@@ -189,7 +189,9 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     pos = src.index("population_.UniqueMutationRuns();", src.index("void Species::MaintainMutationRegistry("))
     src = src[:pos] + "if (!generationLoop().active) " + src[pos:]
     pos = src.index("RecalculateOptimizationFlags(/* p_sweep_registry */ true);",src.index("void Species::PrepareForCycle("))
-    src = src[:pos] + "generationLoop().drain();\n        " + src[pos:]
+    src = src[:pos] + "if (!wfPool().active()) { generationLoop().drain();\n        " + src[pos:]
+    pos = src.index(";",src.index("RecalculateOptimizationFlags(/* p_sweep_registry */ true);",pos))+1
+    src = src[:pos] + " }" + src[pos:]
     # Include deferred rows in the adaptive simplification schedule.
     pos = src.index("uint64_t old_table_size = 0;", src.index("void Species::CheckAutoSimplification("))
     src = src[:pos] + "generationLoop().drain();\n            uint64_t old_table_size = treeWindow().rows.size()*TreeWindow::n + treeWindow().edgeCount;" + src[src.index(";",pos)+1:]

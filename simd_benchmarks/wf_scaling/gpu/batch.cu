@@ -120,19 +120,37 @@ __global__ void fitness(Batch *data, int n, int runs, const int *list, double *o
 }
 
 namespace {
-struct Buffers {
-    Batch *host, *device;
+// A resident run normally needs only a small subset of the host seed
+// arrays, once. Avoid pinning more than a hundred MB of unused pages.
+// The regular streaming path keeps its asynchronous pinned buffers.
+template<class T> struct SeedInput {
+    bool pinned = !std::getenv("SLIM_GPU_LOOP");
+    T *host;
+    SeedInput() {
+        if (pinned) check(cudaMallocHost(&host,sizeof(T)));
+        else host = new T;
+    }
+    ~SeedInput() {
+        if (pinned) cudaFreeHost(host);
+        else delete host;
+    }
+    void copy(void *dst,const void *src,size_t bytes,cudaMemcpyKind kind) const {
+        if (pinned) check(cudaMemcpyAsync(dst,src,bytes,kind));
+        else check(cudaMemcpy(dst,src,bytes,kind));
+    }
+};
+struct Buffers : SeedInput<Batch> {
+    Batch *device;
     double *out, *result;
     int *resident;
     Buffers() {
         check(cudaMalloc(&resident, arenaCapacity()*sizeof(int)));
-        check(cudaMallocHost(&host, sizeof(Batch)));
         check(cudaMalloc(&device, sizeof(Batch)));
         check(cudaMalloc(&out, Batch::maxN*sizeof(double)));
         check(cudaMallocHost(&result, Batch::maxN*sizeof(double)));
     }
     ~Buffers() {
-        cudaFreeHost(host); cudaFree(device); cudaFree(out); cudaFreeHost(result); cudaFree(resident);
+        cudaFree(device); cudaFree(out); cudaFreeHost(result); cudaFree(resident);
     }
 };
 Buffers &buffers() { static Buffers b; return b; }
@@ -163,21 +181,19 @@ namespace {
 // Only small registries use 32 stripes. Large tables need one counter per ID.
 constexpr int stripeLimit = 8192;
 constexpr int counterCapacity = Batch::maxIDs > 32*stripeLimit ? Batch::maxIDs : 32*stripeLimit;
-struct TallyBuffers {
-    Tally *host;
+struct TallyBuffers : SeedInput<Tally> {
     WeightedRun *runs;
     int *resident, *counts;
     cudaEvent_t countsReady;
     TallyBuffers() {
         check(cudaEventCreateWithFlags(&countsReady, cudaEventDisableTiming));
-        check(cudaMallocHost(&host, sizeof(Tally)));
         check(cudaMalloc(&runs, sizeof(host->runs)));
         check(cudaMalloc(&resident, arenaCapacity()*sizeof(int)));
         check(cudaMalloc(&counts, counterCapacity*sizeof(int)));
     }
     ~TallyBuffers() {
         cudaEventDestroy(countsReady);
-        cudaFreeHost(host); cudaFree(runs); cudaFree(resident); cudaFree(counts);
+        cudaFree(runs); cudaFree(resident); cudaFree(counts);
     }
 };
 TallyBuffers &tallyBuffers() { static TallyBuffers b; return b; }
@@ -190,9 +206,9 @@ void runTally(int runs, int entries, int offset, int ids, int inherited) {
     static bool striped = std::getenv("SLIM_GPU_STRIPED") != nullptr;
     int stride = striped && entries <= stripeLimit ? entries : 0;
     check(cudaMemset(b.counts, 0, (stride ? 32 : 1)*entries*sizeof(int)));
-    check(cudaMemcpyAsync(b.runs+inherited, b.host->runs, runs*sizeof(WeightedRun), cudaMemcpyHostToDevice));
+    b.copy(b.runs+inherited, b.host->runs, runs*sizeof(WeightedRun), cudaMemcpyHostToDevice);
     runs += inherited;
-    check(cudaMemcpyAsync(b.resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice));
+    b.copy(b.resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice);
 #ifdef SLIM_GPU_TIMING
     static KernelTimer timer;
 #endif
@@ -207,7 +223,7 @@ void runTally(int runs, int entries, int offset, int ids, int inherited) {
         check(cudaEventRecord(timer.end));
 #endif
     }
-    check(cudaMemcpyAsync(b.host->counts, b.counts, entries*sizeof(int), cudaMemcpyDeviceToHost));
+    b.copy(b.host->counts, b.counts, entries*sizeof(int), cudaMemcpyDeviceToHost);
     check(cudaEventRecord(b.countsReady));
 #ifdef SLIM_GPU_TIMING
     check(cudaEventSynchronize(b.countsReady));
@@ -221,20 +237,20 @@ void finishTally() {
 
 const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map, bool tokens, int patchCount, bool direct, bool async) {
     auto &b = buffers();
-    if (!direct) check(cudaMemcpyAsync(b.device->initial, b.host->initial, n*sizeof(double), cudaMemcpyHostToDevice));
+    if (!direct) b.copy(b.device->initial, b.host->initial, n*sizeof(double), cudaMemcpyHostToDevice);
     if (filteredRuns >= 0) {
         if (tokens && map >= 0)
-            check(cudaMemcpyAsync(b.device->fresh, b.host->fresh, filteredRuns*sizeof(uintptr_t), cudaMemcpyHostToDevice));
+            b.copy(b.device->fresh, b.host->fresh, filteredRuns*sizeof(uintptr_t), cudaMemcpyHostToDevice);
         if (patchCount >= 0)
-            check(cudaMemcpyAsync(b.device->patches, b.host->patches, patchCount*sizeof(Patch), cudaMemcpyHostToDevice));
-        else check(cudaMemcpyAsync(b.device->slots, b.host->slots, 2*n*sizeof(HaploIndex), cudaMemcpyHostToDevice));
-        check(cudaMemcpyAsync(b.device->ranges, b.host->ranges, filteredRuns*sizeof(Range), cudaMemcpyHostToDevice));
-        if (ids) check(cudaMemcpyAsync(tallyBuffers().resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice));
+            b.copy(b.device->patches, b.host->patches, patchCount*sizeof(Patch), cudaMemcpyHostToDevice);
+        else b.copy(b.device->slots, b.host->slots, 2*n*sizeof(HaploIndex), cudaMemcpyHostToDevice);
+        b.copy(b.device->ranges, b.host->ranges, filteredRuns*sizeof(Range), cudaMemcpyHostToDevice);
+        if (ids) b.copy(tallyBuffers().resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice);
     } else {
-        check(cudaMemcpyAsync(b.device->pairs, b.host->pairs, n*runs*sizeof(Pair), cudaMemcpyHostToDevice));
-        check(cudaMemcpyAsync(b.resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice));
+        b.copy(b.device->pairs, b.host->pairs, n*runs*sizeof(Pair), cudaMemcpyHostToDevice);
+        b.copy(b.resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice);
     }
-    check(cudaMemcpyAsync(b.device->entries, b.host->entries, entries*sizeof(Entry), cudaMemcpyHostToDevice));
+    b.copy(b.device->entries, b.host->entries, entries*sizeof(Entry), cudaMemcpyHostToDevice);
 #ifdef SLIM_GPU_TIMING
     static KernelTimer timer;
     check(cudaEventRecord(timer.start));

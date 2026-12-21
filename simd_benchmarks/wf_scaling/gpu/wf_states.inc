@@ -3,6 +3,10 @@
 TreeClock stateTimer("mutation_states");
 auto &tables = *static_cast<tsk_table_collection_t *>(treeRequest().tables);
 auto *block = mutation_block_->mutation_buffer_;
+auto &pool = wfPool();
+auto key = [&](int id) -> slim_mutationid_t {
+    return pool.reserved(id) ? pool.entries[id].key : block[id].mutation_id_;
+};
 static std::vector<double> positionsOut, timesOut;
 static std::vector<tsk_id_t> siteIds, nodeIds;
 static std::vector<tsk_size_t> zeros, offsets;
@@ -23,11 +27,11 @@ for (size_t k=0;k<rows;++k) {
     positionsOut[k] = pos;
     siteIds[k] = tables.sites.num_rows+k;
     nodeIds[k] = window.first+item.generation*TreeWindow::n+m.child;
-    alleles.push_back(block[m.id].mutation_id_);
+    alleles.push_back(key(m.id));
     auto inherited = [&](int id) {
         int last = group.fates ? group.fates[id] : 0;
         // A substitution from an earlier tick is already in the map.
-        if (last>=0 || -last>=group.retiring) alleles.push_back(block[id].mutation_id_);
+        if (last>=0 || -last>=group.retiring) alleles.push_back(key(id));
     };
     if (stacks[k].depth==1) {
         ++singles;

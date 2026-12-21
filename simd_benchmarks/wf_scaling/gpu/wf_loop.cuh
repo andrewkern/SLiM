@@ -108,7 +108,8 @@ struct Storage {
     Transfer<int> counts, fates;
     Transfer<Step> descriptors;
     Graph graphs[wfDepth+1];
-    cudaStream_t capture;
+    cudaStream_t capture, registryStream;
+    cudaEvent_t branch, join;
     int dispatched = 0, launches = 0, longestGraph = 0;
     int high = 0;
     long long reserved = 0, maxLength = 0;
@@ -128,9 +129,15 @@ struct Storage {
         totals.reserve(1);
         descriptors.reserve(wfDepth);
         check(cudaStreamCreateWithFlags(&capture,cudaStreamNonBlocking));
+        check(cudaStreamCreateWithFlags(&registryStream,cudaStreamNonBlocking));
+        check(cudaEventCreateWithFlags(&branch,cudaEventDisableTiming));
+        check(cudaEventCreateWithFlags(&join,cudaEventDisableTiming));
     }
     ~Storage() {
         cudaStreamDestroy(capture);
+        cudaStreamDestroy(registryStream);
+        cudaEventDestroy(branch);
+        cudaEventDestroy(join);
         arena.release();
         spare.release();
         cudaFree(current);

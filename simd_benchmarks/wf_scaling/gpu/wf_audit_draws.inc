@@ -32,9 +32,16 @@ for (int i=0;i<Batch::maxN;++i) {
             auto &info = added[mutationsSeen++];
             auto *type = positions[k].second->genomic_element_type_ptr_->DrawMutationType();
             auto effect = type->all_neutral_DES_ ? slim_effect_t(0) : type->DrawEffectSizeForTrait(0);
-            auto &mrec = mutation_block_->mutation_buffer_[info.id];
-            require(info.child==e.child && positions[k].first==mrec.position_ && type==mrec.mutation_type_ptr_);
-            require(!std::memcmp(&effect,&mutation_block_->TraitInfoForIndex(info.id)->effect_size_,sizeof(effect)));
+            require(info.child==e.child);
+            if (wfPool().reserved(info.id)) {
+                auto &slot = wfPool().entries[info.id];
+                require(positions[k].first==slot.position && type==slot.type);
+                require(!std::memcmp(&effect,&slot.effect,sizeof(effect)));
+            } else {
+                auto &mrec = mutation_block_->mutation_buffer_[info.id];
+                require(positions[k].first==mrec.position_ && type==mrec.mutation_type_ptr_);
+                require(!std::memcmp(&effect,&mutation_block_->TraitInfoForIndex(info.id)->effect_size_,sizeof(effect)));
+            }
         }
     }
     spans.push_back(span);

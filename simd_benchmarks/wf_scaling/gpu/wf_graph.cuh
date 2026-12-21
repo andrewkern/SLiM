@@ -4,7 +4,7 @@
 int graphDepth() {
     static int depth = [](){
         const char *value = std::getenv("SLIM_GPU_LOOP_DEPTH");
-        return value ? std::max(1,std::min(wfDepth,std::atoi(value))) : 2;
+        return value ? std::max(1,std::min(wfDepth,std::atoi(value))) : (n>=32768 ? 1 : 2);
     }();
     return depth;
 }
@@ -41,12 +41,19 @@ void dispatch(Storage &s,int end) {
             select<<<(g.spans+3)/4,threads,0,stream>>>(op,s.table,s.work,s.totals.device,weights);
             update<<<(g.added+threads-1)/threads,threads,0,stream>>>(op);
             edit<<<(g.edits+3)/4,threads,0,stream>>>(op,s.totals.device);
-            histogram<<<blocks,threads,0,stream>>>(op);
-            tallyAlleles<<<blocks,threads,0,stream>>>(op);
-            recordFates<<<(g.high+threads-1)/threads,threads,0,stream>>>(op,s.totals.device);
-            compactRegistry<<<1,registryThreads,0,stream>>>(op);
             evaluate<<<(n+threads-1)/threads,threads,0,stream>>>(op,weights);
+            // After evaluation, fixation can safely reset the stored
+            // effects. The alias builder only reads the completed weights.
+            // Both branches must complete before the next selection.
+            check(cudaEventRecord(s.branch,stream));
+            check(cudaStreamWaitEvent(s.registryStream,s.branch));
+            histogram<<<blocks,threads,0,s.registryStream>>>(op);
+            tallyAlleles<<<blocks,threads,0,s.registryStream>>>(op);
+            recordFates<<<(g.high+threads-1)/threads,threads,0,s.registryStream>>>(op,s.totals.device);
+            compactRegistry<<<1,registryThreads,0,s.registryStream>>>(op);
+            check(cudaEventRecord(s.join,s.registryStream));
             wf_alias::prepare(weights,s.work,s.table,stream);
+            check(cudaStreamWaitEvent(stream,s.join));
         }
         cudaGraph_t graph;
         check(cudaStreamEndCapture(stream,&graph));
