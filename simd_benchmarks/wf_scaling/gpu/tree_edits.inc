@@ -16,12 +16,19 @@ treeRequest().window = bufferedTrees;
 if (bufferedTrees && window.rows.empty()) {
     window.end = int(chr.last_position_)+1;
     window.bases.resize(Batch::maxN);
-    for (int i=0;i<Batch::maxN;++i) window.bases[i]=source_subpop.parent_individuals_[i]->TskitNodeIdBase();
+    window.basePids.resize(Batch::maxN);
+    for (int i=0;i<Batch::maxN;++i) {
+        auto *p = source_subpop.parent_individuals_[i];
+        window.bases[i] = p->TskitNodeIdBase();
+        window.basePids[i] = p->PedigreeID();
+    }
 }
 static int treeCuts[Inheritance::size];
+static WindowCut sparseCuts[Inheritance::size];
+int cutCount = 0;
 tsk_size_t edgeStart = 0;
 if (recordTrees) {
-    std::fill_n(treeCuts, Inheritance::size, -1);
+    if (!bufferedTrees) std::fill_n(treeCuts, Inheritance::size, -1);
     treeRequest().children = p_subpop.child_individuals_.data();
     species_.SetCurrentNewIndividual(p_subpop.child_individuals_[0]);
     edgeStart = static_cast<tsk_edge_table_t *>(treeRequest().edges)->num_rows;
@@ -34,7 +41,9 @@ const tsk_size_t firstState = batchStates ? stateTables->mutations.num_rows : 0;
 static int mutationChild[EditBatch::capacity];
 auto recordEdit = [&](Haplosome *dest, int j) {
     const auto &edit = edits->edits[editCount-1];
-    int cut = treeCuts[j] = edit.breakpoint;
+    int cut = edit.breakpoint;
+    if (!bufferedTrees) treeCuts[j] = cut;
+    else if (cut >= 0) sparseCuts[cutCount++] = {j,cut};
     if (edit.mutation < 0 || !species_.RecordingTreeSequenceMutations()) return;
     if (batchStates) {
         mutationChild[editCount-1] = j;

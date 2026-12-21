@@ -21,6 +21,7 @@ EditBatch *edits = eligible && editsEnabled() ? editBatch() : nullptr;
 static const bool residentRequested = std::getenv("SLIM_GPU_RESIDENT_EDITS") != nullptr;
 bool residentEdits = defer && edits && residentRequested;
 int editCount = 0, outputSize = 0;
+bool deviceInputs = false;
 struct Pending {
     MutationRun *result;
     const MutationRun *left, *right;
@@ -28,7 +29,7 @@ struct Pending {
 static Pending pending[EditBatch::capacity];
 static std::vector<slim_position_t> cuts;
 static std::vector<std::pair<slim_position_t, GenomicElement *>> positions;
-auto queueEdit = [&](Haplosome *childHap, const MutationRun *left, const MutationRun *right) {
+auto queueEdit = [&](int j, Haplosome *childHap, const MutationRun *left, const MutationRun *right) {
     // Decide on fallback before consuming any additional RNG values.
     if (!edits || state.mutations>1 || state.breaks>1 || editCount==EditBatch::capacity)
         return false;
@@ -38,7 +39,10 @@ auto queueEdit = [&](Haplosome *childHap, const MutationRun *left, const Mutatio
         if (uint32_t(run->gpu_all_ >> 32) != tallyArena().generation) return {-1,0};
         return {int(uint32_t(run->gpu_all_)), run->size()};
     };
-    Range a = range(left), b = state.breaks ? range(right) : Range{0,0};
+    // A device input carries the child slot. The warp resolves both
+    // complete ranges from the GPU parent selection and fitness map.
+    Range a = deviceInputs ? Range{j,0} : range(left);
+    Range b = !deviceInputs && state.breaks ? range(right) : Range{0,0};
     int capacity = a.length+b.length+state.mutations;
     if (a.start<0 || b.start<0 || capacity> EditBatch::maxIDs-outputSize) return false;
 

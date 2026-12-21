@@ -45,7 +45,10 @@ __global__ void selectIDs(Batch *data, const int *raw, int *selected, int n, int
         if (keep) selected[r.start+count+__popc(mask & ((1u << lane)-1))] = id;
         count += __popc(mask);
     }
-    if (!lane) data->ranges[i].length = count;
+    if (!lane) {
+        data->freshLength[i] = r.length;
+        data->ranges[i].length = count;
+    }
 }
 
 // Preserve SLiM's serial multiplication order within each individual.
@@ -67,8 +70,10 @@ __global__ void fitness(Batch *data, int n, int runs, const int *list, double *o
                 if (mapped) {
                     range = slot & freshBit ? data->ranges[slot & (freshBit-1)] : data->maps[1-map][slot];
                     data->maps[map][j] = range;
-                    if (tokens)
+                    if (tokens) {
+                        data->fullLength[map][j] = slot & freshBit ? data->freshLength[slot & (freshBit-1)] : data->fullLength[1-map][slot];
                         data->tokens[map][j] = slot & freshBit ? data->fresh[slot & (freshBit-1)] : data->tokens[1-map][slot];
+                    }
                 } else range = data->ranges[slot];
                 p.start[side] = range.start;
                 p.end[side] = range.start+range.length;
@@ -383,17 +388,30 @@ __device__ int cutAt(Range r, int boundary, const Entry *effects, const int *raw
 }
 
 // One warp copies an ordered prefix and suffix, leaving a gap for a new ID.
-__global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw, int *out, int n, bool record) {
+__global__ void assemble(EditBatch *batch, const Batch *data, const int *raw, int *out, int n, bool record, int map) {
+    const Entry *effects = data->entries;
     int k = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     if (k >= n) return;
     int lane = threadIdx.x%32;
     GameteEdit e = batch->edits[k];
+    if (map >= 0) {
+        int source = data->slots[e.left.start];
+        e.left = {data->maps[map][source].start,data->fullLength[map][source]};
+        if (e.breakpoint >= 0)
+            e.right = {data->maps[map][source^1].start,data->fullLength[map][source^1]};
+    }
     int prefix = e.left.length, skip = 0;
     if (e.breakpoint >= 0) {
         prefix = cutAt(e.left, e.breakpoint, effects, raw);
         skip = cutAt(e.right, e.breakpoint, effects, raw);
     }
     int length = prefix+e.right.length-skip;
+    if (map >= 0) {
+        // Physical addresses are private. Only the order within a run is
+        // observable, so warps can reserve their exact lengths independently.
+        int offset = lane ? 0 : atomicAdd(&batch->used,length+(e.mutation >= 0));
+        e.offset = __shfl_sync(0xffffffffu,offset,0);
+    }
     int gap = length+1;
     if (e.mutation >= 0) {
         gap = e.breakpoint < 0 || e.position < e.breakpoint
@@ -415,7 +433,7 @@ __global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw,
                     previous = EditResult::stacked;
             }
         }
-        batch->results[k] = {length+(e.mutation >= 0), previous};
+        batch->results[k] = {length+(e.mutation >= 0), previous, e.offset};
     }
     for (int i=lane; i<length; i+=32) {
         int src = i<prefix ? e.left.start+i : e.right.start+skip+i-prefix;
@@ -425,8 +443,9 @@ __global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw,
 }
 
 EditBatch *editBatch() { return editBuffers().host; }
-void buildGametes(int count, int ids, int base, bool audit, int parentMap, bool record) {
+void buildGametes(int count, int ids, int base, bool audit, int parentMap, bool record, bool deviceInputs) {
     auto &b = editBuffers();
+    if (deviceInputs && (base < 0 || audit)) std::abort();
     check(cudaMemcpy(b.device->edits, b.host->edits, count*sizeof(GameteEdit), cudaMemcpyHostToDevice));
 #ifdef SLIM_GPU_TIMING
     static KernelTimer timer;
@@ -437,10 +456,16 @@ void buildGametes(int count, int ids, int base, bool audit, int parentMap, bool 
     if (base >= 0 && !audit) {
         auto &parents = parentBuffers();
         check(cudaMemcpyAsync(parents.device, parents.host, sizeof(ParentDraws), cudaMemcpyHostToDevice));
+        if (deviceInputs) {
+            auto *data = buffers().device;
+            check(cudaMemsetAsync(&b.device->used,0,sizeof(int)));
+            chooseParents<<<(2*Batch::maxN+127)/128,128>>>(parents.device,data->slots,parents.out,data->tokens[parentMap]);
+            check(cudaGetLastError());
+        }
     }
 #endif
     int *out = base < 0 ? b.device->ids : tallyBuffers().resident+base;
-    assemble<<<(count+7)/8,256>>>(b.device, buffers().device->entries, tallyBuffers().resident, out, count, record);
+    assemble<<<(count+7)/8,256>>>(b.device, buffers().device, tallyBuffers().resident, out, count, record, deviceInputs ? parentMap : -1);
     check(cudaGetLastError());
 #ifdef SLIM_GPU_TIMING
     check(cudaEventRecord(timer.end));
@@ -448,15 +473,20 @@ void buildGametes(int count, int ids, int base, bool audit, int parentMap, bool 
     if (base < 0)
         check(cudaMemcpy(b.host->results, b.device->results, sizeof(b.host->results)+ids*sizeof(int), cudaMemcpyDeviceToHost));
     else {
-        check(cudaMemcpy(b.host->results, b.device->results, count*sizeof(EditResult), cudaMemcpyDeviceToHost));
+        if (deviceInputs) {
+            static_assert(offsetof(EditBatch, results) == offsetof(EditBatch, used)+sizeof(int),
+                          "Allocation counter must precede edit results");
+            check(cudaMemcpy(&b.host->used,&b.device->used,sizeof(int)+count*sizeof(EditResult),cudaMemcpyDeviceToHost));
+        } else check(cudaMemcpy(b.host->results, b.device->results, count*sizeof(EditResult), cudaMemcpyDeviceToHost));
         if (audit) check(cudaMemcpy(b.host->ids, out, ids*sizeof(int), cudaMemcpyDeviceToHost));
 #ifndef SLIM_GPU_TIMING
         else {
             auto &p = parentBuffers();
-            auto &fitnessBuffers = buffers();
-            chooseParents<<<(2*Batch::maxN+127)/128,128>>>(p.device, fitnessBuffers.device->slots,
-                p.out, fitnessBuffers.device->tokens[parentMap]);
-            check(cudaGetLastError());
+            if (!deviceInputs) {
+                auto *data = buffers().device;
+                chooseParents<<<(2*Batch::maxN+127)/128,128>>>(p.device,data->slots,p.out,data->tokens[parentMap]);
+                check(cudaGetLastError());
+            }
             check(cudaMemcpyAsync(p.result, p.out, 2*Batch::maxN*sizeof(uintptr_t), cudaMemcpyDeviceToHost));
             p.resolving = true;
         }

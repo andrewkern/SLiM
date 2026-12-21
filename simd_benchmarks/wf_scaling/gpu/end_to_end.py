@@ -40,8 +40,13 @@ sites.add_argument("--require-radix-sites", action="store_true", help="verify th
 schedule = parser.add_mutually_exclusive_group()
 schedule.add_argument("--host-schedule", action="store_true", help="use CPU pruning and dependency levels as a control")
 schedule.add_argument("--require-resident-edges", action="store_true", help="check that CUDA scheduled at least one full simplification")
+inputs = parser.add_mutually_exclusive_group()
+inputs.add_argument("--host-inputs", action="store_true", help="look up parental mutation ranges on the host as a control")
+inputs.add_argument("--require-device-inputs", action="store_true", help="require device lookup for at least one gamete edit (100-batch markers)")
 stock_cache.add_options(parser)
 args = parser.parse_args()
+if args.require_device_inputs:
+    args.tree_timing = True
 if args.require_deep_stack and (not args.window_stress or args.scalar_states or args.ancestry_only):
     parser.error("--require-deep-stack needs --window-stress with batched mutation recording")
 if args.window_stress:
@@ -127,6 +132,8 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                     env.update({"SLIM_GPU"+flag:"1" for flag in flags})
                     if args.tree_timing or args.window_stress:
                         env["SLIM_GPU_TREE_TIMING"] = "1"
+                    if args.host_inputs:
+                        env["SLIM_GPU_HOST_INPUTS"] = "1"
                     if args.host_schedule:
                         env["SLIM_GPU_HOST_SCHEDULE"] = "1"
                     if args.stock_sites:
@@ -166,6 +173,11 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                         print("TREE_TIME", seed, int(record), stage, f"{seconds:.6f}", flush=True)
                     if record and args.require_radix_sites and "site_emit" not in totals:
                         raise ValueError("No CUDA site sorts during simplification")
+                    edits = re.findall(r"^DEVICE_INPUTS (\d+) (\d+)$", result.stderr, re.M)
+                    if edits:
+                        print("DEVICE_INPUTS", seed, int(record), *edits[-1], flush=True)
+                    if args.require_device_inputs and (not edits or not int(edits[-1][0])):
+                        raise ValueError("No gamete edits used GPU parent ranges")
                     # Total mutation rows, single and deeper inherited stacks, CPU fallback rows.
                     states = re.findall(r"^STATE_ROWS (\d+) (\d+) (\d+) (\d+)$", result.stderr, re.M)
                     if states:

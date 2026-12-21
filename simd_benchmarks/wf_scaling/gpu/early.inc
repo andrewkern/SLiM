@@ -24,6 +24,7 @@ if (overlap && view.unitChildren && !view.pending && plan.deviceSources &&
         int j = plan.changed[k];
         auto *run = reinterpret_cast<const MutationRun *>(view.runs[j]);
         int length = runLength(run);
+        plan.longest = std::max(plan.longest,length);
         batch->ranges[k] = {length ? int(uint32_t(run->gpu_all_)) : 0, length};
         batch->fresh[k] = view.runs[j];
         batch->patches[k] = {HaploIndex(j), HaploIndex(freshBit | k)};

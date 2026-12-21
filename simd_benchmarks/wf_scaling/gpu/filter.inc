@@ -17,7 +17,10 @@ const bool reuse = map >= 0 && plan.tick == tick-1 && plan.generation == all.gen
 // Parent indices remain in device slots until fitness. On invalidation
 // rebuild every slot instead of consuming a stale partial patch list.
 if (reuse && plan.deviceSources) patchCount = plan.patches;
-if (!reuse) flatGeneration().flush();
+if (!reuse) {
+    flatGeneration().flush();
+    plan.longest = 0;
+}
 if (directBatch && !flatGeneration().direct) return false;
 plan.tick = -1;
 plan.active = plan.deviceSources = false;
@@ -49,7 +52,9 @@ if (early) {
         if (startIndex < 0) { flatGeneration().flush(); all.reset(); return false; }
         run->gpu_selected_ = (uint64_t(arena.generation) << 32) | uint32_t(filteredRuns);
         if (tokensEnabled()) batch->fresh[filteredRuns] = reinterpret_cast<uintptr_t>(run);
-        batch->ranges[filteredRuns++] = {startIndex, runLength(run)};
+        int length = runLength(run);
+        plan.longest = std::max(plan.longest,length);
+        batch->ranges[filteredRuns++] = {startIndex, length};
         ++arena.misses;
     } else ++arena.hits;
     HaploIndex slot = HaploIndex(run->gpu_selected_) | (map >= 0 ? freshBit : 0u);

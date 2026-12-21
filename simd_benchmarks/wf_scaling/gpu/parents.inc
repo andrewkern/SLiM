@@ -29,9 +29,16 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
 #if DEBUG
     const bool directEdits = false;
 #else
-    const bool directEdits = unitChildren && batchStates;
+    const bool directEdits = unitChildren && (!recordTrees || batchStates);
 #endif
     static uintptr_t patchRuns[Inheritance::size];
+#ifndef SLIM_GPU_TIMING
+    // Bound all possible crossover outputs before consuming any draws.
+    // Longer runs or an arena near rollover use the host range lookup.
+    static const bool hostInputs = std::getenv("SLIM_GPU_HOST_INPUTS") != nullptr;
+    deviceInputs = directEdits && !hostInputs && plan.generation == tallyArena().generation &&
+        (2LL*plan.longest+1)*EditBatch::capacity <= arenaCapacity()-tallyArena().offset;
+#endif
     if (unitChildren) view.previousCount = chr.MutationRegistryRun().size();
     ParentDraws *draws = parentDraws();
     if (!state.packed) {
@@ -54,19 +61,21 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
 #endif
         draws->flags[j] |= 2;
         plan.changed[plan.patches++] = j;
-        int index = int(lookup(j));
+
         auto *child = directEdits ? nullptr : p_subpop.child_individuals_[j/2];
         if (bufferedTrees && !batchStates) child->SetTskitNodeIdBase(window.base()+2*(j/2));
         auto *dest = child ? child->haplosomes_[j%2] : nullptr;
         auto queued = [&](const MutationRun *left, const MutationRun *right) {
-            if (!queueEdit(dest, left, right)) return false;
+            if (!queueEdit(j, dest, left, right)) return false;
             if (directEdits) patchRuns[plan.patches-1] = reinterpret_cast<uintptr_t>(pending[editCount-1].result);
             if (recordTrees) recordEdit(dest, j);
             return true;
         };
+        if (deviceInputs && queued(nullptr,nullptr)) return;
+        int index = int(lookup(j));
         // Read the two GPU tokens directly. Only a fallback needs
         // the scattered haplosome pointers on the parent objects.
-        if (view.runs) {
+        if (!deviceInputs && view.runs) {
             auto *left = reinterpret_cast<const MutationRun *>(view.runs[2*index+strand]);
             auto *right = reinterpret_cast<const MutationRun *>(view.runs[2*index+1-strand]);
             if (queued(left, right)) return;
@@ -76,7 +85,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         if (view.runs) {
             for (int h=0; h<2; ++h)
                 parent->haplosomes_[h]->mutruns_[0] = reinterpret_cast<const MutationRun *>(view.runs[2*index+h]);
-        } else if (queued(parent->haplosomes_[strand]->mutruns_[0],
+        } else if (!deviceInputs && queued(parent->haplosomes_[strand]->mutruns_[0],
                           parent->haplosomes_[1-strand]->mutruns_[0])) return;
         if (directEdits) {
             child = p_subpop.child_individuals_[j/2];
@@ -89,6 +98,8 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
                                   reinterpret_cast<uintptr_t>(parent->haplosomes_[1]->mutruns_[0])};
             restoreGametes<MutationRun>(inputs, 2);
         }
+        // Only CPU fallback edges need the selected source before a flush.
+        if (bufferedTrees) plan.sources[j] = 2*index+strand;
         if (batchStates) child->SetTskitNodeIdBase(window.base()+2*(j/2));
         state.supplied = true;
         if (recordTrees)
@@ -142,7 +153,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     view.direct = false;
     view.fitness = nullptr;
     plan.deviceSources = tokensEnabled();
-    auto *sources = (!plan.deviceSources || audit || recordTrees) ? plan.sources : nullptr;
+    auto *sources = (!plan.deviceSources || audit || (recordTrees && !bufferedTrees)) ? plan.sources : nullptr;
     uintptr_t *runs = resolveParents(sources, plan.deviceSources ? (plan.tick & 1) : -1);
 #ifdef SLIM_GPU_TIMING
     auto resolved = Clock::now();
@@ -200,11 +211,15 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     static uint64_t parentBatches = 0, deferredBatches = 0, constructed = 0, eventCount = 0;
     deferredBatches += defer;
     constructed += editCount;
+    static uint64_t deviceEdits = 0;
+    if (deviceInputs) deviceEdits += editCount;
     eventCount += plan.patches;
     if ((parentBatches+1)%100 == 0 && (flatEnabled() || editsEnabled()))
         std::cerr << "GAMETE_BATCH " << parentBatches+1 << " " << deferredBatches << " "
                   << constructed << " " << eventCount << std::endl;
     if (residentRequested && (parentBatches+1)%100 == 0) {
+        if (std::getenv("SLIM_GPU_TREE_TIMING"))
+            std::cerr << "DEVICE_INPUTS " << deviceEdits << " " << constructed << std::endl;
         auto &traffic = editTraffic();
         std::cerr << "RESIDENT_EDITS " << parentBatches+1 << " " << traffic.edits << " "
                   << traffic.reserved << " " << traffic.restored << std::endl;

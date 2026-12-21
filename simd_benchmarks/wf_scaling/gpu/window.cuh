@@ -5,6 +5,7 @@ struct WindowDevice {
     HaploIndex *src;
     int *cut, *target, *index, *mut;
     WindowLink *out;
+    WindowCut *patch;
 };
 struct WindowStorage {
     WindowDevice d{};
@@ -14,7 +15,7 @@ struct WindowStorage {
     WindowLink *host = nullptr;
     void release() {
         cudaFree(d.src); cudaFree(d.cut); cudaFree(d.target); cudaFree(d.index);
-        cudaFree(d.out); cudaFree(scratch); cudaFreeHost(host);
+        cudaFree(d.patch); cudaFree(d.out); cudaFree(scratch); cudaFreeHost(host);
     }
     ~WindowStorage() { release(); cudaFree(d.mut); }
     void reserve() {
@@ -24,6 +25,7 @@ struct WindowStorage {
         check(cudaMalloc(&d.cut,capacity*sizeof(int)));
         check(cudaMalloc(&d.index,capacity*sizeof(int)));
         check(cudaMalloc(&d.target,capacity*sizeof(int)));
+        check(cudaMalloc(&d.patch,width*sizeof(WindowCut)));
         check(cudaMalloc(&d.out,capacity*sizeof(WindowLink)));
         check(cudaMallocHost(&host,capacity*sizeof(WindowLink)));
         check(cub::DeviceScan::InclusiveSum(scratch,bytes,d.index,d.index,capacity));
@@ -78,13 +80,26 @@ __global__ void windowGather(WindowDevice d,int n,int first) {
     d.out[d.index[i]-1] = {i,a,b,d.cut[j]};
 }
 }
-void storeWindow(int generation,const HaploIndex *sources,const int *cuts) {
+// Capture the device source slots before the next fitness pass patches
+// them. Only changed breakpoints need to cross the host/device boundary.
+__global__ void applyWindowCuts(int *dest, const WindowCut *cuts, int count) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<count) dest[cuts[i].child] = cuts[i].position;
+}
+void storeWindow(int generation,const WindowCut *cuts,int count) {
     auto &s=windowStorage();
     s.reserve();
-    check(cudaMemcpy(s.d.src+generation*width,sources,width*sizeof(HaploIndex),cudaMemcpyHostToDevice));
-    check(cudaMemcpy(s.d.cut+generation*width,cuts,width*sizeof(int),cudaMemcpyHostToDevice));
+    int *dest = s.d.cut+generation*width;
+    if (count) check(cudaMemcpy(s.d.patch,cuts,count*sizeof(WindowCut),cudaMemcpyHostToDevice));
+    check(cudaMemcpyAsync(s.d.src+generation*width,buffers().device->slots,
+                          width*sizeof(HaploIndex),cudaMemcpyDeviceToDevice));
+    check(cudaMemsetAsync(dest,0xff,width*sizeof(int)));
+    if (count) {
+        applyWindowCuts<<<(count+255)/256,256>>>(dest,s.d.patch,count);
+        check(cudaGetLastError());
+    }
 }
-const WindowLink *compactWindow(int generations,bool simplify,int first,int *mutations,int count,int &retained) {
+const WindowLink *compactWindow(int generations,bool simplify,int first,int *mutations,int count,int &retained,HaploIndex *lastSources) {
     auto &s=windowStorage();
     if (count>s.mutCapacity) {
         cudaFree(s.d.mut);
@@ -110,5 +125,6 @@ const WindowLink *compactWindow(int generations,bool simplify,int first,int *mut
     }
     check(cudaMemcpy(&retained,d.index+n-1,sizeof(int),cudaMemcpyDeviceToHost));
     check(cudaMemcpy(s.host,d.out,retained*sizeof(WindowLink),cudaMemcpyDeviceToHost));
+    check(cudaMemcpy(lastSources,d.src+n-width,width*sizeof(HaploIndex),cudaMemcpyDeviceToHost));
     return s.host;
 }

@@ -1,5 +1,7 @@
 # Batched parent choice with persistent GPU inheritance
 
+For the current buffered WF implementation, see [GPU parent lookup during gamete assembly](../results/gpu_reproduction/README.md).
+
 This opt-in benchmark combines [persistent mappings](INHERITANCE.md) with
 [batched reproduction](parents.inc). It targets serial WF, N = 10,000,
 one autosome with one run, a fixed individual trait offset and a single

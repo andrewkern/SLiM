@@ -30,6 +30,8 @@ struct Batch {
     HaploIndex slots[2*maxN];
     Patch patches[2*maxN];
     Range maps[2][2*maxN];
+    // Filtering preserves start offsets but removes neutral IDs.
+    int fullLength[2][2*maxN], freshLength[2*maxN];
     // Opaque run identities. Only the host may dereference them.
     uintptr_t fresh[2*maxN], tokens[2][2*maxN];
 };
@@ -126,7 +128,7 @@ inline FlatGeneration &flatGeneration() { static FlatGeneration view; return vie
 struct Inheritance {
     static constexpr int size = 2*Batch::maxN;
     HaploIndex sources[size], changed[size];
-    int recorded = 0, patches = 0, tick = -1;
+    int recorded = 0, patches = 0, tick = -1, longest = 0;
     uint32_t generation = 0;
     bool active = false, deviceSources = false;
     void invalidate() { flatGeneration().flush(); tick = -1; active = deviceSources = false; }
@@ -184,23 +186,24 @@ inline bool tokensEnabled() {
 // A bounded batch of single-breakpoint and/or single-insertion gametes.
 // All positions and mutation indices refer to stock SLiM's draws.
 struct GameteEdit {
-    Range left, right;
+    Range left, right;  // With device inputs, left.start holds the child slot.
     int breakpoint, mutation, position, offset;
 };
 // Inherited stack at the insertion point. Nonnegative values index
 // the mutation block, including neutral mutations absent from fitness.
 struct EditResult {
     static constexpr int empty = -1, stacked = -2;
-    int length, previous;
+    int length, previous, offset;
 };
 struct EditBatch {
     static constexpr int capacity = Batch::maxN > 10000 ? 8192 : 2048, maxIDs = 1<<20;
     GameteEdit edits[capacity];
+    int used;  // Device allocation counter, returned with the results.
     EditResult results[capacity];
     int ids[maxIDs];
 };
 EditBatch *editBatch();
-void buildGametes(int count, int ids, int base, bool audit, int parentMap, bool record);
+void buildGametes(int count, int ids, int base, bool audit, int parentMap, bool record, bool deviceInputs);
 void readGametes(int count, int ids);
 
 #ifndef __CUDACC__
@@ -287,9 +290,10 @@ struct TreeClock {
 // denote full inheritance (-1) or explicit multi-event edges (-2).
 constexpr int windowGenerations = 32;
 struct WindowLink { int id, parent, other, cut; };
-void storeWindow(int generation, const HaploIndex *sources, const int *cuts);
+struct WindowCut { int child, position; };
+void storeWindow(int generation, const WindowCut *cuts, int count);
 const WindowLink *compactWindow(int generations, bool simplify, int first,
-    int *mutations, int count, int &retained);
+    int *mutations, int count, int &retained, HaploIndex *lastSources);
 
 #ifndef __CUDACC__
 #include <vector>
@@ -305,7 +309,7 @@ struct TreeWindow {
     // node offset in child. They are ordered by child, then coordinate.
     std::vector<WFEdge> extra;
     std::vector<int> bases;
-    std::vector<int64_t> parentPid;
+    std::vector<int64_t> basePids;
     void *current = nullptr;
     int first = 0, firstMutation = 0, edgeCount = 0, end = 0;
     int base() const { return first + (int(rows.size())-1)*n; }

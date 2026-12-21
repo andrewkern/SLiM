@@ -19,7 +19,9 @@ if (batchStates && editCount) {
 
     // Only runs with more than one inherited allele at this exact site
     // need a host copy. Gather them in one batch before walking stacks.
-    auto inherited = [&](int k) {
+    auto inherited = [&](int k) -> const MutationRun * {
+        // With device lookup the new run is the only host token we need.
+        if (deviceInputs) return pending[k].result;
         const auto &e = edits->edits[k];
         return e.breakpoint >= 0 && e.position >= e.breakpoint ? pending[k].right : pending[k].left;
     };
@@ -59,6 +61,7 @@ if (batchStates && editCount) {
         } else if (prev == EditResult::stacked) {
             auto *run = inherited(k);
             for (int m=run->size()-1; m>=0; --m) {
+                if ((*run)[m] == e.mutation) continue;
                 auto &old = block[(*run)[m]];
                 if (old.position_ < e.position) break;
                 if (old.position_ == e.position) alleles.push_back(old.mutation_id_);

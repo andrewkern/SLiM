@@ -9,8 +9,10 @@ int mutations = int(mut.num_rows)-win.firstMutation;
 int stop = win.base()+width;
 for (int i=win.firstMutation; i<int(mut.num_rows); ++i)
     if (mut.node[i]<win.first || mut.node[i]>=stop) std::abort();
+// Only the last cohort needs its immediate parent pedigree IDs.
+static HaploIndex lastSources[width];
 auto *links = compactWindow(win.rows.size(), simplify, win.first,
-    mutations ? mut.node+win.firstMutation : nullptr, mutations, count);
+    mutations ? mut.node+win.firstMutation : nullptr, mutations, count, lastSources);
 static std::vector<tsk_flags_t> flagsOut;
 static std::vector<double> timesOut, l, r;
 static std::vector<tsk_id_t> pop, parents, childIds;
@@ -59,11 +61,15 @@ if (std::getenv("SLIM_GPU_TREE_TIMING"))
 // and occupy the final contiguous block, including when scripts flush.
 auto **live = static_cast<Individual **>(win.current);
 auto &last = win.rows.back();
+auto parentPid = [&](int j) {
+    int p = lastSources[j] >> 1;
+    return win.rows.size()==1 ? win.basePids[p] : win.rows[win.rows.size()-2].pid+p;
+};
 for (int i=0;i<width/2;++i) {
     auto *ind=live[i];
     ind->SetTskitNodeIdBase(win.first+count-width+2*i);
     ind->SetPedigreeID(last.pid+i);
-    ind->SetParentPedigreeID(win.parentPid[2*i],win.parentPid[2*i+1]);
+    ind->SetParentPedigreeID(parentPid(2*i),parentPid(2*i+1));
     ind->migrant_=false;
     for (int h=0;h<2;++h) ind->haplosomes_[h]->haplosome_id_=2*(last.pid+i)+h;
 }

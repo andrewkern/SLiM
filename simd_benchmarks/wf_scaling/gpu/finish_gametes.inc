@@ -1,11 +1,12 @@
 if (editCount) {
     auto &raw = tallyArena();
     int base = residentEdits && outputSize <= arenaCapacity()-raw.offset ? raw.offset : -1;
-    buildGametes(editCount, outputSize, base, audit, plan.tick & 1, batchStates);
+    buildGametes(editCount, outputSize, base, audit, plan.tick & 1, batchStates, deviceInputs);
     if (base >= 0) {
-        raw.offset += outputSize;
+        int used = deviceInputs ? edits->used : outputSize;
+        raw.offset += used;
         editTraffic().edits += editCount;
-        editTraffic().reserved += outputSize;
+        editTraffic().reserved += used;
     }
     for (int k=0; k<editCount; ++k) {
         const auto &edit = edits->edits[k];
@@ -39,7 +40,7 @@ if (editCount) {
         if (base < 0 || audit) job.result->emplace_back_bulk(ids, n);
         if (base >= 0 && n) {
             uint64_t tag = audit ? uint64_t(raw.generation)<<32 : deviceOnly | (uint64_t(n)<<32);
-            job.result->gpu_all_ = tag | uint32_t(base+edit.offset);
+            job.result->gpu_all_ = tag | uint32_t(base+edits->results[k].offset);
         }
     }
 }

@@ -1,5 +1,7 @@
 # Experimental CUDA fitness batch
 
+See the [GPU parent lookup and reproduction results](../results/gpu_reproduction/README.md).
+
 See the [GPU ancestry scheduler and 100k timings](../results/gpu_ancestry/README.md).
 
 See the [CUDA site sort and 100k simplification results](../results/gpu_radix_sites/README.md).
