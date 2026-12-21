@@ -1,5 +1,7 @@
 # Experimental CUDA fitness batch
 
+See the [100,000-diploid fallback investigation](../results/gpu_100k/README.md).
+
 See the [1543fcb8 timing results and stock archive instructions](../results/gpu_release/README.md).
 
 See [CUDA tree recording and WF simplification](TREES.md) for the recording benchmarks.
@@ -27,10 +29,10 @@ See [keeping edited mutation lists on the GPU](RESIDENT_EDITS.md) for the next c
 
 Use only for the [WF benchmark](../long.slim). The hook expects a complete
 mutation registry at fitness evaluation, a fixed diploid count (default 10,000,
-set with `build.py --population`), one autosome,
+up to 100,000 with `build.py --population`), one autosome,
 one multiplicative trait, no active mutation callbacks, full recomputation,
-32-bit positions, at most 16 runs per haplosome, fewer than 65,536 as the
-largest mutation index and at most two million packed indices. The CPU
+32-bit positions, at most 16 runs per haplosome, a highest allocated
+mutation index below `max(65536, 2*N)` and at most two million packed indices. The CPU
 handles batches outside the hook's guards. The guards do not validate all
 possible SLiM model configurations. The buffers assume serial execution.
 

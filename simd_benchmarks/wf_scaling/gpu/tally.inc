@@ -1,4 +1,15 @@
 // Inside the serial full-population tally, after ZeroRefcountBlock().
+static const bool traceTally = std::getenv("SLIM_GPU_TRACE_FALLBACK") != nullptr;
+if (traceTally) {
+    static bool over = false;
+    bool exceeded = mutation_block->last_used_index_ >= Batch::maxIDs;
+    if (exceeded != over || community_.Tick() % 100 == 0)
+        std::cerr << "TALLY_LIMITS " << community_.Tick() << " high_water "
+                  << mutation_block->last_used_index_ << " capacity " << Batch::maxIDs
+                  << " registry " << chromosome->MutationRegistryRun().size()
+                  << " haplosomes " << chromosome->tallied_haplosome_count_ << std::endl;
+    over = exceeded;
+}
 if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
     chromosome->Type() == ChromosomeType::kA_DiploidAutosome &&
     chromosome->tallied_haplosome_count_ == 2*Batch::maxN &&
@@ -27,6 +38,7 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
         data->runs[n++] = {index, run->size(), int(run->use_count())};
     }
     if (!valid) {
+        if (traceTally) std::cerr << "TALLY_FULL " << community_.Tick() << " " << n << " " << arena.used << std::endl;
         flatGeneration().flush();
         arena.reset();
     } else {

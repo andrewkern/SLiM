@@ -1,0 +1,2 @@
+N,generations,record,seed,build,wall_s,mutations,selected,fitness_batches,tally_batches,parent_batches,early_batches,nodes,edges,trees,gpu_simplifications,simplifications,stock_source,core,device
+100000,5000,1,41,gpu,1206.741252,28988,7269,1400,1201,1400,1400,388906,477422,30145,243,243,archive,30 then 56,2

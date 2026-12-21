@@ -4,18 +4,30 @@
 struct Pair { int start[2], end[2]; };
 struct Entry { int position, id; float het, hom; };
 struct Range { int start, length; };
-struct Patch { uint16_t child, slot; };
 #ifndef SLIM_GPU_POPULATION
 #define SLIM_GPU_POPULATION 10000
 #endif
+// A mapped slot reserves its high bit for a newly generated range.
+#if SLIM_GPU_POPULATION >= 16384
+using HaploIndex = uint32_t;
+#else
+using HaploIndex = uint16_t;
+#endif
+constexpr unsigned freshBit = 1u << (8*sizeof(HaploIndex)-1);
+static_assert(2*SLIM_GPU_POPULATION < freshBit, "haplosome index overflow");
+struct Patch { HaploIndex child, slot; };
 struct Batch {
-    static constexpr int maxN = SLIM_GPU_POPULATION, maxRuns = 16, maxEntries = 2000000, maxIDs = 65536;
+    static constexpr int maxN = SLIM_GPU_POPULATION, maxRuns = 16, maxEntries = 2000000;
+    // Tree recording retains lost mutations between simplifications. Size
+    // both indexed tables for the allocation high-water mark, which can
+    // exceed the live registry. Larger indices still trigger CPU fallback.
+    static constexpr int maxIDs = 2*maxN > 65536 ? 2*maxN : 65536;
     double initial[maxN];
     Pair pairs[maxN * maxRuns];
     int ids[maxEntries];
     Entry entries[maxIDs];
     Range ranges[2*maxN];
-    uint16_t slots[2*maxN];
+    HaploIndex slots[2*maxN];
     Patch patches[2*maxN];
     Range maps[2][2*maxN];
     // Opaque run identities. Only the host may dereference them.
@@ -113,7 +125,7 @@ struct FlatGeneration {
 inline FlatGeneration &flatGeneration() { static FlatGeneration view; return view; }
 struct Inheritance {
     static constexpr int size = 2*Batch::maxN;
-    uint16_t sources[size], changed[size];
+    HaploIndex sources[size], changed[size];
     int recorded = 0, patches = 0, tick = -1;
     uint32_t generation = 0;
     bool active = false, deviceSources = false;
@@ -133,16 +145,15 @@ inline bool mapEnabled() {
 }
 #endif
 
-// Keep GSL thresholds and uniforms at double precision. The table has
-// at most 10,000 rows, so every alias fits in 16 bits.
+// Keep GSL thresholds and uniforms at double precision.
 #include <cstddef>
 struct ParentDraws {
     double uniform[2*Batch::maxN], threshold[Batch::maxN];
-    uint16_t alias[Batch::maxN];
+    HaploIndex alias[Batch::maxN];
     uint8_t flags[2*Batch::maxN]; // low bit is strand, next bit marks a CPU event
 };
 ParentDraws *parentDraws();
-uintptr_t *resolveParents(uint16_t *sources, int map);
+uintptr_t *resolveParents(HaploIndex *sources, int map);
 
 #ifndef __CUDACC__
 struct TreeRequest {
@@ -176,7 +187,7 @@ struct GameteEdit {
     int breakpoint, mutation, position, offset;
 };
 struct EditBatch {
-    static constexpr int capacity = 2048, maxIDs = 1<<20;
+    static constexpr int capacity = Batch::maxN > 10000 ? 8192 : 2048, maxIDs = 1<<20;
     GameteEdit edits[capacity];
     int lengths[capacity], ids[maxIDs];
 };

@@ -144,7 +144,7 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
             scatter += std::chrono::duration<double>(Clock::now()-copied).count();
             bytes += used*sizeof(int)+tableSize*sizeof(Entry)+individuals_count*(directBatch ? 1 : 2)*sizeof(double) +
                      (filter ? filteredRuns*(sizeof(Range)+(tokensEnabled() && map >= 0 ? sizeof(uintptr_t) : 0))+
-                               (patchCount >= 0 ? patchCount*sizeof(Patch) : 2*individuals_count*sizeof(uint16_t)) : runs*individuals_count*sizeof(Pair));
+                               (patchCount >= 0 ? patchCount*sizeof(Patch) : 2*individuals_count*sizeof(HaploIndex)) : runs*individuals_count*sizeof(Pair));
         }
         if (persist && verify && batches && batches % 400 == 0)
             std::cerr << "FIT_ARENA " << batches << " " << arena.generation << std::endl;
@@ -159,6 +159,16 @@ if (std::getenv("SLIM_GPU") && individuals_count == Batch::maxN &&
         return true;
     };
     if (tryBatch()) break;
+    if (std::getenv("SLIM_GPU_TRACE_FALLBACK")) {
+        static bool reported = false;
+        if (!reported) {
+            auto *block = species->SpeciesMutationBlock();
+            std::cerr << "FITNESS_DECLINED " << species->community_.Tick() << " high_water "
+                      << block->last_used_index_ << " runs " << individuals_buffer[0]->haplosomes_[0]->mutrun_count_
+                      << " direct " << directBatch << std::endl;
+            reported = true;
+        }
+    }
 }
 // A declined GPU batch must restore the conventional representation
 // before the stock diploid loop inspects haplosomes.

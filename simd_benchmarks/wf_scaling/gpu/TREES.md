@@ -50,7 +50,8 @@ counts are exact.
   replaces the ancestry merge inside the simplification call.
 * The [table adapter](wf_tables.inc) accepts integer coordinates, one
   chromosome, no edge metadata and SLiM's WF simplification flags. Inputs
-  above 2²² nodes, edges or mutations, dependency depths above 2,048 and
+  above 2²² nodes, edges or mutations (2²⁴ for builds above 10,000 diploids),
+  dependency depths above 2,048 and
   workspace overflows use the [tskit fallback](tree_simplify.inc).
   The benchmark requires the serial GPU build and the eligibility
   conditions in [FAST.md](FAST.md). Performance on other models is unknown.

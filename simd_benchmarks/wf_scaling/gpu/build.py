@@ -15,8 +15,8 @@ parser.add_argument("--profile", action="store_true", help="record WF stage time
 parser.add_argument("--gametes", action="store_true", help="also count mutation and breakpoint draws during profiling")
 parser.add_argument("--population", type=int, default=10000, help="fixed diploid count for this GPU benchmark binary")
 args = parser.parse_args()
-if not 1 <= args.population <= 10000:
-    parser.error("--population must be between 1 and 10000")
+if not 1 <= args.population <= 100000:
+    parser.error("--population must be between 1 and 100000")
 if args.gametes and not args.profile:
     parser.error("--gametes requires --profile")
 build, out = args.build.resolve(), args.out.resolve()

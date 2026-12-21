@@ -28,9 +28,8 @@ if (!directBatch) for (int i=0; i<individuals_count; ++i) {
 }
 // Direct inheritance uses a parent haplosome index. The high bit tags a
 // fresh range for a changed gamete or a full rebuild after invalidation.
-static_assert(2*Batch::maxN < 0x8000, "16-bit instruction overflow");
 if (reuse) {
-    if (patchCount < 0) std::memcpy(batch->slots, plan.sources, size*sizeof(uint16_t));
+    if (patchCount < 0) std::memcpy(batch->slots, plan.sources, size*sizeof(HaploIndex));
     arena.hits += size-plan.patches;
 }
 if (early) {
@@ -52,8 +51,8 @@ if (early) {
         batch->ranges[filteredRuns++] = {startIndex, runLength(run)};
         ++arena.misses;
     } else ++arena.hits;
-    uint16_t slot = uint16_t(run->gpu_selected_) | (map >= 0 ? 0x8000u : 0u);
-    if (patchCount >= 0) batch->patches[k] = {uint16_t(j), slot};
+    HaploIndex slot = HaploIndex(run->gpu_selected_) | (map >= 0 ? freshBit : 0u);
+    if (patchCount >= 0) batch->patches[k] = {HaploIndex(j), slot};
     else batch->slots[j] = slot;
 }
 used = all.used;

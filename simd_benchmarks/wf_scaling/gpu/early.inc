@@ -26,7 +26,7 @@ if (overlap && view.unitChildren && !view.pending && plan.deviceSources &&
         int length = runLength(run);
         batch->ranges[k] = {length ? int(uint32_t(run->gpu_all_)) : 0, length};
         batch->fresh[k] = view.runs[j];
-        batch->patches[k] = {uint16_t(j), uint16_t(0x8000u | k)};
+        batch->patches[k] = {HaploIndex(j), HaploIndex(freshBit | k)};
     }
     runBatch(Batch::maxN, 1, entries, 0, arena.offset, plan.patches,
              community_.Tick() & 1, true, plan.patches, true, true);

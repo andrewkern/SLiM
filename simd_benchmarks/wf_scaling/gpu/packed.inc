@@ -5,7 +5,7 @@ constexpr int n = Batch::maxN;
 constexpr double mean = 1.0/n;
 double *weight = lookup_parent_->F;
 auto *alias = lookup_parent_->A;
-static uint16_t small[n], large[n];
+static HaploIndex small[n], large[n];
 int ns = 0, nl = 0;
 for (int i=0; i<n; ++i) weight[i] = cached_parental_fitness_[i]/gpuTotal;
 for (int i=0; i<n; ++i) {
@@ -34,7 +34,7 @@ while (ns || nl) {
 for (int i=0; i<n; ++i) {
     weight[i] = (i+weight[i])/n;
     gpuTable->threshold[i] = weight[i];
-    gpuTable->alias[i] = uint16_t(alias[i]);
+    gpuTable->alias[i] = HaploIndex(alias[i]);
 }
 if (std::getenv("SLIM_GPU_CHECK_PACKED")) {
     auto *ref = gsl_ran_discrete_preproc(n, cached_parental_fitness_);

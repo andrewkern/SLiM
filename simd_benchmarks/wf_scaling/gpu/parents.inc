@@ -27,7 +27,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     ParentDraws *draws = parentDraws();
     if (!state.packed) {
         std::memcpy(draws->threshold, table->F, sizeof(draws->threshold));
-        for (int i=0; i<Batch::maxN; ++i) draws->alias[i] = uint16_t(table->A[i]);
+        for (int i=0; i<Batch::maxN; ++i) draws->alias[i] = HaploIndex(table->A[i]);
     }
     auto lookup = [&](int j) {
         double u = draws->uniform[j];

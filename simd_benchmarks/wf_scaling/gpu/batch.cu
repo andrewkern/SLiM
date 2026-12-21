@@ -65,10 +65,10 @@ __global__ void fitness(Batch *data, int n, int runs, const int *list, double *o
                 unsigned slot = data->slots[j];
                 Range range;
                 if (mapped) {
-                    range = slot & 0x8000u ? data->ranges[slot & 0x7fffu] : data->maps[1-map][slot];
+                    range = slot & freshBit ? data->ranges[slot & (freshBit-1)] : data->maps[1-map][slot];
                     data->maps[map][j] = range;
                     if (tokens)
-                        data->tokens[map][j] = slot & 0x8000u ? data->fresh[slot & 0x7fffu] : data->tokens[1-map][slot];
+                        data->tokens[map][j] = slot & freshBit ? data->fresh[slot & (freshBit-1)] : data->tokens[1-map][slot];
                 } else range = data->ranges[slot];
                 p.start[side] = range.start;
                 p.end[side] = range.start+range.length;
@@ -150,6 +150,9 @@ __global__ void reduceCounts(int *counts, int entries) {
 }
 
 namespace {
+// Only small registries use 32 stripes. Large tables need one counter per ID.
+constexpr int stripeLimit = 8192;
+constexpr int counterCapacity = Batch::maxIDs > 32*stripeLimit ? Batch::maxIDs : 32*stripeLimit;
 struct TallyBuffers {
     Tally *host;
     WeightedRun *runs;
@@ -160,7 +163,7 @@ struct TallyBuffers {
         check(cudaMallocHost(&host, sizeof(Tally)));
         check(cudaMalloc(&runs, sizeof(host->runs)));
         check(cudaMalloc(&resident, arenaCapacity()*sizeof(int)));
-        check(cudaMalloc(&counts, 32*sizeof(host->counts)));
+        check(cudaMalloc(&counts, counterCapacity*sizeof(int)));
     }
     ~TallyBuffers() {
         cudaEventDestroy(countsReady);
@@ -175,7 +178,7 @@ Tally *getTally() { return tallyBuffers().host; }
 void runTally(int runs, int entries, int offset, int ids) {
     auto &b = tallyBuffers();
     static bool striped = std::getenv("SLIM_GPU_STRIPED") != nullptr;
-    int stride = striped && entries <= 8192 ? entries : 0;
+    int stride = striped && entries <= stripeLimit ? entries : 0;
     check(cudaMemset(b.counts, 0, (stride ? 32 : 1)*entries*sizeof(int)));
     check(cudaMemcpyAsync(b.runs, b.host->runs, runs*sizeof(WeightedRun), cudaMemcpyHostToDevice));
     check(cudaMemcpyAsync(b.resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice));
@@ -213,7 +216,7 @@ const double *runBatch(int n, int runs, int entries, int ids, int offset, int fi
             check(cudaMemcpyAsync(b.device->fresh, b.host->fresh, filteredRuns*sizeof(uintptr_t), cudaMemcpyHostToDevice));
         if (patchCount >= 0)
             check(cudaMemcpyAsync(b.device->patches, b.host->patches, patchCount*sizeof(Patch), cudaMemcpyHostToDevice));
-        else check(cudaMemcpyAsync(b.device->slots, b.host->slots, 2*n*sizeof(uint16_t), cudaMemcpyHostToDevice));
+        else check(cudaMemcpyAsync(b.device->slots, b.host->slots, 2*n*sizeof(HaploIndex), cudaMemcpyHostToDevice));
         check(cudaMemcpyAsync(b.device->ranges, b.host->ranges, filteredRuns*sizeof(Range), cudaMemcpyHostToDevice));
         if (ids) check(cudaMemcpyAsync(tallyBuffers().resident+offset, b.host->ids, ids*sizeof(int), cudaMemcpyHostToDevice));
     } else {
@@ -313,7 +316,7 @@ ParentBuffers &parentBuffers() { static ParentBuffers b; return b; }
 
 // GSL's KNUTH_CONVENTION. Each row of the inheritance matrix selects
 // one of two parental indices and one strand.
-__global__ void chooseParents(const ParentDraws *p, uint16_t *slots, uintptr_t *out, const uintptr_t *runs) {
+__global__ void chooseParents(const ParentDraws *p, HaploIndex *slots, uintptr_t *out, const uintptr_t *runs) {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     if (j >= 2*Batch::maxN) return;
     double u = p->uniform[j];
@@ -326,7 +329,7 @@ __global__ void chooseParents(const ParentDraws *p, uint16_t *slots, uintptr_t *
 }
 
 ParentDraws *parentDraws() { return parentBuffers().host; }
-uintptr_t *resolveParents(uint16_t *sources, int map) {
+uintptr_t *resolveParents(HaploIndex *sources, int map) {
     auto &p = parentBuffers();
     auto &b = buffers();
     if (p.resolving) {

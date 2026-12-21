@@ -27,8 +27,12 @@ parser.add_argument("--stress", action="store_true", help="test high crossover c
 parser.add_argument("--simplify", action="store_true", help="use CUDA ancestry propagation on WF trees")
 parser.add_argument("--check-trees", action="store_true", help="check each CUDA simplification against a tskit copy (untimed validation only)")
 parser.add_argument("--ancestry-only", action="store_true", help="disable mutation recording and retain unary individuals for an additional tree test")
+parser.add_argument("--trace-fallback", action="store_true", help="report mutation index limits and declined GPU batches")
+parser.add_argument("--require-full-fitness", action="store_true", help="require one CUDA fitness batch per tick (multiples of 100 ticks)")
 stock_cache.add_options(parser)
 args = parser.parse_args()
+if args.require_full_fitness and (args.steps < 100 or args.steps % 100):
+    parser.error("--require-full-fitness needs a positive multiple of 100 ticks for batch markers")
 if args.check_trees:
     args.simplify = True
 if args.simplify:
@@ -94,6 +98,8 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
                 if name == "gpu":
                     env.update({"SLIM_GPU"+flag:"1" for flag in flags})
+                    if args.trace_fallback:
+                        env["SLIM_GPU_TRACE_FALLBACK"] = "1"
                     if args.trees:
                         env["SLIM_GPU_TREES"] = "1"
                         if args.prune:
@@ -115,6 +121,12 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 def marker(tag):
                     return max(map(int, re.findall(rf"^{tag} (\d+)", result.stderr, re.M)), default=0)
                 counts = [marker(k) for k in ("GPU","TALLY","TOKENS","EARLY_GPU")]
+                if name == "gpu" and args.trace_fallback:
+                    for line in result.stderr.splitlines():
+                        if line.startswith(("TALLY_LIMITS ", "TALLY_FULL ", "FITNESS_DECLINED ")):
+                            print(seed, int(record), line, flush=True)
+                if name == "gpu" and args.require_full_fitness and counts[0] != args.steps:
+                    raise ValueError(f"Last CUDA fitness marker {counts[0]}, expected {args.steps} at seed {seed}")
                 if name == "gpu" and not counts[0]:
                     raise ValueError("No CUDA fitness batches. Check --population at build time.")
                 if name == "gpu" and args.trees and record and args.steps >= 200 and not counts[2]:
