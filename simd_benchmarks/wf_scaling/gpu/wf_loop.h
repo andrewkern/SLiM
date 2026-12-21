@@ -154,5 +154,5 @@ struct WFPage {
     int count;
     WFCandidate events[capacity];
 };
-const WFPage *wfEventPages(ParentSeed start, const WFSingle &model, const WFJumps &jumps,
+const WFPage *wfEventPages(ParentSeed start, ParentSeed next, const WFSingle &model, const WFJumps &jumps,
                            const WFJumps *&devicePowers);

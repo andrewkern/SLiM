@@ -80,12 +80,20 @@ const WFWord *wfEventFlags(ParentSeed start,const WFSingle &model,const WFJumps 
     check(cudaMemcpy(storage.host,storage.device,storage.bytes,cudaMemcpyDeviceToHost));
     return storage.host;
 }
-const WFPage *wfEventPages(ParentSeed start,const WFSingle &model,const WFJumps &jumps,
+const WFPage *wfEventPages(ParentSeed start,ParentSeed next,const WFSingle &model,const WFJumps &jumps,
                            const WFJumps *&devicePowers) {
     static wf_events::Pages storage(jumps);
     devicePowers = storage.jumps;
-    wf_events::page<<<wfPages,256>>>(start,storage.jumps,model,storage.device);
-    check(cudaGetLastError());
-    check(cudaMemcpy(storage.host,storage.device,storage.bytes,cudaMemcpyDeviceToHost));
-    return storage.host;
+    // A script may have changed the RNG or rates since the last request.
+    // Reject its lookahead before handing any candidates to the caller.
+    if (!storage.queued || start.low!=storage.pending.low || start.high!=storage.pending.high ||
+        std::memcmp(&storage.spec,&model,sizeof(model))) storage.submit(start,model);
+    check(cudaStreamSynchronize(storage.stream));
+    const auto *pages = storage.host[storage.slot];
+    storage.slot ^= 1;
+    storage.pending = next;
+    storage.spec = model;
+    storage.queued = true;
+    storage.submit(next,model);
+    return pages;
 }

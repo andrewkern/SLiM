@@ -29,13 +29,30 @@ __global__ void page(ParentSeed seed,const WFJumps *jumps,WFSingle model,WFPage 
 }
 struct Pages {
     WFJumps *jumps;
-    WFPage *host, *device;
+    WFPage *host[2], *device;
+    cudaStream_t stream;
+    ParentSeed pending{};
+    WFSingle spec{};
+    int slot = 0;
+    bool queued = false;
     static constexpr size_t bytes = wfPages*sizeof(WFPage);
     explicit Pages(const WFJumps &powers) {
         check(cudaMalloc(&jumps,sizeof(WFJumps)));
         check(cudaMemcpy(jumps,&powers,sizeof(WFJumps),cudaMemcpyHostToDevice));
         check(cudaMalloc(&device,bytes));
-        check(cudaMallocHost(&host,bytes));
+        check(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking));
+        for (auto &buffer : host) check(cudaMallocHost(&buffer,bytes));
     }
-    ~Pages() { cudaFree(jumps); cudaFree(device); cudaFreeHost(host); }
+    void submit(ParentSeed seed,const WFSingle &model) {
+        page<<<wfPages,256,0,stream>>>(seed,jumps,model,device);
+        check(cudaGetLastError());
+        check(cudaMemcpyAsync(host[slot],device,bytes,cudaMemcpyDeviceToHost,stream));
+    }
+    ~Pages() {
+        cudaStreamSynchronize(stream);
+        cudaStreamDestroy(stream);
+        cudaFree(jumps);
+        cudaFree(device);
+        for (auto buffer : host) cudaFreeHost(buffer);
+    }
 };

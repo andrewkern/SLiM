@@ -99,8 +99,8 @@ if (std::memcmp(&scan.pageModel,&model,sizeof(model))) {
     scan.pageModel = model;
 }
 constexpr int width = wfPages*wfPageSize;
-if (!scan.pages || scan.cursor+regular*2>width) {
-    scan.pages = wfEventPages(initial,model,scan.jumps,scan.devicePowers);
+if (!scan.pages || scan.cursor>=width) {
+    scan.pages = wfEventPages(initial,at(width).checkpoint(),model,scan.jumps,scan.devicePowers);
     scan.cursor = 0;
 }
 timeline = {initial,bits,remaining,scan.devicePowers};
@@ -108,7 +108,8 @@ int page = scan.cursor/wfPageSize;
 while (page*wfPageSize-scan.cursor<regular+extra) {
     if (page==wfPages) {
         scan.cursor -= width;
-        scan.pages = wfEventPages(at(-scan.cursor).checkpoint(),model,scan.jumps,scan.devicePowers);
+        scan.pages = wfEventPages(at(-scan.cursor).checkpoint(),at(width-scan.cursor).checkpoint(),
+                                  model,scan.jumps,scan.devicePowers);
         page = 0;
     }
     auto &chunk = scan.pages[page];
