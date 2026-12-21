@@ -4,7 +4,8 @@ The opt-in loop keeps the parent and child haplosomes, mutation lists,
 allele counts, registry, fitness vector and sampling table on one GPU
 between eligible WF ticks. It can also retain the current genealogy across
 scheduled simplifications. The normal SLiM build and its defaults are unchanged.
-See [measurements and validation](../results/gpu_wf_loop/README.md).
+See [paired measurements and validation](../results/gpu_wf_sparse/README.md)
+and the [original resident loop](../results/gpu_wf_loop/README.md).
 
 ## Build and run
 
@@ -38,19 +39,21 @@ disable mutation-run experiments with
 It clears inherited `SLIM_GPU*` settings so a previous diagnostic cannot
 silently change the run. Pass launcher options before the executable and
 SLiM options after it. `--loop-depth 1` through `--loop-depth 10` caps the
-number of generations in a graph. The default is two. `--check-loop` and
+number of generations in a graph. The default is one for N ≥ 32,768
+and two for smaller builds. `--check-loop` and
 `--check-trees` are expensive validation modes. The older `build.py --profile`
 instruments individual host stages and disables loop entry. Use the
 normal build and `end_to_end.py --tree-timing` for loop timings.
 
 ## What remains on the host
 
-SLiM still controls ticks, scripts, mutation objects, the stock random
-stream and tskit output. It prepares sparse event commands while CUDA
-executes preceding generations. Variable-length samplers, mutation type
-and effect draws still use SLiM's bundled implementations. Registry
-retirement mirrors losses and fixations on the host. Site, derived-state
-and mutation metadata remain host owned. This is a hybrid simulator.
+SLiM controls ticks, scripts, the stock random stream and tskit output.
+The host prepares sparse event commands while CUDA executes preceding
+generations. It runs SLiM's variable-length samplers, draws effects, and
+mirrors registry changes. For eligible mixtures of neutral and selected
+mutation types, it reserves slots and permanent IDs immediately and
+constructs the surviving mutation objects at the next host boundary.
+Site, derived-state and mutation metadata remain host owned.
 
 The tested scope is one species, one hermaphroditic subpopulation, one
 diploid autosome, one mutation run per haplosome and an implicit
@@ -75,36 +78,50 @@ can finish successfully. Check the counters to establish coverage.
    CUDA fitness batch and seeds the first sampling table with SLiM's
    final parent weights. Those weights include any scripted scaling.
 2. [Draw planning](wf_draws.inc) uses a [CUDA lookahead](wf_events.cuh)
-   over every possible PCG alignment. A span contains a PCG checkpoint
-   and strand bits for up to 32 children. Single-event positions on a
-   uniform map can be decoded on CUDA. Ambiguous cases and additional
-   events use the original sampler at the original stream position.
+   over the PCG stream. When the combined per-gamete mutation and
+   crossover rate is at most 0.03, a [sparse scan](wf_sparse.inc) sends
+   one RNG checkpoint per generation and records extra draws at each
+   edit. The GPU [reconstructs](wf_timeline.cuh) every parent draw and
+   strand refill. It prefetches the next page while the host processes
+   the current one. Higher rates use checkpoints for up to 32 children
+   at a time. CUDA can resolve single-event positions on uniform maps
+   and mutation types for eligible mixtures of up to 16 types. Ambiguous
+   events and overflowing pages use the stock sampler at the original
+   stream position.
 3. Each [CUDA graph](wf_graph.cuh) selects parents, applies sparse
    [gamete edits](wf_edit.cuh), counts distinct runs and alleles, retires
    lost and fixed alleles, evaluates diploid fitness and builds the next
    parent table. Its kernels consume the preceding generation's device
    output. The graph has no host nodes or host transfers between steps.
+   Fitness calculation overlaps allele counting. If a selected allele
+   fixes, its effect becomes neutral and the GPU repeats the ordered
+   product before using any weights to build the sampling table.
 4. The [sampling table](wf_alias.cuh) reproduces the bundled GSL's
    ordered binary64 sum and two stack-pop orders. At up to 1,024 diploids,
    one CUDA block fits both stacks in shared memory and one lane makes
    the ordered decisions. Larger populations use parallel prefix sums
-   on exactly representable deficits and surpluses. Other distributions
-   use the same serial subtractions on the GPU.
+   on exactly representable deficits and surpluses. A single fractional
+   deficit can often be resolved by [replaying the affected donors](wf_residual.cuh).
+   Other distributions use GSL's serial subtraction order on the GPU.
 5. [Registry compaction](wf_registry.cuh) preserves SLiM's swap/pop order.
    [Retirement](wf_retire.inc) replays sparse changes at their original
    ticks. Fixed alleles act as identities until compaction removes them.
    The host defers ID reuse until those edits and all stack reads finish.
 6. A group can queue up to ten ticks. Bounds on the run arena, registry
    growth, scheduled simplification and SLiM's optimization sweeps can
-   shorten it. A group drain copies change masks, mutation stack replies
-   and summary counters. The population stays resident through a drain.
+   shorten it. Each step has one packed event upload and one reply with
+   a removal mask and any mutation stacks. A group drain collects the
+   replies and summary counters. The population stays resident through a drain.
    [Restoration](wf_restore.inc) rebuilds shared runs and fitness for host
    access and invalidates the old maps.
 7. With recording enabled, [resident simplification](wf_record.inc)
    compacts parent links, propagates ancestry and retains node and edge
-   columns on the GPU. Unsupported windows, including remembered samples,
-   use the existing materialization path. Output always materializes the
-   tables. This preserves SLiM's adaptive simplification schedule.
+   columns on the GPU. The new parents sort before the edges from the
+   previous simplification. The [warp sweep](wf_warp.cuh) processes up
+   to 64 outgoing edges in parallel. Wider families use the general sweep.
+   Buffered sites count toward SLiM's adaptive schedule even when their
+   mutations are lost. Unsupported windows, including remembered samples,
+   use the existing materialization path. Output materializes the tables.
 
 ## Diagnostics
 
@@ -120,9 +137,22 @@ That includes every table at N ≤ 1,024 and the fallback at larger sizes.
 CUDA. `WF_RECORDS` counts resident simplifications and `WF_SIMPLIFY`
 reports all CUDA successes and all simplification calls.
 
+The `rng_spans` counter includes each single-checkpoint generation as
+one span. With `--check-loop`, SLiM independently replays count, position,
+type and effect draws for the sparse scan, checks the final RNG and strand
+buffer, then checks the parent table and selected slots against GSL.
+`--check-trees` includes all pending mutation rows in its tskit reference,
+including those that have no living descendants.
+
 The [end-to-end runner](end_to_end.py) uses fresh processes, records
 these counters in CSV and checks stdout and tree tables against stock.
-It needs the Python `tskit` package. For a small regression test, build
+It needs the Python `tskit` package. Its `--legacy-spans` control uses
+the earlier CUDA scan even at low rates. Use `--host-scan` for a scalar
+scan instead. The independent `--eager-mutations` control constructs
+each mutation object at birth. These options enable the resident loop.
+See the [control measurements](../results/gpu_wf_sparse/README.md#controls).
+
+For a small regression test, build
 an executable for 1,000 diploids and run the
 [transition model](wf_transitions.slim) with ordinary stock SLiM at
 `$stock`. Choose an available CPU number.

@@ -1,8 +1,10 @@
 # Experimental CUDA fitness batch
 
 Start with the [GPU-resident WF generation loop](WF_LOOP.md) for fixed-size
-selection and recombination models. The [measurements and validation](../results/gpu_wf_loop/README.md)
-cover fresh simulations, older populations and tree recording.
+selection and recombination models. See the [paired timings and stock
+comparisons](../results/gpu_wf_sparse/README.md) for the current implementation
+and the [first resident loop](../results/gpu_wf_loop/README.md) for earlier
+measurements on fresh and older populations.
 Use [the comparison harness](WF_EQUIVALENCE.md) after changes to the GPU
 build. The `--fast` preset runs 12 comparisons with one N = 1,000 binary.
 The [full results](../results/gpu_wf_fuzz/README.md) also cover

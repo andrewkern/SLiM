@@ -77,6 +77,22 @@ crash with padding disabled. The GPU executable runs the unpadded model.
 The full plan uses audit-only runs for the short tests and benchmark,
 matching the original study. Standalone GSL sampler tests are separate.
 
+## Checking cached fitness at fixation
+
+Three cases in the full suite fix selected alleles in the last generation
+before a fitness read. They expose an ordering error even when the final
+genomes and future RNG draws match. A fixed allele must stop contributing
+to the fitness of that generation. Use builds for N = 1 and N = 1,025
+to repeat these checks with both recording settings and both GPU modes.
+
+```sh
+for case_id in resident-n1-s7301-i5-t100 resident-n1025-s7301-i4-t100 \
+               resident-n1025-s7301-i13-t101; do
+    python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/fixation" \
+        --suite full --only "$case_id" --stock-cache "$d/.stock-cache"
+done
+```
+
 ## More populations and overlapping generations
 
 Use the same stock executable, N = 1,000 GPU build and cache as above.

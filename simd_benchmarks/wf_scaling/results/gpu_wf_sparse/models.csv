@@ -1,0 +1,14 @@
+scenario,N,generations,record,seed,mutations,selected,nodes,edges,trees,resident_steps,entries_to_loop,verified_generations,fixations,resident_simplifications,gpu_simplifications,simplifications,result
+transitions,100,130,0,41,47,21,,,,83,9,83,1,0,,,ok
+transitions,100,130,1,41,47,21,456,710,94,83,9,83,1,11,19,19,ok
+transitions,100,130,0,42,37,12,,,,83,9,83,5,0,,,ok
+transitions,100,130,1,42,37,12,437,639,79,83,9,83,5,11,19,19,ok
+transitions,1000,130,0,41,288,100,,,,83,9,83,5,0,,,ok
+transitions,1000,130,1,41,288,100,3935,5350,235,83,9,83,5,11,19,19,ok
+transitions,1000,130,0,42,248,75,,,,83,9,83,19,0,,,ok
+transitions,1000,130,1,42,248,75,3920,5164,221,83,9,83,19,11,19,19,ok
+stress,10000,210,0,41,1863,489,,,,206,6,206,2,0,,,ok
+stress,10000,210,1,41,1863,489,59053,150100,100,206,6,206,2,17,18,18,ok
+window,10000,210,1,41,1791,490,68141,199650,100,207,6,207,1,1,18,18,ok
+ancestry,10000,211,1,42,1885,531,67690,197933,100,208,6,208,1,1,19,19,ok
+control,10000,500,1,41,2135,563,38487,44542,2273,499,1,499,0,0,27,27,ok

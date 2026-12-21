@@ -204,7 +204,8 @@ python3 "$g/verify_resident.py" "$a/slim" "$current" "$a/snapshots" \
 ```
 
 The standalone alias check reads optional binary files of N doubles per
-weight vector. Without files it runs 161 generated cases. In Bash, use
+weight vector. The original version ran 161 generated cases without files.
+The [current version](../gpu_wf_sparse/README.md#validation) runs 289. In Bash, use
 the CMake build's bundled GSL include paths and static library.
 
 ```bash

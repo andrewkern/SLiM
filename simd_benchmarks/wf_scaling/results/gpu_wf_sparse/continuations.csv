@@ -1,0 +1,7 @@
+mode,seed,resident_steps,entries_to_loop,longest_residency,verified_generations,fixations,matched_bytes
+audit,41,2574,26,99,2574,21,24687564
+audit,42,2574,26,99,2574,9,31568604
+audit,43,2574,26,99,2574,22,27558307
+fast,41,2574,26,99,0,21,24687564
+fast,42,2574,26,99,0,9,31568604
+fast,43,2574,26,99,0,22,27558307

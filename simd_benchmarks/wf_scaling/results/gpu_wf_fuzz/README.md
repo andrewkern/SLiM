@@ -307,6 +307,8 @@ adds 64 one-deme cases at N = 100, 48 at 1,000 and 32 each at 33 and 1,025.
 
 Build the [standalone sampler](../gpu_wf_loop/README.md#reproduce) for
 the desired N. Run `"$work/check_alias" --fuzz 1000 1059000` to compare
-the first thousand generated vectors plus the 161 fixed checks. To
+the first thousand generated vectors plus the fixed checks. The
+[current sampler test](../gpu_wf_sparse/README.md#validation) includes
+128 additional checks for a total of 289 fixed vectors. To
 reproduce an individual randomized vector at zero-based offset j, use
 count 1 and first seed 1059000 + j.

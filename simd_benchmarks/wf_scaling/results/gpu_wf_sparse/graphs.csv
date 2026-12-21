@@ -1,0 +1,3 @@
+record,seed,graph_launches,graph_kernels,graph_memcopies,resident_generations,kernels_per_generation
+0,41,4999,94981,0,4999,19
+1,41,4999,94981,0,4999,19
