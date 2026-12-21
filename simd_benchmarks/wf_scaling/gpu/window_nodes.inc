@@ -15,5 +15,6 @@ if (request.window) {
                       {metadata1->is_vacant_[0],metadata2->is_vacant_[0]}});
     request.children = nullptr;
     request.edges = &tables.edges;
+    request.tables = &tables;
     return;
 }

@@ -1,7 +1,7 @@
 if (editCount) {
     auto &raw = tallyArena();
     int base = residentEdits && outputSize <= arenaCapacity()-raw.offset ? raw.offset : -1;
-    buildGametes(editCount, outputSize, base, audit, plan.tick & 1);
+    buildGametes(editCount, outputSize, base, audit, plan.tick & 1, batchStates);
     if (base >= 0) {
         raw.offset += outputSize;
         editTraffic().edits += editCount;
@@ -10,7 +10,7 @@ if (editCount) {
     for (int k=0; k<editCount; ++k) {
         const auto &edit = edits->edits[k];
         auto &job = pending[k];
-        int n = edits->lengths[k];
+        int n = edits->results[k].length;
         auto *ids = edits->ids+edit.offset;
         if (audit) {
             // Independent ordered scan, with no binary searches.

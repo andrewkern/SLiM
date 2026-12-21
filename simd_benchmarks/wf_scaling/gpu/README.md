@@ -1,5 +1,7 @@
 # Experimental CUDA fitness batch
 
+See the [batched mutation recorder and matched 100k timings](../results/gpu_mutation_events/README.md).
+
 See the [buffered WF tree recorder and 100k results](../results/gpu_window/README.md).
 
 See the [100,000-diploid fallback investigation](../results/gpu_100k/README.md).

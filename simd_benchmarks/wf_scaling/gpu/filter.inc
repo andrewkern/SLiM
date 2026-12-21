@@ -40,7 +40,8 @@ if (early) {
     int j = reuse ? plan.changed[k] : k;
     auto *h = individuals_buffer[j/2]->haplosomes_[j%2];
     if (h->mutrun_count_ != 1) { flatGeneration().flush(); all.reset(); return false; }
-    const MutationRun *run = h->mutruns_[0];
+    auto *flat = flatGeneration().runs;
+    const MutationRun *run = flat ? reinterpret_cast<const MutationRun *>(flat[j]) : h->mutruns_[0];
     if (uint32_t(run->gpu_selected_ >> 32) != arena.generation) {
         int startIndex = run->gpu_all_ & deviceOnly ? int(uint32_t(run->gpu_all_)) :
             all.append(run->gpu_all_, run->begin_pointer_const(), run->size(),

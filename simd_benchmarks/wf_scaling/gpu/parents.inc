@@ -24,6 +24,14 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
 #include "tree_edits.inc"
     static const bool directRequested = std::getenv("SLIM_GPU_DIRECT") && !std::getenv("SLIM_GPU_VERIFY");
     bool unitChildren = residentEdits && fixed1 && directRequested;
+    // In a deferred generation the flat buffer owns the current run pointers.
+    // Keep patches separate until resolveParents has consumed the old buffer.
+#if DEBUG
+    const bool directEdits = false;
+#else
+    const bool directEdits = unitChildren && batchStates;
+#endif
+    static uintptr_t patchRuns[Inheritance::size];
     if (unitChildren) view.previousCount = chr.MutationRegistryRun().size();
     ParentDraws *draws = parentDraws();
     if (!state.packed) {
@@ -47,28 +55,32 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         draws->flags[j] |= 2;
         plan.changed[plan.patches++] = j;
         int index = int(lookup(j));
-        auto *child = p_subpop.child_individuals_[j/2];
-        if (bufferedTrees) child->SetTskitNodeIdBase(window.base()+2*(j/2));
-        auto *dest = child->haplosomes_[j%2];
+        auto *child = directEdits ? nullptr : p_subpop.child_individuals_[j/2];
+        if (bufferedTrees && !batchStates) child->SetTskitNodeIdBase(window.base()+2*(j/2));
+        auto *dest = child ? child->haplosomes_[j%2] : nullptr;
+        auto queued = [&](const MutationRun *left, const MutationRun *right) {
+            if (!queueEdit(dest, left, right)) return false;
+            if (directEdits) patchRuns[plan.patches-1] = reinterpret_cast<uintptr_t>(pending[editCount-1].result);
+            if (recordTrees) recordEdit(dest, j);
+            return true;
+        };
         // Read the two GPU tokens directly. Only a fallback needs
         // the scattered haplosome pointers on the parent objects.
         if (view.runs) {
             auto *left = reinterpret_cast<const MutationRun *>(view.runs[2*index+strand]);
             auto *right = reinterpret_cast<const MutationRun *>(view.runs[2*index+1-strand]);
-            if (queueEdit(dest, left, right)) {
-                if (recordTrees) recordEdit(dest, j);
-                return;
-            }
+            if (queued(left, right)) return;
         }
         auto *parent = source_subpop.parent_individuals_[index];
         if (bufferedTrees) parent->SetTskitNodeIdBase(window.parent(index));
         if (view.runs) {
             for (int h=0; h<2; ++h)
                 parent->haplosomes_[h]->mutruns_[0] = reinterpret_cast<const MutationRun *>(view.runs[2*index+h]);
-        } else if (queueEdit(dest, parent->haplosomes_[strand]->mutruns_[0],
-                            parent->haplosomes_[1-strand]->mutruns_[0])) {
-            if (recordTrees) recordEdit(dest, j);
-            return;
+        } else if (queued(parent->haplosomes_[strand]->mutruns_[0],
+                          parent->haplosomes_[1-strand]->mutruns_[0])) return;
+        if (directEdits) {
+            child = p_subpop.child_individuals_[j/2];
+            dest = child->haplosomes_[j%2];
         }
         // Stock code consumes all remaining draws before the next
         // gamete, including breakpoint positions and mutation effects.
@@ -77,6 +89,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
                                   reinterpret_cast<uintptr_t>(parent->haplosomes_[1]->mutruns_[0])};
             restoreGametes<MutationRun>(inputs, 2);
         }
+        if (batchStates) child->SetTskitNodeIdBase(window.base()+2*(j/2));
         state.supplied = true;
         if (recordTrees)
             HaplosomeCrossed<true,false>(chr, *dest, parent->haplosomes_[strand],
@@ -84,6 +97,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         else HaplosomeCrossed<false,false>(chr, *dest,
             parent->haplosomes_[strand], parent->haplosomes_[1-strand], nullptr, nullptr);
         state.supplied = false;
+        if (directEdits) patchRuns[plan.patches-1] = reinterpret_cast<uintptr_t>(dest->mutruns_[0]);
     };
     // Both parent uniforms precede either gamete. Rare events consume
     // their additional draws before advancing to the next gamete.
@@ -113,6 +127,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
 #endif
     const bool audit = std::getenv("SLIM_GPU_VERIFY") != nullptr;
 #include "finish_gametes.inc"
+#include "mutation_states.inc"
 #ifdef SLIM_GPU_TIMING
     auto assembled = Clock::now();
     if (editCount)
@@ -136,7 +151,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     if (defer) {
         for (int k=0; k<plan.patches; ++k) {
             int j = plan.changed[k];
-            runs[j] = reinterpret_cast<uintptr_t>(p_subpop.child_individuals_[j/2]->haplosomes_[j%2]->mutruns_[0]);
+            runs[j] = directEdits ? patchRuns[k] : reinterpret_cast<uintptr_t>(p_subpop.child_individuals_[j/2]->haplosomes_[j%2]->mutruns_[0]);
         }
         view.runs = runs;
         view.individuals = p_subpop.child_individuals_.data();

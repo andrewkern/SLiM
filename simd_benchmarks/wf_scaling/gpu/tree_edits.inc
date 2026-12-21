@@ -1,6 +1,5 @@
 // Stock emits a derived state at mutation creation, in reverse stack order.
-// The GPU run need not be read back unless an older mutation can occupy
-// this site. Hash collisions only trigger an extra host lookup.
+// The scalar recorder uses a position hash to avoid unnecessary readbacks.
 constexpr unsigned positionSlots = 1u<<20;
 static uint32_t seenPosition[positionSlots] = {};
 static uint32_t stamp = 0;
@@ -27,10 +26,20 @@ if (recordTrees) {
     species_.SetCurrentNewIndividual(p_subpop.child_individuals_[0]);
     edgeStart = static_cast<tsk_edge_table_t *>(treeRequest().edges)->num_rows;
 }
+const bool batchStates = bufferedTrees && species_.RecordingTreeSequenceMutations() &&
+    !std::getenv("SLIM_GPU_SCALAR_STATES");
+auto *stateTables = batchStates ? static_cast<tsk_table_collection_t *>(treeRequest().tables) : nullptr;
+const tsk_size_t firstSite = batchStates ? stateTables->sites.num_rows : 0;
+const tsk_size_t firstState = batchStates ? stateTables->mutations.num_rows : 0;
+static int mutationChild[EditBatch::capacity];
 auto recordEdit = [&](Haplosome *dest, int j) {
     const auto &edit = edits->edits[editCount-1];
     int cut = treeCuts[j] = edit.breakpoint;
     if (edit.mutation < 0 || !species_.RecordingTreeSequenceMutations()) return;
+    if (batchStates) {
+        mutationChild[editCount-1] = j;
+        return;
+    }
     auto *block = mutation_block_->mutation_buffer_;
     int count;
     auto *registry = chr.MutationRegistry(&count);

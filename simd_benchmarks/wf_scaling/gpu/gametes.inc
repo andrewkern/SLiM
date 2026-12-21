@@ -60,7 +60,8 @@ auto queueEdit = [&](Haplosome *childHap, const MutationRun *left, const Mutatio
         chr.MutationRegistryAdd_PARALLEL(mutation, true);
     }
     auto &context = chr.ChromosomeMutationRunContextForMutationRunIndex(0);
-    pending[editCount++] = {childHap->WillCreateRun_LOCKED(0, context), left, right};
+    auto *result = childHap ? childHap->WillCreateRun_LOCKED(0, context) : MutationRun::NewMutationRun_LOCKED(context);
+    pending[editCount++] = {result, left, right};
     outputSize += capacity;
     return true;
 };

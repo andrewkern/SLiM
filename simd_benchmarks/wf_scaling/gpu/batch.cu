@@ -383,7 +383,7 @@ __device__ int cutAt(Range r, int boundary, const Entry *effects, const int *raw
 }
 
 // One warp copies an ordered prefix and suffix, leaving a gap for a new ID.
-__global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw, int *out, int n) {
+__global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw, int *out, int n, bool record) {
     int k = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     if (k >= n) return;
     int lane = threadIdx.x%32;
@@ -401,7 +401,22 @@ __global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw,
             : prefix+cutAt(e.right, e.position+1, effects, raw)-skip;
         if (!lane) out[e.offset+gap] = e.mutation;
     }
-    if (!lane) batch->lengths[k] = length+(e.mutation >= 0);
+    if (!lane) {
+        int previous = EditResult::empty;
+        if (record && e.mutation >= 0) {
+            // gap is just past the last inherited allele at this site.
+            // Resolve on the transmitted strand, including a cut at the site.
+            bool right = e.breakpoint >= 0 && e.position >= e.breakpoint;
+            int end = right ? gap-prefix+skip : gap;
+            const int *source = raw + (right ? e.right.start : e.left.start);
+            if (end && effects[source[end-1]].position == e.position) {
+                previous = source[end-1];
+                if (end > 1 && effects[source[end-2]].position == e.position)
+                    previous = EditResult::stacked;
+            }
+        }
+        batch->results[k] = {length+(e.mutation >= 0), previous};
+    }
     for (int i=lane; i<length; i+=32) {
         int src = i<prefix ? e.left.start+i : e.right.start+skip+i-prefix;
         out[e.offset+i+(i>=gap)] = raw[src];
@@ -410,7 +425,7 @@ __global__ void assemble(EditBatch *batch, const Entry *effects, const int *raw,
 }
 
 EditBatch *editBatch() { return editBuffers().host; }
-void buildGametes(int count, int ids, int base, bool audit, int parentMap) {
+void buildGametes(int count, int ids, int base, bool audit, int parentMap, bool record) {
     auto &b = editBuffers();
     check(cudaMemcpy(b.device->edits, b.host->edits, count*sizeof(GameteEdit), cudaMemcpyHostToDevice));
 #ifdef SLIM_GPU_TIMING
@@ -425,15 +440,15 @@ void buildGametes(int count, int ids, int base, bool audit, int parentMap) {
     }
 #endif
     int *out = base < 0 ? b.device->ids : tallyBuffers().resident+base;
-    assemble<<<(count+7)/8,256>>>(b.device, buffers().device->entries, tallyBuffers().resident, out, count);
+    assemble<<<(count+7)/8,256>>>(b.device, buffers().device->entries, tallyBuffers().resident, out, count, record);
     check(cudaGetLastError());
 #ifdef SLIM_GPU_TIMING
     check(cudaEventRecord(timer.end));
 #endif
     if (base < 0)
-        check(cudaMemcpy(b.host->lengths, b.device->lengths, sizeof(b.host->lengths)+ids*sizeof(int), cudaMemcpyDeviceToHost));
+        check(cudaMemcpy(b.host->results, b.device->results, sizeof(b.host->results)+ids*sizeof(int), cudaMemcpyDeviceToHost));
     else {
-        check(cudaMemcpy(b.host->lengths, b.device->lengths, count*sizeof(int), cudaMemcpyDeviceToHost));
+        check(cudaMemcpy(b.host->results, b.device->results, count*sizeof(EditResult), cudaMemcpyDeviceToHost));
         if (audit) check(cudaMemcpy(b.host->ids, out, ids*sizeof(int), cudaMemcpyDeviceToHost));
 #ifndef SLIM_GPU_TIMING
         else {

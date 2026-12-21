@@ -32,8 +32,12 @@ parser.add_argument("--require-full-fitness", action="store_true", help="require
 parser.add_argument("--window", action="store_true", help="compact GPU parent links before scheduled simplification")
 parser.add_argument("--window-stress", action="store_true", help="stress buffered trees with implicit pedigrees and script boundaries")
 parser.add_argument("--tree-timing", action="store_true", help="report nested tree stage times in seconds")
+parser.add_argument("--scalar-states", action="store_true", help="use the original per-event derived-state recorder for comparison")
+parser.add_argument("--require-deep-stack", action="store_true", help="require at least one GPU edit with multiple inherited alleles at its site")
 stock_cache.add_options(parser)
 args = parser.parse_args()
+if args.require_deep_stack and (not args.window_stress or args.scalar_states or args.ancestry_only):
+    parser.error("--require-deep-stack needs --window-stress with batched mutation recording")
 if args.window_stress:
     args.window = args.stress = True
 if args.require_full_fitness and (args.steps < 100 or args.steps % 100):
@@ -109,6 +113,8 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                     env.update({"SLIM_GPU"+flag:"1" for flag in flags})
                     if args.tree_timing or args.window_stress:
                         env["SLIM_GPU_TREE_TIMING"] = "1"
+                    if args.scalar_states:
+                        env["SLIM_GPU_SCALAR_STATES"] = "1"
                     if args.window:
                         env["SLIM_GPU_WINDOW"] = "1"
                     if args.trace_fallback:
@@ -140,6 +146,13 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                         totals[stage] = totals.get(stage, 0) + float(seconds)
                     for stage, seconds in totals.items():
                         print("TREE_TIME", seed, int(record), stage, f"{seconds:.6f}", flush=True)
+                    # Total mutation rows, single and deeper inherited stacks, CPU fallback rows.
+                    states = re.findall(r"^STATE_ROWS (\d+) (\d+) (\d+) (\d+)$", result.stderr, re.M)
+                    if states:
+                        print("STATE_ROWS", seed, int(record), *(sum(map(int, col)) for col in zip(*states)), flush=True)
+                    if args.require_deep_stack:
+                        if not states or not any(int(row[2]) for row in states):
+                            raise ValueError("No deep mutation stacks in GPU batches")
                     rows_in = rows_out = 0
                     for before, after in re.findall(r"^WINDOW_ROWS 1 (\d+) (\d+)", result.stderr, re.M):
                         rows_in += int(before)

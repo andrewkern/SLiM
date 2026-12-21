@@ -158,7 +158,7 @@ uintptr_t *resolveParents(HaploIndex *sources, int map);
 #ifndef __CUDACC__
 struct TreeRequest {
     bool window = false;
-    void *children = nullptr, *edges = nullptr;
+    void *children = nullptr, *edges = nullptr, *tables = nullptr;
     int64_t firstPid = 0;
 };
 inline TreeRequest &treeRequest() { static TreeRequest request; return request; }
@@ -187,13 +187,20 @@ struct GameteEdit {
     Range left, right;
     int breakpoint, mutation, position, offset;
 };
+// Inherited stack at the insertion point. Nonnegative values index
+// the mutation block, including neutral mutations absent from fitness.
+struct EditResult {
+    static constexpr int empty = -1, stacked = -2;
+    int length, previous;
+};
 struct EditBatch {
     static constexpr int capacity = Batch::maxN > 10000 ? 8192 : 2048, maxIDs = 1<<20;
     GameteEdit edits[capacity];
-    int lengths[capacity], ids[maxIDs];
+    EditResult results[capacity];
+    int ids[maxIDs];
 };
 EditBatch *editBatch();
-void buildGametes(int count, int ids, int base, bool audit, int parentMap);
+void buildGametes(int count, int ids, int base, bool audit, int parentMap, bool record);
 void readGametes(int count, int ids);
 
 #ifndef __CUDACC__
