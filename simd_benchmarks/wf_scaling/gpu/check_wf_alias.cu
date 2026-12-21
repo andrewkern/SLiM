@@ -102,7 +102,7 @@ int main(int argc,char **argv) {
         }
         char *end;
         long count = std::strtol(argv[2],&end,10);
-        if (*end || count<=0 || count>INT_MAX-161) return 2;
+        if (*end || count<=0 || count>INT_MAX-289) return 2;
         unsigned long long seed = std::strtoull(argv[3],&end,10);
         if (*end || end==argv[3] || *argv[3]=='-') return 2;
         for (int j=0;j<count;++j) {
@@ -151,6 +151,20 @@ int main(int argc,char **argv) {
                 weights[i] = std::ldexp(1.+std::ldexp(double(random()%1024),-10),e);
             }
         }
+        compare(false);
+    }
+    // A single unusually low weight can have a fractional deficit on
+    // the mean's binary64 grid. Vary its location, the donor spacing
+    // and ties to cover both immediate and multi-donor corrections.
+    std::mt19937_64 rare(41);
+    for (int k=0;k<128;++k) {
+        double scale = 0.02 + double(k%13)*.009;
+        for (double &v : weights) {
+            double u = std::generate_canonical<double,53>(rare);
+            v = k%3 ? 1.-scale*u : (u<.5 ? 1. : 1.-scale);
+        }
+        auto low = rare()%N;
+        weights[low] = std::generate_canonical<double,53>(rare)*.75;
         compare(false);
     }
     std::fill(weights.begin(),weights.end(),1.);

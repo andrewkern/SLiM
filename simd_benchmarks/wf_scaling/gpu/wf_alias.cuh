@@ -42,7 +42,7 @@ struct Work {
     int exponent[blocks];
     Prefix local[N], offsets[blocks];
     Column small[N], big[N];
-    int lowCount, serial;
+    int lowCount, serial, fractional, correctedFirst, correctedEnd;
 };
 
 // GSL sums the raw fitness in index order. A parallel estimate is used
@@ -62,7 +62,11 @@ __global__ void predict(Work *w) {
     double start;
     Scan(storage).ExclusiveSum(i<blocks ? w->totals[i] : 0.,start);
     if (i<blocks) w->exponent[i] = exponent(start);
-    if (!i) w->serial = 0;
+    if (!i) {
+        w->serial = 0;
+        w->fractional = -1;
+        w->correctedFirst = w->correctedEnd = 0;
+    }
 }
 
 // While the running sum stays in one binade, each addition rounds its
@@ -169,7 +173,7 @@ __global__ void classify(const double *weights, Work *w) {
     int i = N-1-k;
     double p = i>=0 ? __ddiv_rn(weights[i],w->total) : mean;
     double d = fabs(mean-p)/unit();
-    bool bad = !isfinite(p) || p<0 || exponent(p)>exponent(mean) || d!=floor(d);
+    bool bad = !isfinite(p) || p<0 || exponent(p)>exponent(mean);
     if (bad) atomicExch(&w->serial,1);
     Mass amount = bad ? 0 : Mass(d);
     Prefix input = p<mean ? Prefix{amount,0,1} : Prefix{0,amount,0};
@@ -202,7 +206,12 @@ __global__ void scatter(Work *w) {
     Mass end = p<mean ? sum.small : sum.big;
     // If either unsigned scan wrapped, the offending item's cumulative
     // value must be smaller than its own contribution.
-    if (double(end)<fabs(mean-p)/unit()) atomicExch(&w->serial,1);
+    double mass = fabs(mean-p)/unit();
+    if (double(end)<floor(mass)) atomicExch(&w->serial,1);
+    if (mass!=floor(mass)) {
+        if (p>=mean || atomicCAS(&w->fractional,-1,sum.lows-1)!=-1)
+            atomicExch(&w->serial,1);
+    }
     if (p<mean) w->small[sum.lows-1] = {end,i};
     else w->big[k-sum.lows] = {end,i};
 }
@@ -240,6 +249,7 @@ __global__ void pairs(const Work *w,Table *t) {
         else setColumn(t,s,s,1.);
     } else {
         int j = k-ns;
+        if (j>=w->correctedFirst && j<w->correctedEnd) return;
         Column b = w->big[j];
         int i = bound(w->small,ns,b.end,true);
         bool matched = i && w->small[i-1].end==b.end && (!j || w->big[j-1].end<b.end);
@@ -251,10 +261,13 @@ __global__ void pairs(const Work *w,Table *t) {
     }
 }
 
+#include "wf_residual.cuh"
+
 // Unusually dispersed weights and scan overflow need GSL's serial
 // subtractions. Stage both stacks and write the completed columns in
 // parallel. Only the sequence of decisions runs on a single thread.
-__global__ void serialPairs(const Work *w,Table *t) {
+__global__ void serialPairs(Work *w,Table *t) {
+    if (!w->serial && w->fractional>=0) repair(w,t);
     if (!w->serial) return;
     struct Item { int index; double p; };
     struct Action { int index, alias; double p; };
@@ -385,8 +398,8 @@ inline void prepare(const double *weights, Work *w, Table *t, cudaStream_t strea
     classify<<<blocks,tile,0,stream>>>(weights,w);
     offsets<<<1,group,0,stream>>>(w);
     scatter<<<blocks,tile,0,stream>>>(w);
-    pairs<<<blocks,tile,0,stream>>>(w,t);
     serialPairs<<<1,tile,0,stream>>>(w,t);
+    pairs<<<blocks,tile,0,stream>>>(w,t);
 #endif
     check(cudaGetLastError());
 }
