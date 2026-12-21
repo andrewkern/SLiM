@@ -41,6 +41,9 @@ struct Pages {
         check(cudaMemcpy(jumps,&powers,sizeof(WFJumps),cudaMemcpyHostToDevice));
         check(cudaMalloc(&device,bytes));
         check(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking));
+        // The fixed-size transfer includes unused event slots. Initialize
+        // them once. Only the first count entries are valid in each page.
+        check(cudaMemsetAsync(device,0,bytes,stream));
         for (auto &buffer : host) check(cudaMallocHost(&buffer,bytes));
     }
     void submit(ParentSeed seed,const WFSingle &model) {
