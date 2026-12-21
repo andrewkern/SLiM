@@ -2,9 +2,11 @@
 // callbacks. Allocate both node rows for every child in stock order.
 auto &request = treeRequest();
 if (request.children) {
+    TreeClock nodeClock("nodes");
     auto **children = static_cast<Individual **>(request.children);
     constexpr int n = Inheritance::size;
     if (haplosome_metadata_size_ != sizeof(HaplosomeMetadataRec)) std::abort();
+#include "window_nodes.inc"
     static tsk_flags_t nodeFlags[n];
     static double times[n];
     static tsk_id_t populations[n];

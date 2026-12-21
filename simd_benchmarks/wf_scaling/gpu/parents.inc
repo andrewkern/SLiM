@@ -7,6 +7,7 @@ bool fixed1 = MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividua
 bool recordTrees = std::getenv("SLIM_GPU_TREES") && tokensEnabled() &&
     MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividualCrossed_1CH_A<1,true,true,false>;
 fixed1 |= recordTrees;
+TreeClock parentClock("parents");
 if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     (fixed0 || fixed1) && table && table->K == Batch::maxN &&
     !species_.IsNucleotideBased() && !species_.Chromosomes()[0]->using_DSB_model_ &&
@@ -47,6 +48,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         plan.changed[plan.patches++] = j;
         int index = int(lookup(j));
         auto *child = p_subpop.child_individuals_[j/2];
+        if (bufferedTrees) child->SetTskitNodeIdBase(window.base()+2*(j/2));
         auto *dest = child->haplosomes_[j%2];
         // Read the two GPU tokens directly. Only a fallback needs
         // the scattered haplosome pointers on the parent objects.
@@ -59,6 +61,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
             }
         }
         auto *parent = source_subpop.parent_individuals_[index];
+        if (bufferedTrees) parent->SetTskitNodeIdBase(window.parent(index));
         if (view.runs) {
             for (int h=0; h<2; ++h)
                 parent->haplosomes_[h]->mutruns_[0] = reinterpret_cast<const MutationRun *>(view.runs[2*index+h]);

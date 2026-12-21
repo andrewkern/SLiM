@@ -108,6 +108,12 @@ if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
                       "{ parentState().table = nullptr; gsl_ran_discrete_free(lookup_parent_); }")
     pos = src.index(";", src.index("lookup_parent_ = gsl_ran_discrete_preproc("))+1
     src = src[:pos] + "\n            parentState().table = lookup_parent_;" + src[pos:]
+    # The window path is disabled for user-visible pedigrees. Avoid
+    # visiting the scattered objects solely for hidden lifetime counts.
+    pos = src.index("{", src.index("void Subpopulation::TallyLifetimeReproductiveOutput("))+1
+    src = src[:pos] + "\n    if (!treeWindow().rows.empty()) return;\n" + src[pos:]
+    pos = src.index("if (species_.PedigreesEnabled())",src.index("void Subpopulation::SwapChildAndParentHaplosomes("))
+    src = src[:pos] + "if (treeWindow().rows.empty() && species_.PedigreesEnabled())" + src[pos+len("if (species_.PedigreesEnabled())"):]
     (out / "subpopulation.cpp").write_text('#include "batch.h"\n' + src)
     replace_object("subpopulation")
 
@@ -150,7 +156,7 @@ if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
     start = src.index("bool Community::_RunOneTickWF(void)")
     for stage in ("first", "early", "late"):
         pos = src.index(f"for (SLiMEidosBlock *script_block : {stage}_blocks)", start)
-        src = src[:pos] + f"if (!{stage}_blocks.empty()) inheritance().invalidate();\n        " + src[pos:]
+        src = src[:pos] + f"if (!{stage}_blocks.empty()) {{ treeWindow().flush(); inheritance().invalidate(); }}\n        " + src[pos:]
     # Restore before falling back to a normal tick if fitness skipped a batch.
     pos = src.index("cycle_stage_ = SLiMCycleStage::kWFStage2", start)
     src = src[:pos] + """
@@ -170,6 +176,21 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
             traits_.size() == 1 && pure_independent_dominance_traits.empty())
             species_is_all_nonneutral = true;
         """ + src[pos:]
+    for method, tag in [("SimplifyAllTreeSequences", "simplify"), ("_SimplifyTreeSequence", "tables")]:
+        pos = src.index("{", src.index("void Species::"+method+"("))+1
+        src = src[:pos] + f'\n    TreeClock treeClock("{tag}");\n' + src[pos:]
+    pos = src.index("{", src.index("void Species::SimplifyAllTreeSequences("))+1
+    src = src[:pos] + "\n    treeWindow().flush(true);\n" + src[pos:]
+    # Include deferred rows in the adaptive simplification schedule.
+    pos = src.index("uint64_t old_table_size = 0;", src.index("void Species::CheckAutoSimplification("))
+    src = src[:pos] + "uint64_t old_table_size = treeWindow().rows.size()*TreeWindow::n + treeWindow().edgeCount;" + src[src.index(";",pos)+1:]
+    # Pending mutation rows use virtual node IDs until the next flush.
+    pos = src.index("if (time < tsinfo0.tables_.nodes.time[haplosomeTSKID])", src.index("void Species::RecordNewDerivedState("))
+    src = src[:pos] + """
+    auto &window = treeWindow();
+    double nodeTime = window.rows.empty() ? tsinfo0.tables_.nodes.time[haplosomeTSKID]
+        : window.rows.at((haplosomeTSKID-window.first)/TreeWindow::n).time;
+    if (time < nodeTime)""" + src[src.index(")",pos)+1:]
     pos = src.index("metadata1->haplosome_id_ =", src.index("void Species::SetCurrentNewIndividual("))
     src = src[:pos] + '#include "tree_nodes.inc"\n    ' + src[pos:]
     pos = src.index("edge_plus_time *temp_edge_data", src.index("slim_sort_edges(tsk_table_sorter_t"))
@@ -178,6 +199,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     if (std::getenv("SLIM_GPU_TREES") && num_rows >= 4096 &&
         num_rows <= (1u << 24) && nodes.num_rows <= (1u << 24)) {
         auto &e = sorter->tables->edges;
+        TreeClock sortClock("sort");
         sortTreeEdges(int(num_rows), int(nodes.num_rows), e.parent, e.child, e.left, e.right, nodes.time);
         return 0;
     }
@@ -187,7 +209,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     pos = src.index("int ret = tsk_table_collection_simplify(", src.index("void Species::_SimplifyTreeSequence("))
     src = src[:pos] + '#include "tree_simplify.inc"\n' + src[src.index(";", pos)+1:]
     pos = src.index("{", src.index("void Species::CrosscheckTreeSeqIntegrity("))+1
-    src = src[:pos] + "\n    inheritance().invalidate();\n" + src[pos:]
+    src = src[:pos] + "\n    treeWindow().flush(); inheritance().invalidate();\n" + src[pos:]
     (out / "species.cpp").write_text(src)
     replace_object("species")
     src = (root / "core/population.cpp").read_text()
@@ -203,7 +225,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
             &source_subpop == &p_subpop && base_child_count == 0 &&
             migrants_to_generate == Batch::maxN && subpops_.size() == 1;
 #include "parents.inc"
-""" + "{ flatGeneration().flush();\n" + src[pos:end] + "} plan.active = false;\n" + src[end:]
+""" + "{ treeWindow().flush(); flatGeneration().flush();\n" + src[pos:end] + "} plan.active = false;\n" + src[end:]
     start = src.index("void Population::HaplosomeCrossed(")
     # The event path supplies an already oriented pair and the joint counts.
     pos = src.index("if (Eidos_RandomBool(", start)

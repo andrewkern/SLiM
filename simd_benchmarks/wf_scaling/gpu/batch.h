@@ -157,6 +157,7 @@ uintptr_t *resolveParents(HaploIndex *sources, int map);
 
 #ifndef __CUDACC__
 struct TreeRequest {
+    bool window = false;
     void *children = nullptr, *edges = nullptr;
     int64_t firstPid = 0;
 };
@@ -255,3 +256,63 @@ struct WFEdge { int left, right, parent, child; };
 struct WFMutation { int node, position; };
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
                 int &output, int mutations, WFMutation *sites);
+
+#ifndef __CUDACC__
+#include <chrono>
+#include <cstdio>
+struct TreeClock {
+    using Clock = std::chrono::steady_clock;
+    const char *tag;
+    Clock::time_point start;
+    explicit TreeClock(const char *label) : tag(label) {
+        static const bool active = std::getenv("SLIM_GPU_TREE_TIMING");
+        if (active) start = Clock::now();
+        else tag = nullptr;
+    }
+    ~TreeClock() {
+        if (tag) std::fprintf(stderr, "TREE_TIME %s %.9f\n",tag,
+            std::chrono::duration<double>(Clock::now()-start).count());
+    }
+};
+#endif
+
+// A deferred WF generation has one source per haplosome. Negative cuts
+// denote full inheritance (-1) or explicit multi-event edges (-2).
+constexpr int windowGenerations = 32;
+struct WindowLink { int id, parent, other, cut; };
+void storeWindow(int generation, const HaploIndex *sources, const int *cuts);
+const WindowLink *compactWindow(int generations, bool simplify, int first,
+    int *mutations, int count, int &retained);
+
+#ifndef __CUDACC__
+#include <vector>
+#include <functional>
+// Only the most recent fixed-size cohort is externally observable. Scripts
+// and departures from the eligible WF loop flush all pending generations.
+// Only a scheduled simplification can request lossy compaction.
+struct TreeWindow {
+    static constexpr int n = Inheritance::size;
+    struct Generation { double time; int64_t pid; int pop; uint8_t vacant[2]; };
+    std::vector<Generation> rows;
+    // Extra intervals use a relative strand in parent and a virtual
+    // node offset in child. They are ordered by child, then coordinate.
+    std::vector<WFEdge> extra;
+    std::vector<int> bases;
+    std::vector<int64_t> parentPid;
+    void *current = nullptr;
+    int first = 0, firstMutation = 0, edgeCount = 0, end = 0;
+    int base() const { return first + (int(rows.size())-1)*n; }
+    int parent(int i) const { return rows.size()==1 ? bases[i] : base()-n+2*i; }
+    std::function<void(bool)> write;
+    void flush(bool simplify=false) {
+        if (rows.empty()) return;
+        write(simplify);
+        rows.clear();
+        extra.clear();
+        edgeCount = 0;
+        current = nullptr;
+        write = nullptr;
+    }
+};
+inline TreeWindow &treeWindow() { static TreeWindow window; return window; }
+#endif

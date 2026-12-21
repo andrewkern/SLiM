@@ -29,11 +29,16 @@ parser.add_argument("--check-trees", action="store_true", help="check each CUDA 
 parser.add_argument("--ancestry-only", action="store_true", help="disable mutation recording and retain unary individuals for an additional tree test")
 parser.add_argument("--trace-fallback", action="store_true", help="report mutation index limits and declined GPU batches")
 parser.add_argument("--require-full-fitness", action="store_true", help="require one CUDA fitness batch per tick (multiples of 100 ticks)")
+parser.add_argument("--window", action="store_true", help="compact GPU parent links before scheduled simplification")
+parser.add_argument("--window-stress", action="store_true", help="stress buffered trees with implicit pedigrees and script boundaries")
+parser.add_argument("--tree-timing", action="store_true", help="report nested tree stage times in seconds")
 stock_cache.add_options(parser)
 args = parser.parse_args()
+if args.window_stress:
+    args.window = args.stress = True
 if args.require_full_fitness and (args.steps < 100 or args.steps % 100):
     parser.error("--require-full-fitness needs a positive multiple of 100 ticks for batch markers")
-if args.check_trees:
+if args.check_trees or args.window:
     args.simplify = True
 if args.simplify:
     args.compact = True
@@ -73,6 +78,10 @@ if args.stress:
 80 late() { sim.treeSeqSimplify(); }
 107 late() { p1.haplosomes[0:99].addNewMutation(m1, 0.0, 44); }
 """
+if args.window_stress:
+    script = script.replace("keepPedigrees=T, ", "")
+    script = script.replace("p1.individuals.pedigreeParentIDs", "p1.cachedFitness(NULL)")
+    script = script.replace("p1.individuals.pedigreeID", "size(sim.mutations)")
 if args.ancestry_only:
     script = script.replace("initializeTreeSeq();", "initializeTreeSeq(recordMutations=F, retainCoalescentOnly=F);")
     script = script.replace("initializeTreeSeq(simplificationInterval=12)",
@@ -98,6 +107,10 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 env = {k:v for k,v in os.environ.items() if not k.startswith("SLIM_GPU")}
                 if name == "gpu":
                     env.update({"SLIM_GPU"+flag:"1" for flag in flags})
+                    if args.tree_timing or args.window_stress:
+                        env["SLIM_GPU_TREE_TIMING"] = "1"
+                    if args.window:
+                        env["SLIM_GPU_WINDOW"] = "1"
                     if args.trace_fallback:
                         env["SLIM_GPU_TRACE_FALLBACK"] = "1"
                     if args.trees:
@@ -121,6 +134,19 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 def marker(tag):
                     return max(map(int, re.findall(rf"^{tag} (\d+)", result.stderr, re.M)), default=0)
                 counts = [marker(k) for k in ("GPU","TALLY","TOKENS","EARLY_GPU")]
+                if name == "gpu" and (args.tree_timing or args.window_stress):
+                    totals = {}
+                    for stage, seconds in re.findall(r"^TREE_TIME (\w+) ([0-9.]+)", result.stderr, re.M):
+                        totals[stage] = totals.get(stage, 0) + float(seconds)
+                    for stage, seconds in totals.items():
+                        print("TREE_TIME", seed, int(record), stage, f"{seconds:.6f}", flush=True)
+                    rows_in = rows_out = 0
+                    for before, after in re.findall(r"^WINDOW_ROWS 1 (\d+) (\d+)", result.stderr, re.M):
+                        rows_in += int(before)
+                        rows_out += int(after)
+                    print("WINDOW_ROWS", seed, int(record), rows_in, rows_out, flush=True)
+                    if args.window_stress and not 0 < rows_out < rows_in:
+                        raise ValueError("No compacted GPU windows")
                 if name == "gpu" and args.trace_fallback:
                     for line in result.stderr.splitlines():
                         if line.startswith(("TALLY_LIMITS ", "TALLY_FULL ", "FITNESS_DECLINED ")):

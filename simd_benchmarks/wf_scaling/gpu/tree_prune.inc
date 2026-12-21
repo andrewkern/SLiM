@@ -3,6 +3,7 @@
 // The ordinary simplifier still resolves segment ancestry and mutations.
 if (std::getenv("SLIM_GPU_TREES") && std::getenv("SLIM_GPU_PRUNE") &&
     tsinfo.tables_.edges.metadata_length == 0) {
+    TreeClock pruneClock("prune");
     auto &edges = tsinfo.tables_.edges;
     std::vector<uint8_t> live(tsinfo.tables_.nodes.num_rows);
     for (auto node : samples) live[node] = 1;

@@ -1,7 +1,12 @@
+if (recordTrees && treeRequest().window) {
+    TreeClock buffered("window");
+#include "window_edges.inc"
+} else
 // GPU source slots are the original parent index and starting strand.
 // Multi-event stock crossovers have already appended their exact edges.
 // Interleave these with GPU edges before replacing the temporary suffix.
 if (recordTrees) {
+    TreeClock edgeClock("edges");
     auto &edges = *static_cast<tsk_edge_table_t *>(treeRequest().edges);
     size_t extra = edges.num_rows-edgeStart;
     size_t capacity = Inheritance::size + editCount + extra;

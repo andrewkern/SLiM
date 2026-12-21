@@ -476,3 +476,4 @@ void readGametes(int count, int ids) {
 }
 #include "tree_sort.cuh"
 #include "wf_simplify.cuh"
+#include "window.cuh"

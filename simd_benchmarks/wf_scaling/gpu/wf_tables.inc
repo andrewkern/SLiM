@@ -72,6 +72,7 @@ if (std::getenv("SLIM_GPU_SIMPLIFY")) {
         err = tsk_table_collection_simplify(&reference, samples.data(), samples.size(), flags, nullptr);
         if (err < 0) handle_error("reference simplification",err);
     }
+    TreeClock ancestryClock("ancestry");
     bool done = tryWF();
     if (audit) {
         if (done && !tsk_table_collection_equals(&reference, &tables, 0))

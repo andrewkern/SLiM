@@ -1,0 +1,19 @@
+if (request.window) {
+    auto &w = treeWindow();
+    auto &tables = treeseq_[0].tables_;
+    if (w.rows.empty()) {
+        w.first = shared_node_table.num_rows;
+        w.firstMutation = tables.mutations.num_rows;
+        w.write = [this](bool simplify) {
+#include "window_write.inc"
+        };
+    }
+    w.current = children;
+    request.firstPid = SLiM_GetNextPedigreeID();
+    for (int i=1;i<n/2;++i) SLiM_GetNextPedigreeID();
+    w.rows.push_back({time,request.firstPid,children[0]->subpopulation_->subpopulation_id_,
+                      {metadata1->is_vacant_[0],metadata2->is_vacant_[0]}});
+    request.children = nullptr;
+    request.edges = &tables.edges;
+    return;
+}

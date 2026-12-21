@@ -1,0 +1,69 @@
+TreeClock writeTime("write");
+auto &win = treeWindow();
+auto &t = treeseq_[0].tables_;
+auto &mut = t.mutations;
+constexpr int width = TreeWindow::n;
+int count = 0;
+int mutations = int(mut.num_rows)-win.firstMutation;
+// Pending mutations are the only tskit rows that refer to virtual nodes.
+int stop = win.base()+width;
+for (int i=win.firstMutation; i<int(mut.num_rows); ++i)
+    if (mut.node[i]<win.first || mut.node[i]>=stop) std::abort();
+auto *links = compactWindow(win.rows.size(), simplify, win.first,
+    mutations ? mut.node+win.firstMutation : nullptr, mutations, count);
+static std::vector<tsk_flags_t> flagsOut;
+static std::vector<double> timesOut, l, r;
+static std::vector<tsk_id_t> pop, parents, childIds;
+static std::vector<HaplosomeMetadataRec> meta;
+static std::vector<tsk_size_t> offsetsOut;
+flagsOut.resize(count,TSK_NODE_IS_SAMPLE);
+timesOut.resize(count); pop.resize(count); meta.resize(count); offsetsOut.resize(count+1);
+size_t capacity = 2*size_t(count)+win.extra.size();
+if (l.size()<capacity) {
+    l.resize(capacity); r.resize(capacity); parents.resize(capacity); childIds.resize(capacity);
+}
+int k=0;
+size_t extra=0;
+for (int i=0;i<count;++i) {
+    auto link = links[i];
+    const auto &row = win.rows[link.id/width];
+    timesOut[i] = row.time;
+    pop[i] = row.pop;
+    meta[i].haplosome_id_ = 2*row.pid + link.id%width;
+    meta[i].is_vacant_[0] = row.vacant[link.id&1];
+    offsetsOut[i+1] = size_t(i+1)*sizeof(meta[0]);
+    auto append = [&](int left, int right, int parent) {
+        if (parent<0) parent = win.bases[(parent+width)/2]+(parent&1);
+        l[k]=left; r[k]=right; parents[k]=parent; childIds[k++]=win.first+i;
+    };
+    if (link.cut==-1) append(0,win.end,link.parent);
+    else if (link.cut>=0) {
+        if (link.cut) append(0,link.cut,link.parent);
+        append(link.cut,win.end,link.other);
+    } else {
+        while (extra<win.extra.size() && win.extra[extra].child==link.id) {
+            auto e=win.extra[extra++];
+            append(e.left,e.right,e.parent ? link.other : link.parent);
+        }
+    }
+}
+if (extra!=win.extra.size()) std::abort();
+int err = tsk_node_table_append_columns(&t.nodes,count,flagsOut.data(),timesOut.data(),
+    pop.data(),nullptr,reinterpret_cast<const char *>(meta.data()),offsetsOut.data());
+if (err<0) handle_error("window nodes",err);
+err = tsk_edge_table_append_columns(&t.edges,k,l.data(),r.data(),parents.data(),childIds.data(),nullptr,nullptr);
+if (err<0) handle_error("window edges",err);
+if (std::getenv("SLIM_GPU_TREE_TIMING"))
+    std::cerr << "WINDOW_ROWS " << simplify << " " << win.rows.size()*width << " " << count << std::endl;
+// Retained IDs follow input order. All current diploids are samples
+// and occupy the final contiguous block, including when scripts flush.
+auto **live = static_cast<Individual **>(win.current);
+auto &last = win.rows.back();
+for (int i=0;i<width/2;++i) {
+    auto *ind=live[i];
+    ind->SetTskitNodeIdBase(win.first+count-width+2*i);
+    ind->SetPedigreeID(last.pid+i);
+    ind->SetParentPedigreeID(win.parentPid[2*i],win.parentPid[2*i+1]);
+    ind->migrant_=false;
+    for (int h=0;h<2;++h) ind->haplosomes_[h]->haplosome_id_=2*(last.pid+i)+h;
+}

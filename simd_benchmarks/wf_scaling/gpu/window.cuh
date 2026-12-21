@@ -1,0 +1,114 @@
+#include <cub/device/device_scan.cuh>
+namespace {
+constexpr int width = 2*Batch::maxN;
+struct WindowDevice {
+    HaploIndex *src;
+    int *cut, *target, *index, *mut;
+    WindowLink *out;
+};
+struct WindowStorage {
+    WindowDevice d{};
+    int capacity = 0, mutCapacity = 0;
+    void *scratch = nullptr;
+    size_t bytes = 0;
+    WindowLink *host = nullptr;
+    void release() {
+        cudaFree(d.src); cudaFree(d.cut); cudaFree(d.target); cudaFree(d.index);
+        cudaFree(d.out); cudaFree(scratch); cudaFreeHost(host);
+    }
+    ~WindowStorage() { release(); cudaFree(d.mut); }
+    void reserve() {
+        if (capacity) return;
+        capacity = windowGenerations*width;
+        check(cudaMalloc(&d.src,capacity*sizeof(HaploIndex)));
+        check(cudaMalloc(&d.cut,capacity*sizeof(int)));
+        check(cudaMalloc(&d.index,capacity*sizeof(int)));
+        check(cudaMalloc(&d.target,capacity*sizeof(int)));
+        check(cudaMalloc(&d.out,capacity*sizeof(WindowLink)));
+        check(cudaMallocHost(&host,capacity*sizeof(WindowLink)));
+        check(cub::DeviceScan::InclusiveSum(scratch,bytes,d.index,d.index,capacity));
+        check(cudaMalloc(&scratch,bytes));
+    }
+};
+WindowStorage &windowStorage() { static WindowStorage s; return s; }
+
+// A target is absent, a single surviving descendant, or the node itself.
+// Retain every mutation and crossover endpoint so that only unambiguous
+// whole-chromosome unary links are bypassed.
+__global__ void windowInit(WindowDevice d,int n,bool prune) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<n) d.target[i] = (!prune || i>=n-width || d.cut[i]!=-1) ? i : -1;
+}
+__global__ void windowMut(WindowDevice d,int count,int first,bool map) {
+    int j = blockIdx.x*blockDim.x+threadIdx.x;
+    if (j>=count) return;
+    int i = d.mut[j]-first;
+    if (map) d.mut[j] = first+d.index[i]-1;
+    else atomicExch(d.target+i,i);
+}
+__global__ void windowBack(WindowDevice d,int start) {
+    int j = blockIdx.x*blockDim.x+threadIdx.x;
+    if (j>=width) return;
+    int i = start+j, child = d.target[i];
+    if (child<0) return;
+    int p = start-width+d.src[i];
+    if (d.cut[i]!=-1) {
+        atomicExch(d.target+p,p);
+        atomicExch(d.target+(p^1),p^1);
+    } else if (atomicCAS(d.target+p,-1,child)!=-1) {
+        atomicExch(d.target+p,p);
+    }
+}
+__global__ void windowFlags(WindowDevice d,int n) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<n) d.index[i] = d.target[i]==i;
+}
+__global__ void windowGather(WindowDevice d,int n,int first) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n || d.target[i]!=i) return;
+    int j=i, p;
+    while (true) {
+        p = (j/width-1)*width+d.src[j];
+        if (p<0 || d.target[p]==p) break;
+        j=p;
+    }
+    // Negative references index the original parental generation.
+    int a = p<0 ? p : first+d.index[p]-1;
+    int b = d.cut[j]==-1 ? -1 : (p<0 ? (p^1) : first+d.index[p^1]-1);
+    d.out[d.index[i]-1] = {i,a,b,d.cut[j]};
+}
+}
+void storeWindow(int generation,const HaploIndex *sources,const int *cuts) {
+    auto &s=windowStorage();
+    s.reserve();
+    check(cudaMemcpy(s.d.src+generation*width,sources,width*sizeof(HaploIndex),cudaMemcpyHostToDevice));
+    check(cudaMemcpy(s.d.cut+generation*width,cuts,width*sizeof(int),cudaMemcpyHostToDevice));
+}
+const WindowLink *compactWindow(int generations,bool simplify,int first,int *mutations,int count,int &retained) {
+    auto &s=windowStorage();
+    if (count>s.mutCapacity) {
+        cudaFree(s.d.mut);
+        s.mutCapacity=count+count/4;
+        check(cudaMalloc(&s.d.mut,s.mutCapacity*sizeof(int)));
+    }
+    auto d=s.d;
+    int n=generations*width, blocks=(n+255)/256;
+    windowInit<<<blocks,256>>>(d,n,simplify);
+    if (count) {
+        check(cudaMemcpy(d.mut,mutations,count*sizeof(int),cudaMemcpyHostToDevice));
+        windowMut<<<(count+255)/256,256>>>(d,count,first,false);
+    }
+    if (simplify) for (int g=generations-1;g>0;--g)
+        windowBack<<<(width+255)/256,256>>>(d,g*width);
+    windowFlags<<<blocks,256>>>(d,n);
+    size_t bytes=s.bytes;
+    check(cub::DeviceScan::InclusiveSum(s.scratch,bytes,d.index,d.index,n));
+    windowGather<<<blocks,256>>>(d,n,first);
+    if (count) {
+        windowMut<<<(count+255)/256,256>>>(d,count,first,true);
+        check(cudaMemcpy(mutations,d.mut,count*sizeof(int),cudaMemcpyDeviceToHost));
+    }
+    check(cudaMemcpy(&retained,d.index+n-1,sizeof(int),cudaMemcpyDeviceToHost));
+    check(cudaMemcpy(s.host,d.out,retained*sizeof(WindowLink),cudaMemcpyDeviceToHost));
+    return s.host;
+}
