@@ -1,5 +1,7 @@
 # Experimental CUDA fitness batch
 
+See the [1543fcb8 timing results and stock archive instructions](../results/gpu_release/README.md).
+
 See [CUDA tree recording and WF simplification](TREES.md) for the recording benchmarks.
 See [fresh simulations with and without tree recording](END_TO_END.md)
 and the [fast resident WF pipeline](FAST.md) for matched stock comparisons.

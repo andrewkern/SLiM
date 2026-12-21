@@ -3,7 +3,8 @@ import argparse
 import csv
 import os
 from pathlib import Path
-import subprocess
+
+import stock_cache
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("reference", type=Path)
@@ -25,6 +26,7 @@ parser.add_argument("--pipeline", action="store_true", help="extract detailed pa
 parser.add_argument("--inherit", choices=("flat", "edits", "combined", "resident", "all"), help="defer run installation, batch edits, combine both, or keep edited lists on device")
 parser.add_argument("--race", type=int, help="rotate stock, previous resident GPU and current resident GPU for this many repetitions")
 parser.add_argument("--fast", action="store_true", help="enable the fast resident pipeline for the candidate only")
+stock_cache.add_options(parser)
 args = parser.parse_args()
 if args.fast and args.inherit != "resident":
     parser.error("--fast requires --inherit resident")
@@ -160,7 +162,7 @@ with args.out.open("w") as f:
         if args.gametes:
             extras.extend(["inherited", "mutation_only", "breakpoint_only", "both_events"])
     writer.writerow(["warmup", "seed", "rep", "build", "wall_s", "cpu_s", "packing_s",
-                     "device_roundtrip_s", "scatter_s", "bytes", "mutations", "selected", "next_rng", *extras])
+                     "device_roundtrip_s", "scatter_s", "bytes", "mutations", "selected", "next_rng", *extras, "stock_source"])
     for seed in ([args.seed] if args.seed else (41, 42, 43)):
         expected = None
         base = ["original", "optimized", "gpu"]
@@ -248,7 +250,8 @@ with args.out.open("w") as f:
             snapshot = (args.raw / f"{prefix}{seed}.bin").resolve()
             cmd = ["taskset", "-c", str(args.cpu), binaries[which].resolve(), "-s", str(seed),
                    "-d", f"FILE='{snapshot}'", "-d", f"SEED={seed}"]
-            p = subprocess.run(cmd, input=script, text=True, capture_output=True, env=env)
+            p, _ = stock_cache.run(args, cmd, script, env, stock=which == "original",
+                                   snapshot=snapshot, rep=rep)
             if p.returncode:
                 raise RuntimeError(p.stderr[-2000:])
             if args.fast and which == "tokens":
@@ -295,6 +298,7 @@ with args.out.open("w") as f:
             if args.stages:
                 extra[7:] = stage_metrics(p.stderr)
             label = args.inherit if args.inherit and which == "tokens" else which
-            writer.writerow([start, seed, rep, label, *times, *costs, *end, *extra])
+            writer.writerow([start, seed, rep, label, *times, *costs, *end, *extra,
+                             "archive" if args.reuse_stock else "live"])
             f.flush()
             print(seed, rep, label, times[0], flush=True)

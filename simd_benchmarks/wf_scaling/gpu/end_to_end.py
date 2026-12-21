@@ -4,12 +4,12 @@ import csv
 import os
 from pathlib import Path
 import re
-import subprocess
 import tempfile
-import time
 
 import _tskit
 import tskit
+
+import stock_cache
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("stock", type=Path)
@@ -27,6 +27,7 @@ parser.add_argument("--stress", action="store_true", help="test high crossover c
 parser.add_argument("--simplify", action="store_true", help="use CUDA ancestry propagation on WF trees")
 parser.add_argument("--check-trees", action="store_true", help="check each CUDA simplification against a tskit copy (untimed validation only)")
 parser.add_argument("--ancestry-only", action="store_true", help="disable mutation recording and retain unary individuals for an additional tree test")
+stock_cache.add_options(parser)
 args = parser.parse_args()
 if args.check_trees:
     args.simplify = True
@@ -81,7 +82,8 @@ args.out.parent.mkdir(parents=True, exist_ok=True)
 with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(["N","generations","record","seed","order","build","wall_s","mutations","selected",
-                     "fitness_batches","tally_batches","parent_batches","early_batches","nodes","edges","trees","gpu_simplifications","simplifications"])
+                     "fitness_batches","tally_batches","parent_batches","early_batches","nodes","edges","trees","gpu_simplifications","simplifications",
+                     "stock_source"])
     for rep, seed in enumerate(args.seeds):
         for record in ((True,) if args.record_only else (False, True)):
             rows, outputs, tables = [], [], []
@@ -105,9 +107,8 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 binary = args.gpu if name == "gpu" else args.stock
                 cmd = ["taskset", "-c", str(args.cpu), binary.resolve(), "-s", str(seed),
                        "-d", f"N={args.population}", "-d", "RECORD="+("T" if record else "F")]
-                start = time.perf_counter()
-                result = subprocess.run(cmd, input=script, text=True, capture_output=True, env=env, cwd=tmp)
-                wall = time.perf_counter()-start
+                result, wall = stock_cache.run(args, cmd, script, env, stock=name == "stock",
+                                               cwd=tmp, trees=record)
                 if result.returncode:
                     raise RuntimeError(result.stderr[-1500:])
                 outputs.append(result.stdout)
@@ -144,5 +145,5 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 raise ValueError(f"Output mismatch at seed {seed}, recording {record}")
             if record and not tables[0].equals(tables[1], ignore_provenance=True):
                 raise ValueError(f"Tree table mismatch at seed {seed}")
-            writer.writerows(rows)
+            writer.writerows(row + ["archive" if args.reuse_stock else "live"] for row in rows)
             out.flush()
