@@ -2,13 +2,13 @@
 from dataclasses import dataclass
 
 from check_wf_models import short_models
-from wf_fuzz_models import Case, benchmark_script, generate, two_populations
+from wf_fuzz_models import MULTI_DEMES, Case, benchmark_script, generate, population_model, two_populations
 
 
 SIZES = (1, 7, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 257, 511,
          512, 513, 1000, 1023, 1024, 1025, 10000, 16383, 16384, 100000)
 HISTORIES = ("two", "mixed", "split")
-SUITES = ("fast", "smoke", "standard", "full")
+SUITES = ("fast", "smoke", "standard", "demes", "full", "nonwf")
 
 # Short, distinct cases from the full sweep. One production-mode comparison
 # per case keeps process startup bounded. Half exercise tree recording.
@@ -52,6 +52,8 @@ class Trial:
     @property
     def archive(self):
         """Subdirectory used by the original, pre-suite stock archives."""
+        if self.scenario in MULTI_DEMES or self.scenario == "nonwf":
+            return None
         if self.scenario == "short":
             return "fuzz-short-06e1585c"
         if self.scenario == "benchmark":
@@ -79,8 +81,12 @@ class Trial:
 
 
 def randomized(scenario, n, master, index, steps=140, recordings=(False, True)):
-    case = (generate(master, index, n) if scenario == "resident"
-            else two_populations(master, index, n, scenario, steps))
+    if scenario == "resident":
+        case = generate(master, index, n)
+    elif scenario in HISTORIES:
+        case = two_populations(master, index, n, scenario, steps)
+    else:
+        case = population_model(master, index, n, scenario, steps)
     return Trial(scenario, n, master, index, case, recordings=recordings)
 
 
@@ -98,6 +104,15 @@ def suite(name):
             yield randomized("resident", 1000, 7301, i)
         for scenario in HISTORIES:
             for i in range(1 if name == "smoke" else 2):
+                yield randomized(scenario, 1000, 7301, i)
+        return
+    if name == "nonwf":
+        for i in range(4):
+            yield randomized("nonwf", 1000, 7301, i)
+        return
+    if name == "demes":
+        for scenario in MULTI_DEMES:
+            for i in range(2):
                 yield randomized(scenario, 1000, 7301, i)
         return
     if name != "full":
@@ -124,3 +139,6 @@ def suite(name):
     for n in (10000, 100000):
         for seed in (41, 42):
             yield Trial("benchmark", n, seed, 0, Case("benchmark", seed, 2, 5000, benchmark_script(5000)))
+    yield from suite("demes")
+    for scenario in MULTI_DEMES:
+        yield randomized(scenario, 10000, 7301, 0)

@@ -43,9 +43,11 @@ executables run on the first available CPU by default. Override it with
 | Option | GPU comparisons | Required builds | Coverage |
 |---|---:|---|---|
 | `--fast` or `--suite fast` | 12 | 1,000 | 12 distinct models, one recording setting each |
-| `--suite smoke` | 16 | 1,000 | Dense crossovers and all three migration histories, both recording settings and both GPU modes |
-| `--suite standard` | 88 | 1,000 | All 16 single-deme families and two seeds per migration history, both settings and modes |
-| `--suite full` | 2,830 + 80 padded | 24 sizes | The complete simulation matrix including 5,000-tick benchmarks and short chromosomes |
+| `--suite smoke` | 16 | 1,000 | Dense crossovers and three two-deme histories, both recording settings and both GPU modes |
+| `--suite standard` | 88 | 1,000 | All 16 single-deme families and two seeds per two-deme history, both settings and modes |
+| `--suite demes` | 24 | 1,000 | Three, four and five demes, two seeds per history, both settings and modes |
+| `--suite full` | 2,866 + 80 padded | 24 sizes | The WF matrix, including `demes`, three more histories at N = 10,000, 5,000-tick runs and short chromosomes |
+| `--suite nonwf` | 16 | 1,000 | Separate exploratory tests of overlapping generations, two seeds per reproduction rule, both settings and modes |
 
 The fast set covers strong selection, hotspots, mutation stacking,
 high crossover rates, forced fixation, fitness scaling, changing maps,
@@ -61,7 +63,7 @@ active CUDA paths. `--record on`, `--record off` and `--record both`
 override the plan. For example, `--fast --mode audit --record both`
 runs 24 comparisons. `--record off` and plan inspection work without tskit.
 
-With two demes the resident generation loop pauses. Ordinary CUDA fitness
+With multiple demes the resident generation loop pauses. Ordinary CUDA fitness
 can process each deme of the compiled size. The split case checks both
 exit and re-entry. With recording enabled the runner compares the encoded
 tskit tables, including metadata and row order. It ignores provenance and
@@ -74,6 +76,37 @@ Those use stock's default mutation-run padding to avoid a known stock
 crash with padding disabled. The GPU executable runs the unpadded model.
 The full plan uses audit-only runs for the short tests and benchmark,
 matching the original study. Standalone GSL sampler tests are separate.
+
+## More populations and overlapping generations
+
+Use the same stock executable, N = 1,000 GPU build and cache as above.
+
+```sh
+for suite in demes nonwf; do
+    python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/$suite" \
+        --suite "$suite" --stock-cache "$d/.stock-cache"
+done
+```
+
+The `three` scenario reverses migration along a line of three demes.
+`four` halves two deme sizes for 36 ticks and then restores them.
+`five` connects four demes through a hub and sends an extra migration
+pulse from p5 into p2. Each starts with N diploids **per deme**.
+The runner checks the size of each deme at four snapshots and the total
+number of ordinary CUDA fitness batches. The migrant columns sum the
+observations at those snapshots. `pulse_migrants_p2` counts all migrants
+in p2 at tick 86, including those from the hub.
+
+The nonWF tests use age-structured survivors and sexual reproduction.
+At even case indices each parent produces one offspring, then population
+density regulates survival around N. At odd indices births refill the
+population to N before viability selection. Paired cases share a seed
+and rates. The runner checks that newborns and older individuals coexist.
+It records when fitness first used CUDA, when a batch was first declined,
+and how often the pre-selection size equalled N. The WF loop fields stay
+empty because nonWF ticks do not emit that report. A passing comparison
+establishes agreement for this simulation. It does not establish GPU
+acceleration of the nonWF life cycle.
 
 ## Replaying and expanding tests
 
@@ -94,8 +127,11 @@ python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/new" \
 ```
 
 Without a suite, `--scenario resident` cycles through the single-deme
-families. `two`, `mixed` and `split` use the migration model. Use `--steps`
-to extend the two-population histories. The generator seed, index and N
+families. Select `two`, `mixed` or `split` for two demes, `three`, `four`
+or `five` for larger networks, or `nonwf` for overlapping generations.
+Use `--steps` to change the default 140 ticks. The demographic events
+require at least 99 ticks for `mixed`, 88 for `split` and 87 for the other
+histories. The generator seed, index and N
 determine the model independently of run order. To repeat a custom case,
 set `--seed` to the `master` column and `--start` to the `case` column,
 then use `--cases 1` with the original scenario and size.

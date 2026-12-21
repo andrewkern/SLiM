@@ -3,7 +3,7 @@
 The [packaged comparison runner](../../gpu/WF_EQUIVALENCE.md) replays
 this matrix with `--suite full`. Use `--fast` for twelve short cases.
 
-**All 2,830 comparisons with identical simulation settings matched stock**
+**All 2,866 WF comparisons with identical simulation settings matched stock**
 after correcting a [short-chromosome crossover error](#short-chromosomes)
 in the generated GPU build. Half had tree recording enabled. The tests
 covered 24 compiled population sizes from 1 through 100,000 diploids
@@ -14,24 +14,27 @@ and audited 182,187 resident generations including the padding checks.
 | [One-deme models](cases.csv) | 1,232 | 2,464 |
 | [Two-deme histories, 140 ticks](migration.csv) | 152 | 304 |
 | [Two-deme histories, 5,000 ticks](long.csv) | 12 | 24 |
+| [Three to five demes, 140 ticks](demes.csv) | 18 | 36 |
 | [Original benchmark, 5,000 ticks](long.csv) | 8 | 8 |
 | [Short chromosomes, 10, 11 and 16 bases](short.csv) | 30 | 30 |
-| **Total with identical settings** | **1,434** | **2,830** |
+| **Total with identical settings** | **1,452** | **2,866** |
 
 Another 80 comparisons at lengths 2–9 passed using padded stock runs.
 The original unpadded stock executable can crash at these lengths.
-The totals exclude repeat runs, harness controls and the separate GSL
-sampler checks. Agreement is specific to the tested models and seeds.
+These totals exclude the [24 nonWF comparisons](#nonwf-overlapping-generations),
+repeat runs, harness controls and the separate GSL sampler checks.
+Agreement is specific to the tested models and seeds.
 
 The [runner](../../gpu/fuzz_wf.py) compares the CUDA WF build on `gpu`
 with an independent serial SLiM 6.0.1 binary from `e32a30e7`. The GPU
 builds use `06e1585c` with the short-chromosome fix in `b99b4676`.
 Tests used A100 PCIe 80 GB GPUs, Python 3.12.8 and tskit 1.0.2.
 
-The installed command replayed all 2,910 comparisons using 1,514 archived
-stock outputs. All expected cases ran once per planned recording setting
-and mode. The stock output digests and recorded audit counters matched the
-original study.
+The original replay at `45965170` covered 2,910 comparisons using 1,514
+archived stock outputs. The three additional demographic histories bring
+the full WF plan to 2,946 comparisons using 1,532 archived outputs.
+The installed command reproduced the result files for all 36 additional
+WF comparisons and the 24 separate nonWF probes from cached stock outputs.
 
 ## Fast regression check
 
@@ -84,6 +87,58 @@ every trajectory.
   A pulse from p2 into p1 at tick 85 precedes removal of p2 at tick 86.
   The loop resumes for 53 generations. All five observations of the
   resident step count must match 22, 22, 22, 22 and 75.
+
+## Three to five migrating populations
+
+All [36 comparisons](demes.csv) passed. The [model](../../gpu/wf_multi_pop.slim)
+uses selection, recombination and migration for 140 ticks. Each history
+ran with two seeds at N = 1,000 and one at N = 10,000 **per deme**, with
+recording off and on, in production and audit modes. Each seed and N use
+the same mutation, recombination and migration parameters across histories.
+
+| Scenario | History | Ordinary CUDA fitness batches per run |
+|---|---|---:|
+| `three` | Migration between neighbors reverses direction at tick 50 | 420 |
+| `four` | Two pairs of demes exchange migrants. The last two halve in size on ticks 50–85 | 488 |
+| `five` | Four demes exchange migrants with p1. A one-tick pulse sends additional migrants from p5 to p2 | 700 |
+
+Every deme received migrants in the four snapshots combined. At tick 86,
+p2 contained 574 and 559 migrants at N = 1,000 and 5,963 at N = 10,000 in
+the five-deme runs. These totals include migrants from the hub.
+The resident WF loop stayed off. The four-deme runs had 72 fewer CUDA
+fitness batches than 4 × 140 because two demes were below the compiled
+size for 36 ticks. The audits checked 9,648 CUDA fitness batches in total.
+CUDA handled all 141 simplifications in the recorded audit runs.
+
+## NonWF overlapping generations
+
+The [nonWF model](../../gpu/nonwf_overlap.slim) passed all
+[24 comparisons](nonwf.csv) across both recording settings and GPU modes.
+The model introduces a deleterious mutation on one haplosome of every
+other founder. It then uses sexual reproduction, recombination, mutation
+and viability selection. Newborns and older survivors coexist. The checks
+include the ages and cached fitnesses of survivors at ticks 24, 50, 86
+and 140. The two reproductive rules share a seed and rate parameters.
+
+* In `overlap` each parent produces one offspring and density regulates
+  survival. Only the initial pre-selection population matched the CUDA
+  build size. The GPU fitness path ran at tick 1.
+* In `fixed_cohort` births fill the pre-selection cohort back to N each
+  tick. Survival probabilities are scaled by 0.5. The first batch ran on
+  CUDA and the first decline occurred at tick 2, at both build sizes.
+
+A [diagnostic replay](nonwf_trace.csv) at N = 1,000 counted successful
+ordinary fitness batches in [the CUDA hook](../../gpu/hook.inc) and exits
+at the [cached phenotype check](../../gpu/filter.inc). Both rules ran one
+CUDA fitness batch per simulation. The fixed cohort encountered a cached
+phenotype on every subsequent tick, so all 139 batches fell back. The
+ordinary executable reports the first decline only. The diagnostic
+counts come from a temporary build with extra logging.
+
+The nonWF runs did not enter the resident WF loop. The recorded audits
+used CUDA for 121 edge sorts. All 122 simplifications used the fallback
+path. These comparisons establish agreement for the two tested histories
+and give no estimate of a nonWF speedup.
 
 ## What the comparison checks
 
@@ -171,14 +226,34 @@ are unsuitable for measuring speedup.
 
 ## Reproduce
 
-On the original host, run the entire simulation matrix with the following
-command. It reads the four existing archive directories and separates
-padded references in the summary.
+On the original host, replay the WF matrix from the stock cache.
+Use `--stock-cache` in place of `--reuse-stock` to generate missing entries
+when upgrading from a previous version.
 
 ```sh
 d=simd_benchmarks/wf_scaling
 python3 "$d/gpu/fuzz_wf.py" "$d/.stock-cache/slim" "$d/gpu/build" \
     "$(mktemp -d)/full" --suite full --reuse-stock "$d/.stock-cache"
+```
+
+For just the new histories, use the following commands. Each output
+directory contains one row per GPU comparison. The published CSVs combine
+the production and audit rows for each stock reference.
+
+```sh
+d=simd_benchmarks/wf_scaling
+a="$d/.stock-cache"
+work=$(mktemp -d)
+for suite in demes nonwf; do
+    python3 "$d/gpu/fuzz_wf.py" "$a/slim" "$d/gpu/build" "$work/$suite" \
+        --suite "$suite" --stock-cache "$a"
+done
+for scenario in three four five nonwf; do
+    cases=1
+    if [ "$scenario" = nonwf ]; then cases=2; fi
+    python3 "$d/gpu/fuzz_wf.py" "$a/slim" "$d/gpu/build" "$work/large-$scenario" \
+        --scenario "$scenario" --population 10000 --cases "$cases" --stock-cache "$a"
+done
 ```
 
 ### Individual cohorts
@@ -225,7 +300,7 @@ with `--mode fast` or `--mode audit`. Each output directory must be new.
 The runner writes `config.json`, `results.csv` and, on a mismatch, a
 `failures/` directory with a model, parameters, outputs and available trees.
 
-All cohorts start at index zero. Master 7301 covers the three demographic
+All cohorts start at index zero. Master 7301 covers the demographic
 histories above and 16 one-deme cases at each of the [24 build sizes](builds.csv),
 extended to 48 at N = 100, 32 at 1,000 and 24 at 10,000. Master 51719
 adds 64 one-deme cases at N = 100, 48 at 1,000 and 32 each at 33 and 1,025.

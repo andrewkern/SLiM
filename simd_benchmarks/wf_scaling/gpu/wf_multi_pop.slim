@@ -1,0 +1,96 @@
+// Run a stepping stone (3), island model with a bottleneck (4), or hub (5).
+initialize() {
+    if (!exists("N")) defineConstant("N", 1000);
+    if (!exists("DEMES")) defineConstant("DEMES", 3);
+    if (!exists("RECORD")) defineConstant("RECORD", F);
+    if (!exists("FINAL_TICK")) defineConstant("FINAL_TICK", 141);
+    if (!exists("MU")) defineConstant("MU", 2e-8);
+    if (!exists("RR")) defineConstant("RR", 1e-8);
+    if (!exists("INTERVAL")) defineConstant("INTERVAL", 17);
+    if (!exists("A")) defineConstant("A", 0.015);
+    if (!exists("B")) defineConstant("B", 0.045);
+    if (DEMES < 3 | DEMES > 5) stop("Use 3, 4 or 5 demes.");
+    initializeSLiMModelType("WF");
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    if (RECORD) initializeTreeSeq(simplificationInterval=INTERVAL);
+    initializeMutationRate(MU);
+    initializeRecombinationRate(RR);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeMutationType("m2", 0.35, "g", -0.02, 0.25);
+    initializeMutationType("m3", 0.2, "f", 0.08);
+    initializeGenomicElementType("g1", c(m1, m2, m3), c(0.7, 0.29, 0.01));
+    initializeGenomicElement(g1, 0, 999999);
+}
+
+function (void) snapshot(void) {
+    catn("SNAP " + community.tick);
+    sim.outputFull();
+    catn(sim.mutations.id);
+    if (size(sim.mutations))
+        catn(format("%.17g", sim.mutations.effectSizeForTrait()));
+    catn(sim.substitutions.id);
+    catn(sim.substitutions.fixationTick);
+    for (deme in sim.subpopulations) {
+        catn("DEME " + deme.id + " " + deme.individualCount + " " + sum(deme.individuals.migrant));
+        catn(sim.mutationCounts(deme));
+        catn(format("%.17g", deme.cachedFitness(NULL)));
+    }
+}
+
+function (void) steppingStone(float$ right, float$ left) {
+    p1.setMigrationRates(p2, left);
+    p2.setMigrationRates(c(p1, p3), c(right, left));
+    p3.setMigrationRates(p2, right);
+}
+
+1 early() {
+    for (id in 1:DEMES)
+        sim.addSubpop(id, N);
+    if (DEMES == 3)
+        steppingStone(A, B);
+    if (DEMES == 4) {
+        // Stronger flow within the pairs (1, 2) and (3, 4).
+        p1.setMigrationRates(c(p2, p3, p4), c(B, A, A));
+        p2.setMigrationRates(c(p1, p3, p4), c(B, A, A));
+        p3.setMigrationRates(c(p1, p2, p4), c(A, A, B));
+        p4.setMigrationRates(c(p1, p2, p3), c(A, A, B));
+    }
+    if (DEMES == 5) {
+        p1.setMigrationRates(c(p2, p3, p4, p5), rep(A, 4));
+        for (deme in c(p2, p3, p4, p5))
+            deme.setMigrationRates(p1, B);
+    }
+}
+
+24 first() { snapshot(); }
+50 first() { snapshot(); }
+50 early() {
+    if (DEMES == 3)
+        steppingStone(B, A);
+    if (DEMES == 4) {
+        reduced = (N == 1) ? 2 else asInteger(N / 2);
+        p3.setSubpopulationSize(reduced);
+        p4.setSubpopulationSize(reduced);
+    }
+}
+
+85 early() {
+    if (DEMES == 5) p2.setMigrationRates(c(p1, p5), c(B, 0.5));
+}
+86 first() { snapshot(); }
+86 early() {
+    if (DEMES == 4) {
+        p3.setSubpopulationSize(N);
+        p4.setSubpopulationSize(N);
+    }
+    if (DEMES == 5) p2.setMigrationRates(c(p1, p5), c(B, 0.0));
+}
+
+FINAL_TICK first() {
+    snapshot();
+    catn(format("%.17g", runif(64)));
+    catn(rdunif(32, max=1000003));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    catn("COMPLETE");
+    sim.simulationFinished();
+}

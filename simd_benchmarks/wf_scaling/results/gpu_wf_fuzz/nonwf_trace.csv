@@ -1,0 +1,17 @@
+case_id,record,mode,result,fitness_batches,cached_phenotype_declines,first_declined_tick,edge_sorts
+nonwf-n1000-s7301-i0-t140,0,fast,ok,1,0,,0
+nonwf-n1000-s7301-i0-t140,0,audit,ok,1,0,,0
+nonwf-n1000-s7301-i0-t140,1,fast,ok,1,0,,28
+nonwf-n1000-s7301-i0-t140,1,audit,ok,1,0,,28
+nonwf-n1000-s7301-i1-t140,0,fast,ok,1,139,2,0
+nonwf-n1000-s7301-i1-t140,0,audit,ok,1,139,2,0
+nonwf-n1000-s7301-i1-t140,1,fast,ok,1,139,2,28
+nonwf-n1000-s7301-i1-t140,1,audit,ok,1,139,2,28
+nonwf-n1000-s7301-i2-t140,0,fast,ok,1,0,,0
+nonwf-n1000-s7301-i2-t140,0,audit,ok,1,0,,0
+nonwf-n1000-s7301-i2-t140,1,fast,ok,1,0,,28
+nonwf-n1000-s7301-i2-t140,1,audit,ok,1,0,,28
+nonwf-n1000-s7301-i3-t140,0,fast,ok,1,139,2,0
+nonwf-n1000-s7301-i3-t140,0,audit,ok,1,139,2,0
+nonwf-n1000-s7301-i3-t140,1,fast,ok,1,139,2,27
+nonwf-n1000-s7301-i3-t140,1,audit,ok,1,139,2,27

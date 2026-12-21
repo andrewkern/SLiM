@@ -82,8 +82,10 @@ Comparing the experimental CUDA WF build with stock
 The [WF comparison harness](simd_benchmarks/wf_scaling/gpu/WF_EQUIVALENCE.md)
 checks population state, fitness, random draws and recorded tree tables.
 Use `--fast` for 12 short cases with one N = 1,000 build, or `--suite full`
-to replay the complete matrix. The optional `wf-equivalence` CMake component
-installs the same tool as `slim-wf-compare`.
+to replay the WF matrix. Use `--suite demes` for three to five populations
+and `--suite nonwf` for an exploratory check of overlapping generations.
+The optional `wf-equivalence` CMake component installs the same tool as
+`slim-wf-compare`.
 
 ```sh
 python3 simd_benchmarks/wf_scaling/gpu/fuzz_wf.py "$stock" "$gpu1000" "$out" --fast

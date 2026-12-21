@@ -6,8 +6,9 @@ cover fresh simulations, older populations and tree recording.
 Use [the comparison harness](WF_EQUIVALENCE.md) after changes to the GPU
 build. The `--fast` preset runs 12 comparisons with one N = 1,000 binary.
 The [full results](../results/gpu_wf_fuzz/README.md) also cover
-[two migrating populations](wf_two_pop.slim), unequal sizes, and leaving
-and re-entering the resident loop.
+[two migrating populations](wf_two_pop.slim), [three to five demes](wf_multi_pop.slim),
+and leaving and re-entering the resident loop. A separate
+[nonWF probe](nonwf_overlap.slim) checks overlapping generations.
 
 See the [GPU mutation-run reference counts and timings](../results/gpu_run_counts/README.md).
 

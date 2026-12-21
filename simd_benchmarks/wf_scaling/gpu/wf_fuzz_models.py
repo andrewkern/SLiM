@@ -1,4 +1,4 @@
-"""Deterministic, bounded WF models for fuzz_wf.py. Each index stands alone."""
+"""Deterministic, bounded SLiM models for fuzz_wf.py. Each index stands alone."""
 from dataclasses import dataclass
 from pathlib import Path
 import random
@@ -7,6 +7,7 @@ import random
 FAMILIES = ("uniform", "hotspots", "gaps", "stacks", "crossovers", "dense",
             "fixation", "scaling", "maps", "resize", "remember", "effects",
             "silent", "restart", "long", "selection")
+MULTI_DEMES = {"three": 3, "four": 4, "five": 5}
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,31 @@ def two_populations(master, index, n, scenario, ticks=140):
 99 early() { p1.setSubpopulationSize(N); }
 '''
     return Case(scenario, seed, depth, ticks, script, definitions)
+
+
+def population_model(master, index, n, scenario, ticks):
+    # Hold seed, mutation, recombination and migration rates constant across
+    # the three WF histories. The nonWF model has its own random stream.
+    nonwf = scenario == "nonwf"
+    group = "nonwf" if nonwf else "demes"
+    # A pair of nonWF cases shares its seed, rates and simplification interval.
+    draw = index // 2 if nonwf else index
+    rng = random.Random(f"{group}-v1/{master}/{draw}/{n}")
+    seed = rng.randrange(1, 1 << 62)
+    filename = "nonwf_overlap.slim" if nonwf else "wf_multi_pop.slim"
+    script = Path(__file__).with_name(filename).read_text()
+    # Observe the survivors in late() for nonWF and the next first() for WF.
+    definitions = (f"FINAL_TICK={ticks if nonwf else ticks + 1}",
+                   f"MU={rng.uniform(4e-9, 2.5e-8)}", f"RR={10**rng.uniform(-9, -7.2)}",
+                   f"INTERVAL={rng.choice([5, 11, 17, 23, 31, 32, 33])}")
+    if nonwf:
+        definitions += (f"FIXED_COHORT={'T' if index % 2 else 'F'}",)
+        family = "fixed_cohort" if index % 2 else "overlap"
+    else:
+        definitions += (f"DEMES={MULTI_DEMES[scenario]}",
+                        f"A={rng.uniform(0.003, 0.04)}", f"B={rng.uniform(0.04, 0.11)}")
+        family = {"three": "stepping_stone", "four": "bottleneck", "five": "hub"}[scenario]
+    return Case(family, seed, 2, ticks, script, definitions)
 
 
 # Read the population before touching the RNG. Include the registry in its

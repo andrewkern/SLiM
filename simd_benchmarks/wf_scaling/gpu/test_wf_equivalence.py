@@ -29,17 +29,17 @@ def reference_key(trial, record):
 class Plans(unittest.TestCase):
     def test_published_matrix(self):
         expected = set()
-        for name in ("cases", "long", "short"):
+        for name in ("cases", "long", "short", "demes"):
             with (RESULTS / f"{name}.csv").open() as source:
                 expected.update(row["stock_archive_key"] for row in csv.DictReader(source))
         trials = list(suite("full"))
         self.assertEqual({t.n for t in trials}, set(SIZES))
         self.assertEqual(len({t.name for t in trials}), len(trials))
         keys = [reference_key(t, rec) for t in trials for rec in t.recordings]
-        self.assertEqual(len(keys), 1514)
+        self.assertEqual(len(keys), 1532)
         self.assertEqual(len(set(keys)), len(keys))
         self.assertEqual(set(keys), expected)
-        self.assertEqual(sum(len(t.modes("both")) * 2 for t in trials if not t.padded), 2830)
+        self.assertEqual(sum(len(t.modes("both")) * 2 for t in trials if not t.padded), 2866)
         self.assertEqual(sum(len(t.modes("both")) * 2 for t in trials if t.padded), 80)
 
     def test_fast_is_diverse_and_replayable(self):
@@ -63,6 +63,27 @@ class Plans(unittest.TestCase):
         self.assertEqual(len(list(suite("standard"))), 22)
         self.assertEqual(len(list(suite("smoke"))), 4)
 
+    def test_multideme_and_nonwf_plans(self):
+        full = {t.name: t for t in suite("full")}
+        demes = list(suite("demes"))
+        self.assertEqual(len(demes), 6)
+        for i in (0, 1):
+            cases = [t for t in demes if t.index == i]
+            self.assertEqual({t.scenario for t in cases}, {"three", "four", "five"})
+            self.assertEqual(len({t.case.seed for t in cases}), 1)
+            self.assertTrue(all(t.n == 1000 and full[t.name] == t for t in cases))
+        probes = list(suite("nonwf"))
+        self.assertEqual(len(probes), 4)
+        for first, second in zip(probes[::2], probes[1::2]):
+            self.assertEqual(first.case.seed, second.case.seed)
+            self.assertEqual((first.case.family, second.case.family), ("overlap", "fixed_cohort"))
+        probes.extend(randomized("nonwf", 10000, 7301, i) for i in range(2))
+        self.assertFalse(any(t.name in full for t in probes))
+        with (RESULTS / "nonwf.csv").open() as source:
+            keys = {row["stock_archive_key"] for row in csv.DictReader(source)}
+        self.assertEqual({reference_key(t, r) for t in probes for r in t.recordings}, keys)
+        self.assertEqual(len(keys), 12)
+
     def test_cli_plans(self):
         def preview(*args):
             with contextlib.redirect_stdout(io.StringIO()) as text:
@@ -79,9 +100,15 @@ class Plans(unittest.TestCase):
         self.assertIn("split-n1000-s7301-i13-t140 split on fast", preview("--fast"))
         self.assertIn("'same_settings': 24", preview("--fast", "--record", "both"))
         self.assertIn("'same_settings': 32", preview("--mode", "fast"))
+        self.assertIn("'same_settings': 24", preview("--suite", "demes"))
+        self.assertIn("'same_settings': 16", preview("--suite", "nonwf"))
+        self.assertIn("five-n10000-s7301-i0-t140 hub off,on fast,audit", preview("--suite", "full"))
+        self.assertIn("four-n1000-s7301-i0-t87", preview("--scenario", "four", "--cases", "1", "--steps", "87"))
         self.assertIn("'same_settings': 1", preview("--fast", "--only", next(suite("fast")).name))
         with contextlib.redirect_stderr(io.StringIO()):
             for options in (("--suite", "full", "--cases", "2"), ("--fast", "--population", "10"),
+                            ("--scenario", "five", "--steps", "86"), ("--scenario", "nonwf", "--steps", "86"),
+                            ("--scenario", "mixed", "--steps", "98"), ("--scenario", "split", "--steps", "87"),
                             ("--fast", "--only", "unknown"), ("--fast", "--suite", "standard")):
                 with self.assertRaises(SystemExit) as error:
                     preview(*options)
@@ -160,10 +187,12 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(self.result(change, True), result)
 
     def test_unexpected_fallback_and_incomplete_audits(self):
-        for history in ("two", "mixed"):
+        for history, expected in (("two", 280), ("mixed", 183), ("three", 420), ("four", 488), ("five", 700)):
             trial = randomized(history, 1000, 7301, 0)
-            bad = dict(steps=0, verified=0, ordinary_gpu_fitness=0)
-            self.assertTrue(runner.coverage(trial, "audit", False, bad, ""))
+            counts = dict(steps=0, verified=0, ordinary_gpu_fitness=expected)
+            self.assertFalse(runner.coverage(trial, "audit", False, counts, ""))
+            counts["ordinary_gpu_fitness"] -= 1
+            self.assertTrue(runner.coverage(trial, "audit", False, counts, ""))
         split = randomized("split", 1000, 7301, 0)
         counts = dict(steps=75, entries=2, verified=75, ordinary_gpu_fitness=127)
         report = "WF_LOOP 22 1\n" * 4 + "WF_LOOP 75 2\n"
@@ -171,6 +200,42 @@ class Comparison(unittest.TestCase):
         self.assertTrue(runner.coverage(split, "audit", False, counts, report.replace("22", "23")))
         counts["verified"] = 74
         self.assertTrue(runner.coverage(split, "audit", False, counts, report))
+
+    def test_deme_observations(self):
+        trial = randomized("four", 1000, 7301, 0)
+        lines = []
+        for tick in (24, 50, 86, 141):
+            lines.append(f"SNAP {tick}")
+            for deme in range(1, 5):
+                size = 500 if tick == 86 and deme >= 3 else 1000
+                lines.append(f"DEME {deme} {size} {deme}")
+        output = "\n".join(lines)
+        self.assertEqual(runner.observations(trial, output)["migrants_p4"], 16)
+        with self.assertRaisesRegex(ValueError, "Expected deme sizes"):
+            runner.observations(trial, output.replace("DEME 3 500", "DEME 3 1000"))
+        with self.assertRaisesRegex(ValueError, "Missing deme"):
+            runner.observations(trial, output.replace("SNAP 50", ""))
+
+    def test_nonwf_reports_ordinary_batches_without_a_wf_loop(self):
+        trial = randomized("nonwf", 1000, 7301, 1)
+        stderr = ("GPU 1 tick 1 entries 500 runs 1\nFITNESS_DECLINED 2 high_water 10 runs 1 direct 0\n"
+                  "TREE_TIME sort 0.001\nWF_SIMPLIFY 0 1\n")
+        values = runner.counters(stderr, nonwf=True)
+        self.assertEqual(values["first_declined_tick"], 2)
+        self.assertEqual(values["gpu_edge_sorts"], 1)
+        self.assertNotIn("ordinary_gpu_fitness", values)
+        self.assertFalse(runner.coverage(trial, "audit", True, values, stderr))
+        self.assertTrue(runner.coverage(trial, "audit", False, runner.counters("", nonwf=True), ""))
+        with self.assertRaises(ValueError):
+            runner.counters(stderr)  # A WF model still requires its report.
+        lines = [f"CANDIDATES {tick} 1000" for tick in range(1, 141)]
+        lines.extend(f"SURVIVORS {tick} 510 231 8" for tick in (24, 50, 86, 140))
+        output = "\n".join(lines)
+        self.assertEqual(runner.observations(trial, output)["matching_size_ticks"], 140)
+        with self.assertRaisesRegex(ValueError, "cohort changed"):
+            runner.observations(trial, output.replace("CANDIDATES 2 1000", "CANDIDATES 2 950"))
+        with self.assertRaisesRegex(ValueError, "newborn"):
+            runner.observations(trial, output.replace("510 231 8", "510 510 0"))
 
 
 class Archive(unittest.TestCase):

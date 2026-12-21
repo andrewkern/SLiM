@@ -1,0 +1,69 @@
+// Parents can survive and reproduce again. By default N is the target
+// number of survivors. FIXED_COHORT=T fixes the pre-selection size instead.
+initialize() {
+    if (!exists("N")) defineConstant("N", 1000);
+    if (!exists("RECORD")) defineConstant("RECORD", F);
+    if (!exists("FINAL_TICK")) defineConstant("FINAL_TICK", 140);
+    if (!exists("FIXED_COHORT")) defineConstant("FIXED_COHORT", F);
+    if (!exists("MU")) defineConstant("MU", 2e-8);
+    if (!exists("RR")) defineConstant("RR", 1e-8);
+    if (!exists("INTERVAL")) defineConstant("INTERVAL", 17);
+    initializeSLiMModelType("nonWF");
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    if (RECORD) initializeTreeSeq(simplificationInterval=INTERVAL);
+    initializeMutationRate(MU);
+    initializeRecombinationRate(RR);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeMutationType("m2", 0.35, "g", -0.02, 0.25);
+    initializeMutationType("m3", 0.2, "f", 0.08);
+    initializeGenomicElementType("g1", c(m1, m2, m3), c(0.7, 0.29, 0.01));
+    initializeGenomicElement(g1, 0, 999999);
+}
+
+function (void) inspectSurvivors(void) {
+    ages = p1.individuals.age;
+    catn("SURVIVORS " + community.tick + " " + size(ages) + " " + sum(ages == 0) + " " + max(ages));
+    sim.outputFull();
+    catn(ages);
+    catn(sim.mutations.id);
+    catn(sim.mutationCounts(NULL));
+    if (size(sim.mutations))
+        catn(format("%.17g", sim.mutations.effectSizeForTrait()));
+    catn(sim.substitutions.id);
+    catn(sim.substitutions.fixationTick);
+    catn(format("%.17g", p1.cachedFitness(NULL)));
+}
+
+reproduction() {
+    if (FIXED_COHORT) {
+        // Refill the cohort once per tick, preserving surviving parents.
+        births = N - subpop.individualCount;
+        for (j in seqLen(births))
+            subpop.addCrossed(subpop.sampleIndividuals(1), subpop.sampleIndividuals(1));
+        self.active = 0;
+    } else
+        subpop.addCrossed(individual, subpop.sampleIndividuals(1));
+}
+
+1 early() {
+    sim.addSubpop("p1", N);
+    // Exercise the fixed-size fitness batch before population size fluctuates.
+    p1.haplosomes[seq(0, 2*N-2, by=4)].addNewMutation(m2, -0.04, 500000);
+}
+early() {
+    if (p1.individualCount == 0) stop("Population went extinct.");
+    catn("CANDIDATES " + community.tick + " " + p1.individualCount);
+    p1.fitnessScaling = FIXED_COHORT ? 0.5 else N / p1.individualCount;
+}
+
+24 late() { inspectSurvivors(); }
+50 late() { inspectSurvivors(); }
+86 late() { inspectSurvivors(); }
+FINAL_TICK late() {
+    inspectSurvivors();
+    catn(format("%.17g", runif(64)));
+    catn(rdunif(32, max=1000003));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    catn("COMPLETE");
+    sim.simulationFinished();
+}

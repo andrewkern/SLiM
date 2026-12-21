@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare CUDA Wright–Fisher simulations with an independent serial SLiM."""
+"""Compare the CUDA WF build with serial SLiM, including an optional nonWF probe."""
 import argparse
 from collections import Counter
 import csv
@@ -16,6 +16,7 @@ import time
 import stock_cache
 import wf_loop
 import wf_suites
+from wf_fuzz_models import MULTI_DEMES
 
 try:
     import _tskit
@@ -50,28 +51,84 @@ def first_difference(a, b):
             f"stock {a[start:offset+45]!r} GPU {b[start:offset+45]!r}")
 
 
-def counters(stderr):
-    stats = wf_loop.report(stderr)
+def counters(stderr, *, nonwf=False):
     counts = re.findall(r"^WF_SIMPLIFY (\d+) (\d+)$", stderr, re.M)
     records = re.findall(r"^WF_RECORDS (\d+) ", stderr, re.M)
+    trees = dict(resident_simplified=int(records[-1]) if records else 0,
+                 gpu_simplified=int(counts[-1][0]) if counts else 0,
+                 simplified=int(counts[-1][1]) if counts else 0)
+    if nonwf:
+        # Only WF ticks emit WF_LOOP. The ordinary hook logs its first batch
+        # and then every hundredth, so it cannot provide a total here.
+        first = re.search(r"^GPU 1 tick (\d+) entries ", stderr, re.M)
+        declined = re.search(r"^FITNESS_DECLINED (\d+) ", stderr, re.M)
+        return dict(first_gpu_fitness_tick=int(first[1]) if first else None,
+                    first_declined_tick=int(declined[1]) if declined else None,
+                    gpu_edge_sorts=len(re.findall(r"^TREE_TIME sort ", stderr, re.M)), **trees)
+    stats = wf_loop.report(stderr)
     return dict(steps=stats.resident_steps, verified=stats.verified_generations,
                 ordinary_gpu_fitness=stats.seed_fitness_batches,
                 entries=stats.entries_to_loop, longest=stats.longest_residency,
                 graph=stats.longest_graph, fixed=stats.fixations, serial=stats.serial_alias,
-                resident_simplified=int(records[-1]) if records else 0,
-                gpu_simplified=int(counts[-1][0]) if counts else 0,
-                simplified=int(counts[-1][1]) if counts else 0)
+                **trees)
+
+
+def observations(trial, stdout):
+    """Validate the demographic events independently of matching stdout."""
+    ticks = [24, 50, 86, trial.case.ticks if trial.scenario == "nonwf" else trial.case.ticks + 1]
+    if trial.scenario == "nonwf":
+        candidates = re.findall(r"^CANDIDATES (\d+) (\d+)$", stdout, re.M)
+        if [int(t) for t, size in candidates] != list(range(1, trial.case.ticks + 1)):
+            raise ValueError("Missing pre-selection population counts")
+        samples = [tuple(map(int, row)) for row in
+                   re.findall(r"^SURVIVORS (\d+) (\d+) (\d+) (\d+)$", stdout, re.M)]
+        if [s[0] for s in samples] != ticks:
+            raise ValueError("Missing survivor observations")
+        if not any(0 < young < total and age > 0 for _, total, young, age in samples):
+            raise ValueError("No simultaneous newborn and older survivors")
+        matching = sum(int(size) == trial.n for t, size in candidates)
+        if trial.case.family == "fixed_cohort" and matching != trial.case.ticks:
+            raise ValueError("The fixed pre-selection cohort changed size")
+        return dict(matching_size_ticks=matching,
+                    min_survivors=min(s[1] for s in samples), max_survivors=max(s[1] for s in samples),
+                    oldest_age=max(s[3] for s in samples))
+    if trial.scenario not in MULTI_DEMES:
+        return {}
+    count = MULTI_DEMES[trial.scenario]
+    parts = re.split(r"^SNAP (\d+)$", stdout, flags=re.M)
+    if list(map(int, parts[1::2])) != ticks:
+        raise ValueError("Missing deme observations")
+    totals = Counter()
+    for tick, part in zip(ticks, parts[2::2]):
+        rows = [tuple(map(int, row)) for row in re.findall(r"^DEME (\d+) (\d+) (\d+)$", part, re.M)]
+        sizes = [trial.n] * count
+        if count == 4 and tick == 86:
+            sizes[2:] = [trial.n // 2 if trial.n > 1 else 2] * 2
+        if [(p, size) for p, size, migrants in rows] != list(enumerate(sizes, 1)):
+            raise ValueError(f"Expected deme sizes {sizes} at tick {tick}, got {rows}")
+        for p, size, migrants in rows:
+            totals[f"migrants_p{p}"] += migrants
+            if count == 5 and tick == 86 and p == 2:
+                totals["pulse_migrants_p2"] = migrants
+    return totals
 
 
 def coverage(trial, mode, record, result, stderr):
     case = trial.case
+    if trial.scenario == "nonwf":
+        if result["first_gpu_fitness_tick"] != 1:
+            return "Missing initial CUDA fitness batch at the target size"
+        if record and not result["simplified"]:
+            return "Missing tree simplification diagnostics"
+        return ""
     steps = result["steps"]
     if result["verified"] != (steps if mode == "audit" else 0):
         return "Incomplete resident audit"
-    if case.family in ("two", "mixed"):
-        # Two demes preclude residency. Only demes matching the fixed N
-        # use CUDA for fitness. In mixed, one is a different size on 2..98.
-        expected = 2 * case.ticks - (97 if case.family == "mixed" else 0)
+    if trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES:
+        # Only demes matching the fixed N use CUDA fitness. Mixed resizes
+        # one on 2..98 and the four-deme bottleneck resizes two on 50..85.
+        missed = {"mixed": 97, "four": 2 * 36}.get(trial.scenario, 0)
+        expected = MULTI_DEMES.get(trial.scenario, 2) * case.ticks - missed
         if steps or result["ordinary_gpu_fitness"] != expected:
             return f"Expected {expected} CUDA fitness batches and no resident steps"
     elif case.family == "split":
@@ -102,7 +159,10 @@ def invoke(args, gpu, trial, record, mode, path):
     audit = mode == "audit"
     env = ({k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")} if stock
            else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth))
-    if audit and case.family in ("two", "mixed"):
+    if not stock and trial.scenario == "nonwf":
+        env["SLIM_GPU_TREE_TIMING"] = "1"
+        env["SLIM_GPU_TRACE_FALLBACK"] = "1"
+    if audit and (trial.scenario in ("two", "mixed", "nonwf") or trial.scenario in MULTI_DEMES):
         # Compare every ordinary GPU phenotype to SLiM's CPU implementation.
         env["SLIM_GPU_VERIFY"] = "1"
     cmd = ["taskset", "-c", str(args.cpu), args.stock if stock else gpu, *trial.arguments(record)]
@@ -176,6 +236,13 @@ def compare(args, gpu, trial, record, directory):
         save_failure(directory, args.out, trial, {"stock": ref}, row, ref.stderr[-600:])
         yield row
         return
+    try:
+        row.update(observations(trial, ref.stdout))
+    except ValueError as exc:
+        row["result"] = "stock_coverage"
+        save_failure(directory, args.out, trial, {"stock": ref}, row, str(exc))
+        yield row
+        return
     if record:
         try:
             expected = tables(directory / "stock/final.trees")
@@ -194,7 +261,7 @@ def compare(args, gpu, trial, record, directory):
             failed = "gpu_" + failed
         else:
             try:
-                result.update(counters(run.stderr))
+                result.update(counters(run.stderr, nonwf=trial.scenario == "nonwf"))
             except (TypeError, ValueError) as exc:
                 failed, detail = "missing_report", str(exc)
             if ref.stdout != run.stdout:
@@ -244,8 +311,9 @@ def select_trials(parser, args):
         parser.error("The resident generator chooses a duration for each model")
     if args.steps is None:
         args.steps = 140
-    elif args.steps < 99:
-        parser.error("Two-population models need at least 99 ticks to complete the demographic events")
+    minimum = {"mixed": 99, "split": 88}.get(args.scenario, 87)
+    if args.steps < minimum:
+        parser.error(f"Use at least {minimum} ticks to finish the {args.scenario} observations")
     args.seed = 7301 if args.seed is None else args.seed
     args.start = 0 if args.start is None else args.start
     args.cases = 16 if args.cases is None else args.cases
@@ -262,7 +330,8 @@ def main(argv=None):
     parser.add_argument("gpu", type=Path, nargs="?", help="directory with <N>/slim_gpu builds or one executable")
     parser.add_argument("out", type=Path, nargs="?", help="new directory for results and failure artifacts")
     preset = parser.add_mutually_exclusive_group()
-    preset.add_argument("--suite", choices=wf_suites.SUITES, help="replay a fixed comparison plan")
+    preset.add_argument("--suite", choices=wf_suites.SUITES,
+                        help="demes tests three to five populations, full covers WF, nonwf probes overlapping generations")
     preset.add_argument("--fast", dest="suite", action="store_const", const="fast",
                         help="12 diverse short comparisons at N=1000, equivalent to --suite fast")
     preview = parser.add_mutually_exclusive_group()
@@ -280,9 +349,9 @@ def main(argv=None):
     custom.add_argument("--seed", type=int, help="generator seed (default 7301)")
     custom.add_argument("--start", type=int, help="first case index (default 0)")
     custom.add_argument("--cases", type=int, help="case count per population (default 16)")
-    custom.add_argument("--scenario", choices=("resident", *wf_suites.HISTORIES),
-                        help="one deme (default), equal or changing deme sizes, or split and rejoin")
-    custom.add_argument("--steps", type=int, help="duration of two-population models in ticks (default 140)")
+    custom.add_argument("--scenario", choices=("resident", *wf_suites.HISTORIES, *MULTI_DEMES, "nonwf"),
+                        help="single deme (default), migrating demes, or nonWF overlapping generations")
+    custom.add_argument("--steps", type=int, help="duration of demographic models in ticks (default 140)")
     stock_cache.add_options(parser, incremental=True)
     args = parser.parse_args(argv)
     trials = select_trials(parser, args)
@@ -352,6 +421,11 @@ def main(argv=None):
     fields = ("case_id master scenario N case family seed record depth ticks mode result stock_padding "
               "steps verified entries longest graph fixed serial resident_simplified gpu_simplified "
               "simplified stdout_sha256 ordinary_gpu_fitness").split()
+    if any(t.scenario in MULTI_DEMES for t in trials):
+        fields.extend("migrants_p1 migrants_p2 migrants_p3 migrants_p4 migrants_p5 pulse_migrants_p2".split())
+    if any(t.scenario == "nonwf" for t in trials):
+        fields.extend(("matching_size_ticks min_survivors max_survivors oldest_age "
+                       "first_gpu_fitness_tick first_declined_tick gpu_edge_sorts").split())
     counts = Counter()
     passed = Counter()
     with (args.out / "results.csv").open("w", newline="") as out:
