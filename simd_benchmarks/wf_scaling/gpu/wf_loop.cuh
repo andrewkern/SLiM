@@ -34,9 +34,9 @@ struct Arena {
 
 template<class T> struct Transfer {
     T *host = nullptr, *device = nullptr;
-    int capacity = 0;
+    size_t capacity = 0;
     ~Transfer() { cudaFree(device); cudaFreeHost(host); }
-    void reserve(int size) {
+    void reserve(size_t size) {
         if (size<=capacity) return;
         cudaFree(device);
         cudaFreeHost(host);
@@ -44,13 +44,7 @@ template<class T> struct Transfer {
         check(cudaMalloc(&device,capacity*sizeof(T)));
         check(cudaMallocHost(&host,capacity*sizeof(T)));
     }
-    void send(const T *data, int size) {
-        if (!size) return;
-        reserve(size);
-        std::memcpy(host,data,size*sizeof(T));
-        check(cudaMemcpyAsync(device,host,size*sizeof(T),cudaMemcpyHostToDevice));
-    }
-    void receive(int size) {
+    void receive(size_t size) {
         if (size) check(cudaMemcpyAsync(host,device,size*sizeof(T),cudaMemcpyDeviceToHost));
     }
 };
@@ -96,14 +90,16 @@ struct Storage {
     wf_alias::Table *table;
     wf_alias::Work *work;
     struct Command {
-        Transfer<WFSpan> spans;
-        Transfer<WFEdit> edits;
-        Transfer<int> cuts;
-        Transfer<WFNew> added;
-        Transfer<WFStack> stacks;
+        Transfer<unsigned char> input, output;
         Transfer<WFProof> proof;
-        Transfer<uint32_t> removed;
-        int replies = 0;
+        size_t stackBytes, replies;
+        template<class T> T *stage(size_t &offset,const T *src,int count) {
+            if (!count) return nullptr;
+            auto *target = reinterpret_cast<T *>(input.device+offset);
+            std::memcpy(input.host+offset,src,count*sizeof(T));
+            offset += count*sizeof(T);
+            return target;
+        }
     } queue[wfDepth];
     Transfer<int> counts, fates;
     Transfer<Step> descriptors;
@@ -387,14 +383,23 @@ void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *span
     s.high = entries;
     s.reserved = s.required(editCount,newCount);
     s.maxLength = (cutCount ? 2 : 1)*s.maxLength+maxNew;
-    q.edits.send(edits,editCount);
-    q.cuts.send(cuts,cutCount);
-    q.added.send(added,newCount);
-    q.replies = states ? newCount : 0;
-    q.stacks.reserve(q.replies);
-    if (!timeline.powers) q.spans.send(spans,spanCount);
-    else spanCount = (n+31)/32;
-    q.removed.reserve((entries+31)/32);
+    // Keep one pinned request and one reply per slot. Put the aligned
+    // spans first. All remaining records consist of 32-bit fields.
+    static_assert(alignof(WFNew)==4 && alignof(WFEdit)==4 && alignof(WFStack)==4,"event alignment");
+    q.input.reserve(spanCount*sizeof(WFSpan)+editCount*sizeof(WFEdit)+
+                    newCount*sizeof(WFNew)+cutCount*sizeof(int));
+    size_t sent = 0;
+    auto *sourceSpans = q.stage(sent,spans,spanCount);
+    auto *changes = q.stage(sent,edits,editCount);
+    auto *events = q.stage(sent,added,newCount);
+    auto *breaks = q.stage(sent,cuts,cutCount);
+    if (sent) check(cudaMemcpyAsync(q.input.device,q.input.host,sent,cudaMemcpyHostToDevice));
+    if (timeline.powers) spanCount = (n+31)/32;
+    q.stackBytes = states ? newCount*sizeof(WFStack) : 0;
+    q.replies = q.stackBytes+((entries+31)/32)*sizeof(uint32_t);
+    q.output.reserve(std::max(size_t(1),q.replies));
+    auto *stacks = q.stackBytes ? reinterpret_cast<WFStack *>(q.output.device) : nullptr;
+    auto *removed = reinterpret_cast<uint32_t *>(q.output.device+q.stackBytes);
     HaploIndex *sources = buffers().device->slots;
     int *windowCuts = nullptr;
     if (generation>=0) {
@@ -404,10 +409,10 @@ void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *span
         windowCuts = w.d.cut+generation*haplosomes;
     }
     if (audit) q.proof.reserve(1);
-    s.descriptors.host[slot] = {s.arena,s.entries,q.spans.device,q.added.device,q.edits.device,q.cuts.device,
-        spanCount,newCount,editCount,entries,slot+1,states ? q.stacks.device : nullptr,
+    s.descriptors.host[slot] = {s.arena,s.entries,sourceSpans,events,changes,breaks,
+        spanCount,newCount,editCount,entries,slot+1,stacks,
         s.current,s.next,sources,windowCuts,s.counts.device+extraCounters,s.fates.device,audit ? q.proof.device : nullptr,
-        s.registry,q.removed.device,0,entries<=stripeLimit && s.totals.host->longest>=64,timeline,s.shifts};
+        s.registry,removed,0,entries<=stripeLimit && s.totals.host->longest>=64,timeline,s.shifts};
     std::swap(s.current,s.next);
     if (slot+1-s.dispatched==graphDepth()) dispatch(s,slot+1);
 }
@@ -416,8 +421,7 @@ const int *wfFinish(int length,WFTotals &status) {
     auto &s = wf_loop::storage();
     wf_loop::dispatch(s,length);
     for (int i=0;i<length;++i) {
-        s.queue[i].stacks.receive(s.queue[i].replies);
-        s.queue[i].removed.receive((s.descriptors.host[i].high+31)/32);
+        s.queue[i].output.receive(s.queue[i].replies);
         if (s.descriptors.host[i].proof) s.queue[i].proof.receive(1);
     }
     s.totals.receive(1);
@@ -431,7 +435,10 @@ const int *wfFinish(int length,WFTotals &status) {
     return s.fates.host;
 }
 
-const uint32_t *wfRemoved(int slot) { return wf_loop::storage().queue[slot].removed.host; }
+const uint32_t *wfRemoved(int slot) {
+    auto &q = wf_loop::storage().queue[slot];
+    return reinterpret_cast<uint32_t *>(q.output.host+q.stackBytes);
+}
 bool wfCheckRegistry(const int *registry,int size) {
     auto &s = wf_loop::storage();
     int actual;
@@ -442,7 +449,9 @@ bool wfCheckRegistry(const int *registry,int size) {
     return !std::memcmp(s.counts.host,registry,size*sizeof(int));
 }
 
-const WFStack *wfStacks(int slot) { return wf_loop::storage().queue[slot].stacks.host; }
+const WFStack *wfStacks(int slot) {
+    return reinterpret_cast<WFStack *>(wf_loop::storage().queue[slot].output.host);
+}
 
 void wfReadIDs(int offset,int count,int *ids) {
     if (count) check(cudaMemcpy(ids,wf_loop::storage().arena.raw+offset,count*sizeof(int),cudaMemcpyDeviceToHost));
