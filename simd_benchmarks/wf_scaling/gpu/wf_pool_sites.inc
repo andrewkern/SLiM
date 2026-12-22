@@ -21,7 +21,7 @@ for (const auto &row : cache.pending) {
     auto &event = cache.entries[row.id];
     if (liveOnly && event.state!=WFPool::Live) continue;
     pos[rows] = event.position;
-    times[rows] = win.rows[(row.node-win.first)/TreeWindow::n].time;
+    times[rows] = win.rows[(row.node-win.first)/wfHaplosomes()].time;
     sites[rows] = dest.sites.num_rows+rows;
     nodes[rows] = row.node;
     alleles[used++] = event.key;

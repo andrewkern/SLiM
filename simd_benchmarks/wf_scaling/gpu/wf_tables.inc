@@ -1,7 +1,7 @@
 // This path handles the precise WF flags used by SLiM's single-chromosome
 // simplifier. Leave all columns untouched until the device result fits.
 auto tryWF = [&]() -> bool {
-    constexpr unsigned rowLimit = Batch::maxN > 10000 ? (1u << 24) : (1u << 22);
+    constexpr unsigned rowLimit = 1u << 24;
     if (!std::getenv("SLIM_GPU_SIMPLIFY") || model_type_ != SLiMModelType::kModelTypeWF ||
         chromosomes_.size() != 1 || edges.metadata_length || edges.num_rows < 1 ||
         nodes.num_rows > rowLimit || edges.num_rows > rowLimit ||

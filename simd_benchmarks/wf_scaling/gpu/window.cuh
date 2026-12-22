@@ -1,7 +1,7 @@
 #include <cub/device/device_scan.cuh>
 namespace {
-constexpr int width = 2*Batch::maxN;
 struct WindowDevice {
+    int width;
     HaploIndex *src;
     int *cut, *target, *index, *mut;
     WindowLink *out;
@@ -18,8 +18,12 @@ struct WindowStorage {
         cudaFree(d.patch); cudaFree(d.out); cudaFree(scratch);
     }
     ~WindowStorage() { release(); cudaFree(d.mut); }
-    void reserve() {
-        if (capacity) return;
+    void reserve(int width) {
+        d.width = width;
+        if (capacity>=windowGenerations*width) return;
+        release();
+        scratch = nullptr;
+        bytes = 0;
         capacity = windowGenerations*width;
         check(cudaMalloc(&d.src,capacity*sizeof(HaploIndex)));
         check(cudaMalloc(&d.cut,capacity*sizeof(int)));
@@ -38,7 +42,7 @@ WindowStorage &windowStorage() { static WindowStorage s; return s; }
 // whole-chromosome unary links are bypassed.
 __global__ void windowInit(WindowDevice d,int n,bool prune) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
-    if (i<n) d.target[i] = (!prune || i>=n-width || d.cut[i]!=-1) ? i : -1;
+    if (i<n) d.target[i] = (!prune || i>=n-d.width || d.cut[i]!=-1) ? i : -1;
 }
 __global__ void windowMut(WindowDevice d,int count,int first,bool map) {
     int j = blockIdx.x*blockDim.x+threadIdx.x;
@@ -49,10 +53,10 @@ __global__ void windowMut(WindowDevice d,int count,int first,bool map) {
 }
 __global__ void windowBack(WindowDevice d,int start) {
     int j = blockIdx.x*blockDim.x+threadIdx.x;
-    if (j>=width) return;
+    if (j>=d.width) return;
     int i = start+j, child = d.target[i];
     if (child<0) return;
-    int p = start-width+d.src[i];
+    int p = start-d.width+d.src[i];
     if (d.cut[i]!=-1) {
         atomicExch(d.target+p,p);
         atomicExch(d.target+(p^1),p^1);
@@ -69,7 +73,7 @@ __global__ void windowGather(WindowDevice d,int n,int first) {
     if (i>=n || d.target[i]!=i) return;
     int j=i, p;
     while (true) {
-        p = (j/width-1)*width+d.src[j];
+        p = (j/d.width-1)*d.width+d.src[j];
         if (p<0 || d.target[p]==p) break;
         j=p;
     }
@@ -85,12 +89,12 @@ __global__ void applyWindowCuts(int *dest, const WindowCut *cuts, int count) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i<count) dest[cuts[i].child] = cuts[i].position;
 }
-void storeWindow(int generation,const WindowCut *cuts,int count) {
+void storeWindow(int width,int generation,const WindowCut *cuts,int count) {
     auto &s=windowStorage();
-    s.reserve();
+    s.reserve(width);
     int *dest = s.d.cut+generation*width;
     if (count) check(cudaMemcpy(s.d.patch,cuts,count*sizeof(WindowCut),cudaMemcpyHostToDevice));
-    check(cudaMemcpyAsync(s.d.src+generation*width,buffers().device->slots,
+    check(cudaMemcpyAsync(s.d.src+generation*width,buffers().device.slots,
                           width*sizeof(HaploIndex),cudaMemcpyDeviceToDevice));
     check(cudaMemsetAsync(dest,0xff,width*sizeof(int)));
     if (count) {
@@ -106,6 +110,7 @@ const WindowLink *compactWindow(int generations,bool simplify,int first,int *mut
         check(cudaMalloc(&s.d.mut,s.mutCapacity*sizeof(int)));
     }
     auto d=s.d;
+    int width=d.width;
     int n=generations*width, blocks=(n+255)/256;
     windowInit<<<blocks,256>>>(d,n,simplify);
     if (count) {

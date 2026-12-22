@@ -163,9 +163,9 @@ against stock with its default mutation-run padding.
 
 ## Reproduce
 
-Follow the [build instructions](../../gpu/WF_LOOP.md) with a separate
-output directory per N. Each command uses the binary for its stated
-population. These examples assume the local stock archive. On another
+Follow the [build instructions](../../gpu/WF_LOOP.md) once. The current
+executable accepts every N at runtime. These examples assume the local
+stock archive. On another
 machine, supply a matching serial stock build and use `--save-stock`
 with a fresh directory on the first run of each new model. Keep
 `--reuse-stock` on subsequent runs. Choose CPU and CUDA device IDs
@@ -184,14 +184,14 @@ python3 "$g/end_to_end.py" "$a/slim" "$work/wf/slim_gpu" "$work/audit.csv" \
     --population 100000 --cpu 54 --check-loop --check-trees --require-records \
     --require-full-fitness --require-resident-edges --require-radix-sites \
     --seeds 41 42 --reuse-stock "$a/runs"
-python3 "$g/check_wf_models.py" "$a/slim" "$work/small/slim_gpu" "$work/models.csv" \
+python3 "$g/check_wf_models.py" "$a/slim" "$work/wf/slim_gpu" "$work/models.csv" \
     --population 1000 --cpu 54 --seed 619 --reuse-stock "$a/runs"
 ```
 
 The 100-diploid models used seed 631. For the previous GPU control,
 run the same end-to-end timing command with the ae0729b6 executable,
 using `--window` in place of `--resident-loop --require-records`.
-The [snapshot tools](../../gpu/FAST.md) use 10,000-diploid executables.
+The [snapshot tools](../../gpu/FAST.md) use 10,000-diploid snapshots.
 With the current one at `$current` and ae0729b6 at `$previous`, run
 the following. Add `--late` to the replay to select the 80k snapshots.
 
@@ -210,7 +210,7 @@ the CMake build's bundled GSL include paths and static library.
 
 ```bash
 read -ra includes <<<"$(sed -n 's/^CXX_INCLUDES = //p' "$work/base/CMakeFiles/slim.dir/flags.make")"
-nvcc -O3 -arch=sm_80 -std=c++14 "${includes[@]}" -DSLIM_GPU_POPULATION=100000 \
+nvcc -O3 -arch=sm_80 -std=c++14 "${includes[@]}" \
     "$g/check_wf_alias.cu" "$work/base/libgsl.a" -o "$work/check_alias"
-"$work/check_alias"
+"$work/check_alias" --population 100000
 ```

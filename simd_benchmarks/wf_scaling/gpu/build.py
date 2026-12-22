@@ -13,10 +13,12 @@ parser.add_argument("--nvcc", default="nvcc")
 parser.add_argument("--arch", default="sm_80")
 parser.add_argument("--profile", action="store_true", help="record WF stage times and CUDA kernel events")
 parser.add_argument("--gametes", action="store_true", help="also count mutation and breakpoint draws during profiling")
-parser.add_argument("--population", type=int, default=10000, help="fixed diploid count for this GPU benchmark binary")
+# Legacy benchmark commands may still pass this option. It does not
+# specialize the executable or select a capacity.
+parser.add_argument("--population", type=int, help=argparse.SUPPRESS)
 args = parser.parse_args()
-if not 1 <= args.population <= 100000:
-    parser.error("--population must be between 1 and 100000")
+if args.population is not None:
+    print("Population size is determined at runtime. Ignoring --population.")
 if args.gametes and not args.profile:
     parser.error("--gametes requires --profile")
 build, out = args.build.resolve(), args.out.resolve()
@@ -27,6 +29,12 @@ link = shlex.split((build / "CMakeFiles/slim.dir/link.txt").read_text())
 if "-fopenmp" in flags:
     parser.error("GPU benchmarks require a serial build")
 src = (root / "core/individual.cpp").read_text()
+# Tree recording writes all three coordinates even for nonspatial WF.
+# Stock only initializes them under leak checking. Growing a population
+# can reuse pages from the CUDA audit, leaving old data in unused axes.
+# Initialize once at construction, preserving later scripted assignments.
+pos = src.index("\n{", src.index("Individual::Individual("))
+src = src[:pos] + ", spatial_x_(0.0), spatial_y_(0.0), spatial_z_(0.0)" + src[pos:]
 start = src.index("void Individual_Class::DemandPhenotype_SUBPOP(")
 pos = src.index("\n", src.index("{", src.index("case ChromosomeType::kZ_ZSexChromosome:", start)))
 src = '#include "batch.h"\n#include <cstring>\n#include <chrono>\n' + src[:pos] + '\n#include "hook.inc"' + src[pos:]
@@ -34,7 +42,7 @@ src = '#include "batch.h"\n#include <cstring>\n#include <chrono>\n' + src[:pos] 
 pos = src.index("for (int trait_indices_index", src.index("recalc_decisions.resize(", start))
 src = src[:pos] + "const bool directBatch = flatGeneration().direct;\n    if (!directBatch) " + src[pos:]
 (out / "individual.cpp").write_text(src)
-defines = [f"-DSLIM_GPU_POPULATION={args.population}"]
+defines = []
 if args.profile:
     defines.append("-DSLIM_GPU_TIMING")
 subprocess.run([args.nvcc, *defines, "-O3", "-arch="+args.arch, "-std=c++14", "-lib", here / "batch.cu",
@@ -94,7 +102,7 @@ if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
     src = src[:pos] + "gpuTotal = totalFitness;\n            " + src[pos:]
     pos = src.index("if (lookup_parent_)", start)
     src = src[:pos] + """
-        if (flatGeneration().fitness && lookup_parent_ && lookup_parent_->K == Batch::maxN &&
+        if (flatGeneration().fitness && lookup_parent_ && lookup_parent_->K == size_t(wfN()) &&
             parentState().table == lookup_parent_ && std::getenv("SLIM_GPU_PACKED")) {
 #ifdef SLIM_GPU_TIMING
             FitnessScope timer_packed(fitnessTimers().lookup);
@@ -196,7 +204,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     pos = src.index("uint64_t old_table_size = 0;", src.index("void Species::CheckAutoSimplification("))
     src = src[:pos] + """generationLoop().drain();
             // Each deferred event accounts for one site and one mutation.
-            uint64_t old_table_size = treeWindow().rows.size()*TreeWindow::n + treeWindow().edgeCount
+            uint64_t old_table_size = treeWindow().rows.size()*wfHaplosomes() + treeWindow().edgeCount
                 + 2*wfPool().pending.size();""" + src[src.index(";",pos)+1:]
     for phase in ("old", "new"):
         for table in ("nodes", "edges"):
@@ -207,7 +215,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     src = src[:pos] + """
     auto &window = treeWindow();
     double nodeTime = window.rows.empty() ? tsinfo0.tables_.nodes.time[haplosomeTSKID]
-        : window.rows.at((haplosomeTSKID-window.first)/TreeWindow::n).time;
+        : window.rows.at((haplosomeTSKID-window.first)/wfHaplosomes()).time;
     if (time < nodeTime)""" + src[src.index(")",pos)+1:]
     pos = src.index("metadata1->haplosome_id_ =", src.index("void Species::SetCurrentNewIndividual("))
     src = src[:pos] + '#include "tree_nodes.inc"\n    ' + src[pos:]
@@ -254,7 +262,8 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
         plan.recorded = plan.patches = 0;
         plan.active = mapEnabled() && plan.tick == community_.Tick()-1 &&
             &source_subpop == &p_subpop && base_child_count == 0 &&
-            migrants_to_generate == Batch::maxN && subpops_.size() == 1;
+            migrants_to_generate == wfN() && source_subpop.parent_subpop_size_ == wfN() &&
+            subpops_.size() == 1;
 #include "parents.inc"
 """ + "{ generationLoop().flush(); treeWindow().flush(); flatGeneration().flush();\n" + src[pos:end] + "} plan.active = false;\n" + src[end:]
     start = src.index("void Population::HaplosomeCrossed(")
@@ -309,7 +318,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     src = src[:pos] + """
     if (generationLoop().active) {
         auto *chr = species_.Chromosomes()[0];
-        chr->total_haplosome_count_ = chr->tallied_haplosome_count_ = Inheritance::size;
+        chr->total_haplosome_count_ = chr->tallied_haplosome_count_ = wfHaplosomes();
         InvalidateMutationReferencesCache();
         if (generationLoop().pending==wfDepth) generationLoop().drain();
         return;
@@ -331,7 +340,8 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
         // The single-autosome WF replay calls this specialization twice per child.
         static unsigned long long kinds[4] = {};
         ++kinds[(num_mutations > 0) + 2*(num_breakpoints > 0)];
-        if (kinds[0]+kinds[1]+kinds[2]+kinds[3] == 2*Batch::maxN) {
+        if (subpops_.size() == 1 &&
+            kinds[0]+kinds[1]+kinds[2]+kinds[3] == 2ULL*subpops_.begin()->second->child_subpop_size_) {
             std::cerr << "GAMETES " << community_.Tick();
             for (auto &n : kinds) { std::cerr << " " << n; n = 0; }
             std::cerr << std::endl;
@@ -344,7 +354,7 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
         if (auto *runs = flatGeneration().runs) {
             auto &pool = p_chromosome->ChromosomeMutationRunContextForThread(0).in_use_pool_;
 #include "run_counts.inc"
-            p_chromosome->tallied_haplosome_count_ = Inheritance::size;
+            p_chromosome->tallied_haplosome_count_ = wfHaplosomes();
             return;
         }
         """ + src[pos:]

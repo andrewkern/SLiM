@@ -9,12 +9,13 @@ if (recordTrees && ++stamp == 0) {
     ++stamp;
 }
 #include "window_begin.inc"
-static int treeCuts[Inheritance::size];
-static WindowCut sparseCuts[Inheritance::size];
+static std::vector<int> treeCuts;
+static std::vector<WindowCut> sparseCuts;
 int cutCount = 0;
 tsk_size_t edgeStart = 0;
 if (recordTrees) {
-    if (!bufferedTrees) std::fill_n(treeCuts, Inheritance::size, -1);
+    if (bufferedTrees) sparseCuts.resize(wfHaplosomes());
+    else treeCuts.assign(wfHaplosomes(), -1);
     edgeStart = static_cast<tsk_edge_table_t *>(treeRequest().edges)->num_rows;
 }
 const bool batchStates = bufferedTrees && species_.RecordingTreeSequenceMutations() &&

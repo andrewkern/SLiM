@@ -1,4 +1,4 @@
-// A fixed-size diploid generation. Device ranges own the population between
+// A diploid WF cohort between size changes. Device ranges own the population between
 // script boundaries. No SLiM pointers enter the resident representation.
 #pragma once
 constexpr int wfDepth = 10; // Stock sweeps mutation flags every ten ticks.
@@ -28,14 +28,15 @@ struct WFStack {
     int previous, offset, depth;
 };
 struct WFProof {
-    double total, weights[Batch::maxN], thresholds[Batch::maxN];
-    int alias[Batch::maxN];
-    HaploIndex sources[2*Batch::maxN];
+    double total, weight, threshold;
+    int alias, n;
+    HaploIndex sources[2];
 };
+static_assert(sizeof(WFProof)==40, "Unexpected WF audit row padding");
 struct WFTotals {
     int used, longest, serial, invalid, fixed, selectedFixed, launches, longestGraph;
 };
-void wfStart(int map, int used, int longest, int entries, const ParentSeed *powers,
+void wfStart(int n, int map, int used, int longest, int entries, const ParentSeed *powers,
              const int *registry, int registered, const double *initialFitness);
 bool wfFits(int editCount, int newCount, int entries);
 void wfEnqueue(int slot, int generation, bool states, bool audit, const WFSpan *spans, int spanCount,
@@ -91,7 +92,7 @@ struct WFLoop {
     int reference(int id) const {
         if (!fates) return 0; // Only losses are visited when there are no fixations.
         int last = fates[id];
-        return last<0 ? (-last<=retiring ? Inheritance::size : 1) : int(last>=retiring);
+        return last<0 ? (-last<=retiring ? wfHaplosomes() : 1) : int(last>=retiring);
     }
     std::function<void()> retire, restore;
     void drain() {
@@ -127,8 +128,10 @@ inline bool loopRequested() {
 
 // Bitmaps of possible event draws, indexed by PCG draw number. A pair
 // can start at any of four phases after a variable-length stock event.
-constexpr int wfScanTiles = Batch::maxN/16+1;
-constexpr int wfScanWords = wfScanTiles*32;
+// A finite lookahead is refilled in PCG order for arbitrarily long
+// generations. Its power table is independent of the active cohort.
+constexpr int wfScanTiles = 8192;
+inline int wfLookahead(int n) { return n/16 < wfScanTiles ? n/16+1 : wfScanTiles; }
 struct WFJumps {
     ParentSeed local[4096], base[wfScanTiles];
 };
@@ -143,16 +146,16 @@ struct WFSingle {
 struct WFWord {
     uint32_t events, position[2];
 };
-const WFWord *wfEventFlags(ParentSeed start, const WFSingle &model, const WFJumps &jumps);
+const WFWord *wfEventFlags(int tiles,ParentSeed start, const WFSingle &model, const WFJumps &jumps);
 
 // Candidate draws are in PCG order, independent of which ones the stock
 // samplers will actually use. An overflowing page is replayed on the host.
-constexpr int wfPageSize = 1024, wfPages = wfScanTiles*4;
+constexpr int wfPageSize = 1024;
 struct WFCandidate { uint16_t offset, type; unsigned position; };
 struct WFPage {
     static constexpr int capacity = 48;
     int count;
     WFCandidate events[capacity];
 };
-const WFPage *wfEventPages(ParentSeed start, ParentSeed next, const WFSingle &model, const WFJumps &jumps,
+const WFPage *wfEventPages(int pageCount,ParentSeed start, ParentSeed next, const WFSingle &model, const WFJumps &jumps,
                            const WFJumps *&devicePowers);

@@ -7,7 +7,7 @@ auto &plan = inheritance();
 static const bool overlap = std::getenv("SLIM_GPU_OVERLAP") != nullptr;
 if (overlap && view.unitChildren && !view.pending && plan.deviceSources &&
     plan.tick == community_.Tick()-1 && plan.generation == arena.generation &&
-    plan.recorded == Inheritance::size && arenaCapacity()-arena.offset >= Batch::maxEntries) {
+    plan.recorded == wfHaplosomes() && arenaCapacity()-arena.offset >= Batch::maxEntries) {
     auto *batch = getBatch();
     int count;
     const auto *registry = chromosome->MutationRegistry(&count);
@@ -29,7 +29,7 @@ if (overlap && view.unitChildren && !view.pending && plan.deviceSources &&
         batch->fresh[k] = view.runs[j];
         batch->patches[k] = {HaploIndex(j), HaploIndex(freshBit | k)};
     }
-    runBatch(Batch::maxN, 1, entries, 0, arena.offset, plan.patches,
+    runBatch(wfN(), 1, entries, 0, arena.offset, plan.patches,
              community_.Tick() & 1, true, plan.patches, true, true);
     view.pending = true;
 }

@@ -15,8 +15,8 @@ __global__ void recordFates(const Step *op,WFTotals *totals) {
                 op->counts[id-k*stripeLimit] = 0;
             }
         }
-        remove = !count || count==haplosomes;
-        if (count==haplosomes) {
+        remove = !count || count==2*op->n;
+        if (count==2*op->n) {
             // A fixed allele occurs in every run. Make its contribution
             // the identity until the next collection physically drops it.
             op->fates[id] = -op->step;

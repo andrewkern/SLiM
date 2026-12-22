@@ -1,0 +1,14 @@
+control,record,ordinary_gpu_fitness,resident_steps,verified,entries,parent_pairs_checked,result
+stock_path,0,0,0,0,0,0,ok
+fitness,0,97,0,0,0,0,ok
+filtered,0,97,0,0,0,0,ok
+parents,0,97,0,0,0,579843,ok
+auto,0,9,88,88,8,0,ok
+legacy_spans,0,9,88,88,8,0,ok
+stock_path,1,0,0,0,0,0,ok
+fitness,1,97,0,0,0,0,ok
+filtered,1,97,0,0,0,0,ok
+parents,1,97,0,0,0,579843,ok
+auto,1,9,88,88,8,0,ok
+legacy_spans,1,9,88,88,8,0,ok
+host_records,1,9,88,88,8,0,ok

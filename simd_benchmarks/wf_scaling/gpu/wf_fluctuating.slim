@@ -1,0 +1,37 @@
+// Draw a new target each tick, then keep the last size through tick 48.
+// Pass -d RECORD=F or -d RECORD=T. No population size argument is used.
+initialize() {
+    initializeSLiMModelType("WF");
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    if (RECORD) initializeTreeSeq(simplificationInterval=5);
+    initializeMutationRate(1e-8);
+    initializeRecombinationRate(1e-8);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeMutationType("m2", 0.5, "g", -0.01, 0.2);
+    initializeGenomicElementType("g1", c(m1, m2), c(0.7, 0.3));
+    initializeGenomicElement(g1, 0, 999999);
+}
+
+1:32 early() {
+    target = rdunif(1, 21, 40001);
+    if (community.tick == 1)
+        sim.addSubpop("p1", target);
+    else
+        p1.setSubpopulationSize(target);
+    catn("TARGET " + community.tick + " " + target);
+}
+
+2:33 first() {
+    catn("SIZE " + (community.tick - 1) + " " + p1.individualCount);
+    catn(sim.mutations.id);
+    catn(sim.mutationCounts(NULL));
+}
+
+49 first() {
+    sim.outputFull();
+    catn(format("%.17g", p1.cachedFitness(NULL)));
+    catn(format("%.17g", runif(16)));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    catn("COMPLETE");
+    sim.simulationFinished();
+}

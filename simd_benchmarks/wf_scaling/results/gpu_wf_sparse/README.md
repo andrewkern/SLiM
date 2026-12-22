@@ -167,8 +167,10 @@ for untested models.
 
 ## Reproduce
 
-Follow the [build instructions](../../gpu/WF_LOOP.md#build-and-run)
-for each revision and target N. Keep the two builds in separate folders.
+The two archived revisions below used one executable per target N.
+For the [runtime-size build](../gpu_runtime/README.md), follow the
+[build instructions](../../gpu/WF_LOOP.md#build-and-run) once and pass
+the same executable at all sizes.
 The local example uses archived stock references and the matching
 executables saved under `gpu/build`. These are machine-local files.
 On a new machine use `--save-stock` for the first timing run per model
@@ -205,7 +207,8 @@ done
 Add `--legacy-spans`, `--eager-mutations` or both to the final build
 for the controls. To regenerate the figure from the checked-in data,
 run `python3 "$g/wf_speedup_plot.py"` with Matplotlib installed.
-To plot the speedup over serial stock instead, run
+To plot speedup over serial stock alongside the
+[2D spatial nonWF results](../gpu_spatial/README.md), run
 `python3 "$g/wf_stock_speedup_plot.py" "$out"`. This writes
 `slim_gpu_speedup.png` and a scalable `slim_gpu_speedup.svg`.
 Run verification separately from timings. The

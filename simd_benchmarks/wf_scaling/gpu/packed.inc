@@ -1,11 +1,13 @@
 // Keep GSL's exact serial pop order. Emit the GPU table into the next
 // pinned upload and retain an identical GSL table for stock fallback.
-auto *gpuTable = parentDraws();
-constexpr int n = Batch::maxN;
-constexpr double mean = 1.0/n;
+auto *gpuTable = parentDraws(wfN());
+const int n = wfN();
+const double mean = 1.0/n;
 double *weight = lookup_parent_->F;
 auto *alias = lookup_parent_->A;
-static HaploIndex small[n], large[n];
+static std::vector<HaploIndex> small, large;
+small.resize(n);
+large.resize(n);
 int ns = 0, nl = 0;
 for (int i=0; i<n; ++i) weight[i] = cached_parental_fitness_[i]/gpuTotal;
 for (int i=0; i<n; ++i) {

@@ -25,7 +25,7 @@ for (size_t k=0;k<rows;++k) {
     int pos = m.effect.position;
     positionsOut[k] = pos;
     siteIds[k] = tables.sites.num_rows+k;
-    nodeIds[k] = window.first+item.generation*TreeWindow::n+m.child;
+    nodeIds[k] = window.first+item.generation*wfHaplosomes()+m.child;
     alleles.push_back(key(m.id));
     auto inherited = [&](int id) {
         int last = group.fates ? group.fates[id] : 0;

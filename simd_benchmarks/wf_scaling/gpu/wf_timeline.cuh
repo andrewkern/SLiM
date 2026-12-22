@@ -4,7 +4,7 @@ __global__ void fillShifts(const Step *op) {
     int i = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     if (!op->timeline.powers || i>op->editCount) return;
     int start = i ? op->edits[i-1].child+1 : 0;
-    int stop = i<op->editCount ? op->edits[i].child+1 : haplosomes;
+    int stop = i<op->editCount ? op->edits[i].child+1 : 2*op->n;
     int shift = i ? op->edits[i-1].draws : 0;
     for (int j=start+int(threadIdx.x%32);j<stop;j+=32) op->shifts[j] = shift;
 }

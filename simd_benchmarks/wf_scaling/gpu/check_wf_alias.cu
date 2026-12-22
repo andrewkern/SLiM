@@ -1,4 +1,4 @@
-// Build with the same SLIM_GPU_POPULATION as the target WF executable.
+// One executable checks any N. Pass --population N before other options.
 // Each input file consists of consecutive vectors of N binary64 weights.
 #include <cuda_runtime.h>
 #include <cstdio>
@@ -49,20 +49,32 @@ static void fuzzWeights(std::vector<double> &v, unsigned long long seed) {
 
 int main(int argc,char **argv) {
     using namespace wf_alias;
-    std::vector<double> weights(N);
-    Table *results = new Table, *out;
-    Work *w;
+    int N = 10000;
+    if (argc>1 && !std::strcmp(argv[1],"--population")) {
+        if (argc<3) return 2;
+        char *end = nullptr;
+        long value = std::strtol(argv[2],&end,10);
+        if (*end || value<1 || value>INT_MAX/2) return 2;
+        N = int(value);
+        argv[2] = argv[0];
+        argc -= 2;
+        argv += 2;
+    }
+    std::vector<double> weights(N), threshold(N);
+    std::vector<int> alias(N);
+    Tables storage;
+    storage.reserve(N);
+    auto *w = storage.work;
+    auto *out = storage.table;
     double *fitness;
     check(cudaMalloc(&fitness,N*sizeof(double)));
-    check(cudaMalloc(&w,sizeof(*w)));
-    check(cudaMalloc(&out,sizeof(*out)));
     cudaEvent_t start,stop;
     check(cudaEventCreate(&start));
     check(cudaEventCreate(&stop));
     int runs=0, slow=0;
     auto compare = [&](bool time) {
         check(cudaMemcpy(fitness,weights.data(),N*sizeof(double),cudaMemcpyHostToDevice));
-        prepare(fitness,w,out);
+        prepare(fitness,w,out,N);
         double total=0.,device;
         for (double v : weights) total+=v;
         check(cudaMemcpy(&device,&w->total,sizeof(double),cudaMemcpyDeviceToHost));
@@ -70,22 +82,23 @@ int main(int argc,char **argv) {
             std::fprintf(stderr,"case %d, total %.17g vs %.17g\n",runs,total,device);
             std::exit(1);
         }
-        check(cudaMemcpy(results,out,sizeof(*out),cudaMemcpyDeviceToHost));
+        check(cudaMemcpy(alias.data(),storage.columns.alias,N*sizeof(int),cudaMemcpyDeviceToHost));
+        check(cudaMemcpy(threshold.data(),storage.columns.threshold,N*sizeof(double),cudaMemcpyDeviceToHost));
         int serial;
         check(cudaMemcpy(&serial,&w->serial,sizeof(int),cudaMemcpyDeviceToHost));
         slow+=serial;
         auto *ref=gsl_ran_discrete_preproc(N,weights.data());
         for (int i=0;i<N;++i)
-            if (results->alias[i]!=int(ref->A[i]) || std::memcmp(&ref->F[i],&results->threshold[i],sizeof(double))) {
+            if (alias[i]!=int(ref->A[i]) || std::memcmp(&ref->F[i],&threshold[i],sizeof(double))) {
                 std::fprintf(stderr,"case %d serial %d column %d: %zu %.17g vs %d %.17g\n",
-                    runs,serial,i,ref->A[i],ref->F[i],results->alias[i],results->threshold[i]);
+                    runs,serial,i,ref->A[i],ref->F[i],alias[i],threshold[i]);
                 std::exit(1);
             }
         gsl_ran_discrete_free(ref);
         if (time) {
             int reps=serial ? 1 : 200;
             check(cudaEventRecord(start));
-            for (int j=0;j<reps;++j) prepare(fitness,w,out);
+            for (int j=0;j<reps;++j) prepare(fitness,w,out,N);
             check(cudaEventRecord(stop));
             check(cudaEventSynchronize(stop));
             float ms;
@@ -171,6 +184,5 @@ int main(int argc,char **argv) {
     compare(true);
     std::fprintf(stderr,"GSL matches %d/%d, serial %d\n",runs,runs,slow);
     cudaEventDestroy(start); cudaEventDestroy(stop);
-    cudaFree(fitness); cudaFree(w); cudaFree(out);
-    delete results;
+    cudaFree(fitness);
 }

@@ -1,4 +1,4 @@
-// Match N to the executable's --population. Set TREE_PATH for recording.
+// Pass -d N=... to change population size. Set TREE_PATH for recording.
 initialize() {
     if (!exists("N")) defineConstant("N", 100000);
     initializeSLiMModelType("WF");

@@ -5,15 +5,15 @@ if (!bufferedTrees || window.rows.size()==windowGenerations) window.flush();
 treeRequest().window = bufferedTrees;
 if (bufferedTrees && window.rows.empty()) {
     window.end = int(chr.last_position_)+1;
-    window.bases.resize(Batch::maxN);
-    window.basePids.resize(Batch::maxN);
+    window.bases.resize(wfN());
+    window.basePids.resize(wfN());
     if (wfRecords().active()) {
         auto &recorded = wfRecords();
-        for (int i=0;i<Batch::maxN;++i) {
-            window.bases[i] = recorded.nodes-TreeWindow::n+2*i;
+        for (int i=0;i<wfN();++i) {
+            window.bases[i] = recorded.nodes-wfHaplosomes()+2*i;
             window.basePids[i] = recorded.pid+i;
         }
-    } else for (int i=0;i<Batch::maxN;++i) {
+    } else for (int i=0;i<wfN();++i) {
         auto *p = source_subpop.parent_individuals_[i];
         window.bases[i] = p->TskitNodeIdBase();
         window.basePids[i] = p->PedigreeID();

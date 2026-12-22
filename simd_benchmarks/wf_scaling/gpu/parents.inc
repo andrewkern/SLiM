@@ -9,7 +9,7 @@ bool recordTrees = std::getenv("SLIM_GPU_TREES") && tokensEnabled() &&
 fixed1 |= recordTrees;
 TreeClock parentClock("parents");
 if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
-    (fixed0 || fixed1) && table && table->K == Batch::maxN &&
+    (fixed0 || fixed1) && table && table->K == size_t(wfN()) &&
     !species_.IsNucleotideBased() && !species_.Chromosomes()[0]->using_DSB_model_ &&
     !species_.Chromosomes()[0]->all_recombination_rates_05_) {
     plan.active = false;  // the rare event path must not record a second instruction
@@ -25,7 +25,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
 #if !DEBUG && !defined(SLIM_GPU_TIMING)
     if (loopRequested() && generationLoop().allowed && residentEdits && tokensEnabled() &&
         fixed1 && !view.runs && !view.pending && !std::getenv("SLIM_GPU_VERIFY") &&
-        p_subpop.cached_parental_fitness_ && p_subpop.cached_fitness_size_==Batch::maxN &&
+        p_subpop.cached_parental_fitness_ && p_subpop.cached_fitness_size_==wfN() &&
         !species_.PedigreesEnabledByUser() && !species_.SexEnabled() &&
         (!recordTrees || (std::getenv("SLIM_GPU_WINDOW") && std::getenv("SLIM_GPU_SIMPLIFY"))) &&
         chr.UsingSingleRecombinationMap() && chr.UsingSingleMutationMap() &&
@@ -60,7 +60,8 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
 #else
     const bool directEdits = unitChildren && (!recordTrees || batchStates);
 #endif
-    static uintptr_t patchRuns[Inheritance::size];
+    static std::vector<uintptr_t> patchRuns;
+    if (directEdits) patchRuns.resize(wfHaplosomes());
 #ifndef SLIM_GPU_TIMING
     // Bound all possible crossover outputs before consuming any draws.
     // Longer runs or an arena near rollover use the host range lookup.
@@ -69,10 +70,10 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         (2LL*plan.longest+1)*EditBatch::capacity <= arenaCapacity()-tallyArena().offset;
 #endif
     if (unitChildren) view.previousCount = chr.MutationRegistryRun().size();
-    ParentDraws *draws = parentDraws();
+    ParentDraws *draws = parentDraws(wfN());
     if (!state.packed) {
-        std::memcpy(draws->threshold, table->F, sizeof(draws->threshold));
-        for (int i=0; i<Batch::maxN; ++i) draws->alias[i] = HaploIndex(table->A[i]);
+        std::memcpy(draws->threshold, table->F, wfN()*sizeof(double));
+        for (int i=0; i<wfN(); ++i) draws->alias[i] = HaploIndex(table->A[i]);
     }
 #include "parent_rng.inc"
     auto lookup = [&](int j) {
@@ -160,7 +161,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         } else {
             // Both parent uniforms precede either gamete. Rare events consume
             // their additional draws before advancing to the next gamete.
-            for (int i=0; i<Batch::maxN; ++i) {
+            for (int i=0; i<wfN(); ++i) {
                 draws->uniform[2*i] = Eidos_rng_uniform_doubleCO(rng_state->pcg64_rng_);
                 draws->uniform[2*i+1] = Eidos_rng_uniform_doubleCO(rng_state->pcg64_rng_);
                 if (!unitChildren) {
@@ -174,11 +175,11 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         }
     }
     if (replay && checkPairs) {
-        static double values[2*Batch::maxN];
-        checkParentDraws(values);
-        for (int j=0; j<2*Batch::maxN; ++j)
+        std::vector<double> values(wfHaplosomes());
+        checkParentDraws(values.data());
+        for (int j=0; j<2*wfN(); ++j)
             if (values[j] != replayUniform(j)) std::abort();
-        std::cerr << "CHECK_PAIRS " << Batch::maxN << std::endl;
+        std::cerr << "CHECK_PAIRS " << wfN() << std::endl;
     }
 #ifdef SLIM_GPU_TIMING
     auto drawn = Clock::now();
@@ -200,7 +201,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     view.direct = false;
     view.fitness = nullptr;
     plan.deviceSources = tokensEnabled();
-    auto *sources = (!plan.deviceSources || audit || (recordTrees && !bufferedTrees)) ? plan.sources : nullptr;
+    auto *sources = (!plan.deviceSources || audit || (recordTrees && !bufferedTrees)) ? plan.sources.data() : nullptr;
     uintptr_t *runs = resolveParents(sources, plan.deviceSources ? (plan.tick & 1) : -1);
 #ifdef SLIM_GPU_TIMING
     auto resolved = Clock::now();
@@ -214,11 +215,11 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
         view.runs = runs;
         view.individuals = p_subpop.child_individuals_.data();
         view.restore = [](void *buffer, const uintptr_t *ids) {
-            if (residentRequested) restoreGametes<MutationRun>(ids, Inheritance::size);
+            if (residentRequested) restoreGametes<MutationRun>(ids, wfHaplosomes());
             auto **inds = static_cast<Individual **>(buffer);
             auto &current = flatGeneration();
             if (current.unitChildren) {
-                for (int i=0; i<Batch::maxN; ++i) {
+                for (int i=0; i<wfN(); ++i) {
                     auto *ind = inds[i];
                     ind->migrant_ = false;
                     ind->_InitializePerTraitInformation<1>();
@@ -229,11 +230,11 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
                     }
                 }
             }
-            for (int j=0; j<Inheritance::size; ++j)
+            for (int j=0; j<wfHaplosomes(); ++j)
                 inds[j/2]->haplosomes_[j%2]->mutruns_[0] = reinterpret_cast<const MutationRun *>(ids[j]);
         };
     }
-    if (!defer || audit) for (int j=0; j<Inheritance::size; ++j) {
+    if (!defer || audit) for (int j=0; j<wfHaplosomes(); ++j) {
         int source = sources ? sources[j] : 0;
         if (audit && source != int(2*lookup(j)+(draws->flags[j]&1))) std::abort();
         if (draws->flags[j]&2) continue;
@@ -254,7 +255,7 @@ if (plan.active && parentsEnabled() && !prevent_incidental_selfing &&
     timing.drawLoop += std::chrono::duration<double>(drawn-packed).count();
     timing.parentTrip += std::chrono::duration<double>(resolved-assembled).count();
 #endif
-    plan.recorded = Inheritance::size;
+    plan.recorded = wfHaplosomes();
     static uint64_t parentBatches = 0, deferredBatches = 0, constructed = 0, eventCount = 0;
     deferredBatches += defer;
     constructed += editCount;

@@ -11,10 +11,12 @@ if (!loop.active) {
     }
     int registered;
     const auto *registry = chr.MutationRegistry(&registered);
-    wfStart(plan.tick&1,tallyArena().offset,plan.longest,mutation_block_->last_used_index_+1,powers,
+    wfStart(wfN(),plan.tick&1,tallyArena().offset,plan.longest,mutation_block_->last_used_index_+1,powers,
             registry,registered,p_subpop.cached_parental_fitness_);
     loop.active = true;
     ++loop.starts;
+    if (std::getenv("SLIM_GPU_TRACE_BATCHES"))
+        std::cerr << "WF_COHORT " << community_.Tick() << " " << wfN() << std::endl;
     loop.consecutive = 0;
     auto *subpop = &p_subpop;
 #include "wf_pool_begin.inc"
@@ -82,7 +84,7 @@ auto drawGamete = [&](int j) {
             int left = 0;
             for (int k=0;k<=edit.cuts;++k) {
                 int right = k==edit.cuts ? window.end : int(cuts[k]);
-                if (right>left) window.extra.push_back({left,right,k&1,generation*TreeWindow::n+j});
+                if (right>left) window.extra.push_back({left,right,k&1,generation*wfHaplosomes()+j});
                 left = right;
             }
         }
@@ -107,7 +109,7 @@ auto gametes = [&](int i,int firstSide) {
     TreeClock timer("draws");
 #include "wf_draws.inc"
 }
-if (bufferedTrees) window.edgeCount += TreeWindow::n+int(breakpoints.size());
+if (bufferedTrees) window.edgeCount += wfHaplosomes()+int(breakpoints.size());
 int high = mutation_block_->last_used_index_+1;
 if (loop.pending && !wfFits(int(changes.size()),int(added.size()),high)) loop.drain();
 {

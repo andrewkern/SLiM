@@ -6,7 +6,7 @@ int n = view.countedPool;
 view.countedPool = view.weightedPool = 0;
 const int *counts = n && size_t(n)==pool.size() && plan.tick==community_.Tick()-1 &&
     plan.generation==tallyArena().generation && plan.deviceSources &&
-    plan.recorded==Inheritance::size ? inheritedCounts(pool.data(),n) : nullptr;
+    plan.recorded==wfHaplosomes() ? inheritedCounts(pool.data(),n) : nullptr;
 if (counts) {
     for (int i=0; i<n; ++i) {
         const auto *run = pool[i];
@@ -27,7 +27,7 @@ if (counts) {
             expected.push_back(run->use_count());
             run->zero_use_count();
         }
-        for (int j=0; j<Inheritance::size; ++j)
+        for (int j=0; j<wfHaplosomes(); ++j)
             reinterpret_cast<const MutationRun *>(runs[j])->increment_use_count();
         for (int i=0; i<n; ++i)
             if (pool[i]->use_count()!=expected[i]) {
@@ -37,6 +37,6 @@ if (counts) {
     }
 } else {
     for (const auto *run : pool) run->zero_use_count();
-    for (int j=0; j<Inheritance::size; ++j)
+    for (int j=0; j<wfHaplosomes(); ++j)
         reinterpret_cast<const MutationRun *>(runs[j])->increment_use_count();
 }

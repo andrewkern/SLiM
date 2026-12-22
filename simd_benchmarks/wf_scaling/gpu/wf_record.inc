@@ -49,7 +49,7 @@ auto tryRecords = [&]() -> bool {
     if (mutations.num_rows+pool.pending.size()>(1u<<24)) return false;
     int count = int(mutations.num_rows);
     if (win.firstMutation<0 || win.firstMutation>count) return false;
-    int nodeLimit = win.base()+TreeWindow::n;
+    int nodeLimit = win.base()+wfHaplosomes();
     mapped.resize(count);
     for (int j=0;j<count;++j) {
         int node = mutations.node[j];
@@ -118,7 +118,7 @@ auto tryRecords = [&]() -> bool {
     simplify_elapsed_ = 0;
 #include "wf_sweep.inc"
     if (std::getenv("SLIM_GPU_TREE_TIMING"))
-        std::cerr << "WINDOW_ROWS 1 " << generations*TreeWindow::n << " " << retained << std::endl;
+        std::cerr << "WINDOW_ROWS 1 " << generations*wfHaplosomes() << " " << retained << std::endl;
     static int calls = 0;
     std::cerr << "WF_RECORDS " << ++calls << " " << newNodes << " " << newEdges << std::endl;
     reportSimplify(true);

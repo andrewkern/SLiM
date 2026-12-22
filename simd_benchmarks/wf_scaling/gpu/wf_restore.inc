@@ -6,13 +6,15 @@ wfRecords().flush();
 auto &residentState = generationLoop();
 auto *chromosome = species_.Chromosomes()[0];
 auto &context = chromosome->ChromosomeMutationRunContextForMutationRunIndex(0);
-static std::vector<WFRun> runs(Inheritance::size);
+static std::vector<WFRun> runs;
+runs.resize(wfHaplosomes());
 static std::vector<int> raw;
-static double fitness[Batch::maxN];
+static std::vector<double> fitness;
+fitness.resize(wfN());
 raw.resize(wfCompact());
-wfDownload(runs.data(),raw.data(),residentState.fitnessReady ? fitness : nullptr);
+wfDownload(runs.data(),raw.data(),residentState.fitnessReady ? fitness.data() : nullptr);
 std::unordered_map<int,MutationRun *> byStart;
-for (int i=0;i<Batch::maxN;++i) {
+for (int i=0;i<wfN();++i) {
     auto *ind = subpop->parent_individuals_[i];
     ind->migrant_ = false;
     ind->_InitializePerTraitInformation<1>();

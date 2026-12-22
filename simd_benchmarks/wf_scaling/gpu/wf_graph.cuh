@@ -1,12 +1,12 @@
 // Capture a sequence of whole WF generations. Only the descriptor upload
 // precedes the launch. All parents, runs, tallies, weights and thresholds
 // feed forward on the GPU, with no CPU nodes or copies inside the graph.
-int graphDepth() {
+int graphDepth(int n) {
     static int depth = [](){
         const char *value = std::getenv("SLIM_GPU_LOOP_DEPTH");
-        return value ? std::max(1,std::min(wfDepth,std::atoi(value))) : (n>=32768 ? 1 : 2);
+        return value ? std::max(1,std::min(wfDepth,std::atoi(value))) : 0;
     }();
-    return depth;
+    return depth ? depth : (n>=32768 ? 1 : 2);
 }
 
 static int envelope(int count) {
@@ -33,12 +33,13 @@ void dispatch(Storage &s,int end) {
         g.added = envelope(std::max(added,g.added));
         g.high = std::max(threads,s.capacity);
         cudaStream_t stream = s.capture;
-        auto *weights = buffers().out;
+        auto *weights = s.weights;
+        const int n = s.n, blocks = s.blocks();
         check(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal));
         for (int i=0;i<length;++i) {
             Step *op = s.descriptors.device+i;
             fillShifts<<<(g.edits+4)/4,threads,0,stream>>>(op);
-            select<<<(g.spans+3)/4,threads,0,stream>>>(op,s.table,s.work,s.totals.device,weights);
+            select<<<(g.spans+3)/4,threads,0,stream>>>(op,s.sampler.table,s.sampler.work,s.totals.device,weights);
             update<<<(g.added+threads-1)/threads,threads,0,stream>>>(op);
             edit<<<(g.edits+3)/4,threads,0,stream>>>(op,s.totals.device);
             // Compute provisional products while counting copies. Wait for
@@ -60,7 +61,7 @@ void dispatch(Storage &s,int end) {
             // If any selected allele fixed in this group, recompute from
             // scratch in stock order before using the weights anywhere.
             evaluate<<<(n+threads-1)/threads,threads,0,stream>>>(op,weights,s.totals.device);
-            wf_alias::prepare(weights,s.work,s.table,stream);
+            wf_alias::prepare(weights,s.sampler.work,s.sampler.table,n,stream);
             check(cudaStreamWaitEvent(stream,s.join));
         }
         cudaGraph_t graph;

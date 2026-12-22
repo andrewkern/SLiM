@@ -4,15 +4,16 @@ The opt-in loop keeps the parent and child haplosomes, mutation lists,
 allele counts, registry, fitness vector and sampling table on one GPU
 between eligible WF ticks. It can also retain the current genealogy across
 scheduled simplifications. The normal SLiM build and its defaults are unchanged.
-See [paired measurements and validation](../results/gpu_wf_sparse/README.md)
-and the [original resident loop](../results/gpu_wf_loop/README.md).
+See [measurements and validation across sizes](../results/gpu_runtime/README.md),
+[earlier paired measurements](../results/gpu_wf_sparse/README.md) and the
+[original resident loop](../results/gpu_wf_loop/README.md).
 
 ## Build and run
 
-Start in the repository root with a serial Release build. The executable
-specializes its arrays and launch sizes to one diploid population size.
+Start in the repository root with a serial Release build. One executable
+accepts different population sizes, including changes within a simulation.
 The example targets an A100 with CUDA on PATH. Use `--nvcc` to specify
-another compiler path. The build script generates instrumented copies of
+another compiler path. Old `build.py --population` arguments are ignored. The build script generates instrumented copies of
 the affected translation units in the output directory.
 
 ```sh
@@ -21,9 +22,9 @@ work=$(mktemp -d)
 cmake -G "Unix Makefiles" -S . -B "$work/base" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_FLAGS=-DSLIM_GPU_RUN_CACHE
 cmake --build "$work/base" --target slim -j 12
-python3 "$g/build.py" "$work/base" "$work/wf" --population 100000 --arch sm_80
+python3 "$g/build.py" "$work/base" "$work/wf" --arch sm_80
 export CUDA_VISIBLE_DEVICES=1
-python3 "$g/wf_loop.py" "$work/wf/slim_gpu" -s 41 "$g/wf_example.slim"
+python3 "$g/wf_loop.py" "$work/wf/slim_gpu" -s 41 -d N=1000 "$g/wf_example.slim"
 python3 "$g/wf_loop.py" "$work/wf/slim_gpu" -s 41 \
     -d "TREE_PATH='$work/final.trees'" "$g/wf_example.slim"
 ```
@@ -31,8 +32,9 @@ python3 "$g/wf_loop.py" "$work/wf/slim_gpu" -s 41 \
 The [example](wf_example.slim) defaults to 100,000 diploids and runs
 5,000 ticks. Its final `first()` reads the completed generation after the
 5,000th fitness update. Setting `TREE_PATH` enables tree recording.
-Pass `-d N=10000` to use a 10,000-diploid build. For a custom script,
-disable mutation-run experiments with
+The first command overrides N to 1,000 and the second uses the default.
+`N` is a constant in this example. Arbitrary scripts need no such variable.
+For a custom script, disable mutation-run experiments with
 `initializeSLiMOptions(doMutationRunExperiments=F)` in `initialize()`.
 
 [wf_loop.py](wf_loop.py) sets the CUDA feature flags for one process.
@@ -40,10 +42,45 @@ It clears inherited `SLIM_GPU*` settings so a previous diagnostic cannot
 silently change the run. Pass launcher options before the executable and
 SLiM options after it. `--loop-depth 1` through `--loop-depth 10` caps the
 number of generations in a graph. The default is one for N ≥ 32,768
-and two for smaller builds. `--check-loop` and
+and two for smaller cohorts. `--check-loop` and
 `--check-trees` are expensive validation modes. The older `build.py --profile`
 instruments individual host stages and disables loop entry. Use the
 normal build and `end_to_end.py --tree-timing` for loop timings.
+
+## Changing population size
+
+The [ordinary fitness hook](hook.inc) reads the number of individuals
+SLiM presents for evaluation. It counts which ones need new phenotypes
+using SLiM’s recalculation flags. A cohort of adults and newborns can
+therefore have a different active count every tick. A dense
+suffix uses a pointer into SLiM's array. Scattered individuals are packed
+in their original order. Only active individuals receive results.
+
+Pass `--trace-batches` before the executable in [wf_loop.py](wf_loop.py)
+to see `FITNESS_BATCH tick candidates active` and `WF_COHORT tick N` on
+standard error. Each cohort line marks entry into a resident interval.
+The [runtime suite](WF_EQUIVALENCE.md#testing-runtime-sizes) checks these
+counts against model observations and expected transitions.
+
+A complete, eligible single-deme WF batch can seed a resident interval.
+Its diploid count fixes the parent table length and twice that count
+gives the width of the inheritance and tree records. Before changing
+width the host drains work, writes pending tree records and invalidates
+the old parent map. The first ordinary fitness batch at the new size
+seeds the next interval. [CUDA graphs](wf_graph.cuh) are recaptured on
+a width change even if existing allocations are large enough.
+
+The host and device buffers grow on demand. Launches, copies, random draws
+and tree offsets use live counts. A capacity larger than the cohort never
+creates extra parents or consumes extra random numbers. The [sampler](wf_alias.cuh)
+selects a CUDA block width at runtime and processes successive groups of
+tiles for N above 131,072. The [event scanner](wf_sparse.inc) refills a
+bounded lookahead when needed. The [fitness hook](hook.inc) limits entry
+to the resident WF path so indexing a 32-generation tree window stays
+within signed 32-bit bounds. The [mutation staging limits](README.md#scope)
+and available host and device memory can constrain a run much earlier.
+The largest simulation check began with 200,003 diploids. The separate
+million-entry sampler check tested weights alone.
 
 ## What remains on the host
 
@@ -57,8 +94,8 @@ Site, derived-state and mutation metadata remain host owned.
 
 The tested scope is one species, one hermaphroditic subpopulation, one
 diploid autosome, one mutation run per haplosome and an implicit
-multiplicative fitness trait with unit offset. The population must match
-the compiled size. The current builder accepts 1 through 100,000 diploids.
+multiplicative fitness trait with unit offset. The resident loop requires
+equal parent and offspring counts for that generation.
 The model must allow incidental selfing, use the ordinary crossover model,
 stack mutations and convert fixed mutations to substitutions. Explicit
 pedigree tracking, callbacks, scripted effect distributions, active
@@ -125,6 +162,11 @@ can finish successfully. Check the counters to establish coverage.
 
 ## Diagnostics
 
+Pass `--trace-batches` before the executable to see the live counts.
+`FITNESS_BATCH tick candidates active` reports each ordinary CUDA fitness
+call. `WF_COHORT tick N` reports entry into each resident interval. In a
+resident interval the subsequent fitness evaluations stay on the device.
+
 The `WF_LOOP` line on stderr reports cumulative counters before
 `first()` events. [Report](wf_loop.py) names the fields in order.
 `resident_steps` counts device generations and `longest_residency` counts
@@ -152,14 +194,13 @@ scan instead. The independent `--eager-mutations` control constructs
 each mutation object at birth. These options enable the resident loop.
 See the [control measurements](../results/gpu_wf_sparse/README.md#controls).
 
-For a small regression test, build
-an executable for 1,000 diploids and run the
-[transition model](wf_transitions.slim) with ordinary stock SLiM at
+Reuse the same executable for the [transition model](wf_transitions.slim)
+at 1,000 diploids and the runtime-size suite. Set the serial stock path in
 `$stock`. Choose an available CPU number.
 
 ```sh
-python3 "$g/build.py" "$work/base" "$work/small" --population 1000
-python3 "$g/end_to_end.py" "$stock" "$work/small/slim_gpu" "$work/transitions.csv" \
+python3 "$g/fuzz_wf.py" "$stock" "$work/wf/slim_gpu" "$work/runtime" --suite runtime
+python3 "$g/end_to_end.py" "$stock" "$work/wf/slim_gpu" "$work/transitions.csv" \
     --cpu 54 --population 1000 --loop-transitions --check-trees --loop-depth 10
 ```
 
@@ -174,25 +215,24 @@ The [comparison guide](WF_EQUIVALENCE.md) includes the packaged command,
 the 12-case `--fast` check and the full regression suite.
 
 [fuzz_wf.py](fuzz_wf.py) compares the same model and seed on serial stock
-SLiM and a matching GPU build. By default it runs with recording off and on,
+SLiM and the GPU executable. By default it runs with recording off and on,
 each in normal and audit modes. It checks the population, mutation order,
 fitness, future random draws and encoded tree tables, excluding provenance.
 It saves the model, definitions and both outputs if a comparison fails.
 
 The [two-population model](wf_two_pop.slim) starts with 1,000 diploids per
-deme. In this model the build size is **per deme**. During migration the
-resident loop pauses. The ordinary CUDA fitness path can still process
-each deme of the compiled size. The `two` scenario maintains both demes.
+deme. During migration the resident loop pauses and ordinary CUDA fitness
+processes the demes independently, including when their sizes differ. The `two` scenario maintains both demes.
 In `mixed` they trade sizes. In `split` the second deme splits off at tick
 24 and disappears after an admixture pulse, exercising resident re-entry.
 Pass `--steps 5000` to extend a two-population run beyond the default
 140 ticks. This leaves the split, migration and resizing schedule intact.
 
-Use the 1,000-diploid build above and a fresh output directory. A single
+Use the same executable and a fresh output directory. A single
 case index covers both recording modes and both GPU modes.
 
 ```sh
-python3 "$g/fuzz_wf.py" "$stock" "$work/small/slim_gpu" "$work/migration" \
+python3 "$g/fuzz_wf.py" "$stock" "$work/wf/slim_gpu" "$work/migration" \
     --population 1000 --cpu 54 --scenario two --cases 1
 ```
 

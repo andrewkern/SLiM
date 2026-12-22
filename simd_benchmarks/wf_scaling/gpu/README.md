@@ -1,17 +1,24 @@
-# Experimental CUDA fitness batch
+# Experimental CUDA acceleration for SLiM
 
-Start with the [GPU-resident WF generation loop](WF_LOOP.md) for fixed-size
-selection and recombination models. See the [paired timings and stock
-comparisons](../results/gpu_wf_sparse/README.md) for the current implementation
-and the [first resident loop](../results/gpu_wf_loop/README.md) for earlier
-measurements on fresh and older populations.
+[Build once](WF_LOOP.md#build-and-run) and run the same `slim_gpu` executable
+at any supported population size. The SLiM model determines the size of each
+deme and can change it during a run. The [resident WF loop](WF_LOOP.md)
+accelerates eligible periods between size changes. Other eligible fitness
+batches, including the nonWF models below, use each call's actual counts.
+See the [runtime-size checks](../results/gpu_runtime/README.md) and
+[earlier WF measurements](../results/gpu_wf_sparse/README.md).
+
 Use [the comparison harness](WF_EQUIVALENCE.md) after changes to the GPU
-build. The `--fast` preset runs 12 comparisons with one N = 1,000 binary.
+build. The `--fast` preset runs 12 comparisons at N = 1,000. Use
+`--suite runtime` to exercise resizing and variable candidate counts.
 The [full results](../results/gpu_wf_fuzz/README.md) also cover
 [two migrating populations](wf_two_pop.slim), [three to five demes](wf_multi_pop.slim),
 and leaving and re-entering the resident loop. The separate `--suite nonwf`
 checks [overlapping generations](nonwf_overlap.slim) and a
 [2D spatial habitat](nonwf_spatial.slim) with local mating and dispersal.
+The [speedup figure and spatial timings](../results/gpu_spatial/README.md)
+compare both WF and 2D nonWF simulations with stock SLiM at 100 to 100,000
+diploids, with tree recording off and on.
 
 See the [GPU mutation-run reference counts and timings](../results/gpu_run_counts/README.md).
 
@@ -54,14 +61,17 @@ See [keeping edited mutation lists on the GPU](RESIDENT_EDITS.md) for the next c
 
 ## Scope
 
-Use only for the [WF benchmark](../long.slim). The hook expects a complete
-mutation registry at fitness evaluation, a fixed diploid count (default 10,000,
-up to 100,000 with `build.py --population`), one autosome,
-one multiplicative trait, no active mutation callbacks, full recomputation,
-32-bit positions, at most 16 runs per haplosome, a highest allocated
-mutation index below `max(65536, 2*N)` and at most two million packed indices. The CPU
-handles batches outside the hook's guards. The guards do not validate all
-possible SLiM model configurations. The buffers assume serial execution.
+The experimental hooks assume serial execution. The fitness hook expects
+a complete mutation registry at evaluation, one diploid autosome, one
+multiplicative trait, no active mutation-effect callbacks and 32-bit
+positions. It recalculates only the individuals marked by SLiM and leaves
+valid cached phenotypes untouched. The filtered path expects one mutation
+run per haplosome. The original unfiltered path supports up to 16.
+The highest mutation index must be below 2²⁰ at entry, and at most two
+million new mutation indices can be staged per fitness batch. Unsupported
+batches use SLiM's CPU implementation. The [resident loop](WF_LOOP.md#what-remains-on-the-host)
+has additional eligibility checks. The tested scenarios cover a subset
+of SLiM's model configurations.
 
 In the original fitness-only configuration, each tick the host refreshes a mutation table indexed by SLiM mutation
 index, packs nonneutral index lists once per cached run, and sends offsets

@@ -48,7 +48,7 @@ __global__ void mark(ParentSeed seed,const WFJumps *jumps,WFSingle model,WFWord 
         uint64_t b = next(state)>>11;
         bool event = a>model.limit || b>model.limit;
         unsigned mask = __ballot_sync(0xffffffffu,event);
-        auto &word = words[phase*wfScanWords+pair/32];
+        auto &word = words[phase*(gridDim.x*8)+pair/32];
         if (!lane) word.events = mask;
         int rank = __popc(mask & ((1u<<lane)-1));
         if (event && rank<2) {
@@ -61,11 +61,18 @@ __global__ void mark(ParentSeed seed,const WFJumps *jumps,WFSingle model,WFWord 
 #include "wf_pages.cuh"
 struct Lookahead {
     WFJumps *jumps;
-    WFWord *device, *host;
-    static constexpr size_t bytes = 4*wfScanWords*sizeof(WFWord);
+    WFWord *device = nullptr, *host = nullptr;
+    size_t capacity = 0;
     explicit Lookahead(const WFJumps &powers) {
         check(cudaMalloc(&jumps,sizeof(WFJumps)));
         check(cudaMemcpy(jumps,&powers,sizeof(WFJumps),cudaMemcpyHostToDevice));
+    }
+    void reserve(int tiles) {
+        if (size_t(tiles)<=capacity) return;
+        cudaFree(device);
+        cudaFreeHost(host);
+        capacity = std::min(size_t(wfScanTiles),gpuGrowth(capacity,tiles));
+        size_t bytes = 4*capacity*32*sizeof(WFWord);
         check(cudaMalloc(&device,bytes));
         check(cudaMemsetAsync(device,0,bytes));
         check(cudaMallocHost(&host,bytes));
@@ -73,27 +80,28 @@ struct Lookahead {
     ~Lookahead() { cudaFree(jumps); cudaFree(device); cudaFreeHost(host); }
 };
 }
-const WFWord *wfEventFlags(ParentSeed start,const WFSingle &model,const WFJumps &jumps) {
+const WFWord *wfEventFlags(int tiles,ParentSeed start,const WFSingle &model,const WFJumps &jumps) {
     static wf_events::Lookahead storage(jumps);
-    wf_events::mark<<<wfScanTiles*4,256>>>(start,storage.jumps,model,storage.device);
+    storage.reserve(tiles);
+    wf_events::mark<<<tiles*4,256>>>(start,storage.jumps,model,storage.device);
     check(cudaGetLastError());
-    check(cudaMemcpy(storage.host,storage.device,storage.bytes,cudaMemcpyDeviceToHost));
+    check(cudaMemcpy(storage.host,storage.device,4*tiles*32*sizeof(WFWord),cudaMemcpyDeviceToHost));
     return storage.host;
 }
-const WFPage *wfEventPages(ParentSeed start,ParentSeed next,const WFSingle &model,const WFJumps &jumps,
+const WFPage *wfEventPages(int pageCount,ParentSeed start,ParentSeed next,const WFSingle &model,const WFJumps &jumps,
                            const WFJumps *&devicePowers) {
     static wf_events::Pages storage(jumps);
     devicePowers = storage.jumps;
     // A script may have changed the RNG or rates since the last request.
     // Reject its lookahead before handing any candidates to the caller.
-    if (!storage.queued || start.low!=storage.pending.low || start.high!=storage.pending.high ||
-        std::memcmp(&storage.spec,&model,sizeof(model))) storage.submit(start,model);
+    if (!storage.queued || storage.count!=pageCount || start.low!=storage.pending.low || start.high!=storage.pending.high ||
+        std::memcmp(&storage.spec,&model,sizeof(model))) storage.submit(start,model,pageCount);
     check(cudaStreamSynchronize(storage.stream));
     const auto *pages = storage.host[storage.slot];
     storage.slot ^= 1;
     storage.pending = next;
     storage.spec = model;
     storage.queued = true;
-    storage.submit(next,model);
+    storage.submit(next,model,pageCount);
     return pages;
 }

@@ -11,11 +11,13 @@ BASE_FLAGS = ("", "_PERSIST", "_TALLY", "_FILTER", "_MAP", "_PARENTS", "_TOKENS"
 LOOP_FLAGS = ("_LOOP", "_TREES", "_PRUNE", "_COMPACT", "_SIMPLIFY", "_WINDOW")
 
 
-def environment(*, check=False, check_trees=False, depth=None):
+def environment(*, check=False, check_trees=False, depth=None, trace_batches=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")}
     env.update({"SLIM_GPU" + flag: "1" for flag in BASE_FLAGS + LOOP_FLAGS})
     if check:
         env["SLIM_GPU_CHECK_LOOP"] = "1"
+    if trace_batches:
+        env["SLIM_GPU_TRACE_BATCHES"] = "1"
     if check_trees:
         env["SLIM_GPU_CHECK_TREES"] = "1"
     if depth is not None:
@@ -44,7 +46,7 @@ class Report(NamedTuple):
 def report(stderr):
     rows = re.findall(r"^WF_LOOP (.+)$", stderr, re.M)
     if not rows:
-        raise ValueError("No resident WF report before first(). Check build flags and --population.")
+        raise ValueError("No resident WF report before first(). Check build flags and model eligibility.")
     return Report(*map(int, rows[-1].split()))
 
 
@@ -52,9 +54,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-loop", action="store_true", help="audit RNG, parent tables and registry")
     parser.add_argument("--check-trees", action="store_true", help="compare each simplification with tskit")
+    parser.add_argument("--trace-batches", action="store_true",
+                        help="report cohort sizes and the number of phenotypes recalculated on CUDA")
     parser.add_argument("--loop-depth", type=int, choices=range(1, 11))
-    parser.add_argument("binary", help="path to the fixed-size slim_gpu executable")
+    parser.add_argument("binary", help="path to the slim_gpu executable")
     parser.add_argument("args", nargs=argparse.REMAINDER, help="options and script passed directly to SLiM")
     args = parser.parse_args()
     os.execvpe(args.binary, [args.binary, *args.args],
-               environment(check=args.check_loop, check_trees=args.check_trees, depth=args.loop_depth))
+               environment(check=args.check_loop, check_trees=args.check_trees, depth=args.loop_depth,
+                           trace_batches=args.trace_batches))

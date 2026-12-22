@@ -1,14 +1,16 @@
 """Deterministic WF comparison plans. Safe to import without CUDA or tskit."""
 from dataclasses import dataclass
+from pathlib import Path
 
 from check_wf_models import short_models
-from wf_fuzz_models import MULTI_DEMES, NONWF, Case, benchmark_script, generate, population_model, two_populations
+from wf_fuzz_models import (MULTI_DEMES, NONWF, RESIZE_PATHS, Case, benchmark_script, generate,
+                            population_model, runtime_resize, two_populations)
 
 
 SIZES = (1, 7, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 257, 511,
          512, 513, 1000, 1023, 1024, 1025, 10000, 16383, 16384, 100000)
 HISTORIES = ("two", "mixed", "split")
-SUITES = ("fast", "smoke", "standard", "demes", "full", "nonwf")
+SUITES = ("fast", "smoke", "standard", "demes", "full", "nonwf", "runtime")
 
 # Short, distinct cases from the full sweep. One production-mode comparison
 # per case keeps process startup bounded. Half exercise tree recording.
@@ -56,7 +58,7 @@ class Trial:
     @property
     def archive(self):
         """Subdirectory used by the original, pre-suite stock archives."""
-        if self.scenario in MULTI_DEMES or self.is_nonwf:
+        if self.scenario in MULTI_DEMES or self.is_nonwf or self.scenario in ("runtime", "fluctuating"):
             return None
         if self.scenario == "short":
             return "fuzz-short-06e1585c"
@@ -67,7 +69,10 @@ class Trial:
         return "fuzz-06e1585c"
 
     def arguments(self, record):
-        args = ["-s", str(self.case.seed), "-d", f"N={self.n}", "-d", f"RECORD={'T' if record else 'F'}"]
+        args = ["-s", str(self.case.seed)]
+        if self.scenario != "fluctuating":
+            args.extend(["-d", f"N={self.n}"])
+        args.extend(["-d", f"RECORD={'T' if record else 'F'}"])
         for definition in self.case.defines:
             args.extend(["-d", definition])
         return args
@@ -109,6 +114,16 @@ def suite(name):
         for scenario in HISTORIES:
             for i in range(1 if name == "smoke" else 2):
                 yield randomized(scenario, 1000, 7301, i)
+        return
+    if name == "runtime":
+        for i, sizes in enumerate(RESIZE_PATHS):
+            yield Trial("runtime", sizes[0], 7301, i, runtime_resize(i))
+        # Seed 7301 first draws 21,680 diploids. This is a label for
+        # filtering the suite. The Eidos script draws all sizes itself.
+        script = Path(__file__).with_name("wf_fluctuating.slim").read_text()
+        yield Trial("fluctuating", 21680, 7301, 0, Case("random_resize", 7301, 1, 48, script))
+        for scenario in ("mixed", "four", "invalidate", "spatial"):
+            yield randomized(scenario, 1000, 7301, 0)
         return
     if name == "nonwf":
         for i in range(4):

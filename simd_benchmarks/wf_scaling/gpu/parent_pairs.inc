@@ -11,9 +11,9 @@ uint64_t limit = uint64_t(p0 * 9007199254740992.0);
 // The MCG has no increment. Independent jumps from the checkpoint
 // avoid a chain of four dependent 128-bit multiplies.
 constexpr auto m = PairEngine::step();
-for (int i=0; i<Batch::maxN; ++i) {
+for (int i=0; i<wfN(); ++i) {
     PairEngine start(rng);
-    draws->seeds[i] = start.checkpoint();
+    draws->seeds()[i] = start.checkpoint();
     // Two buffered strand bits let us test both zero-count draws. A
     // refill or an event goes through the normal interleaved draw path.
     if (bits >= 4) {  // Eidos_RandomBool stores a sentinel above the available bits.

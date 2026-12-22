@@ -40,7 +40,7 @@ struct Scan {
     int8_t ordinal[64][254];
     const WFWord *masks = nullptr;
     ParentSeed expected{};
-    int cursor = 0;
+    int cursor = 0, tiles = 0;
     Scan() {
         // 63 pairs use 126 count draws, 126 parent draws and two
         // strand refills. Invert this schedule for every initial phase.
@@ -64,8 +64,9 @@ struct Scan {
         }
     }
     int skip(ParentSeed seed,const WFSingle &spec) {
+        const int wfScanWords = tiles*32;
         if (!masks || cursor+256>=wfScanWords*128) {
-            masks = wfEventFlags(seed,spec,jumps);
+            masks = wfEventFlags(tiles,seed,spec,jumps);
             cursor = 0;
         }
         // Two parent draws precede the first count. Each bit tests a
@@ -76,6 +77,7 @@ struct Scan {
         return __builtin_ctz(unsigned(word>>((q/4)&31)) | (1u<<31));
     }
     unsigned single() const {
+        const int wfScanWords = tiles*32;
         int q = cursor+2;
         auto &word = masks[(q&3)*wfScanWords+q/128];
         int rank = __builtin_popcount(word.events & ((1u<<((q/4)&31))-1));
@@ -99,7 +101,8 @@ struct Scan {
 static Scan scan;
 static const bool scanEnabled = !std::getenv("SLIM_GPU_HOST_SCAN");
 auto initial = PairEngine(rng).checkpoint();
-if (!loop.consecutive || initial.low!=scan.expected.low || initial.high!=scan.expected.high) {
+if (!loop.consecutive || scan.tiles!=wfLookahead(wfN()) || initial.low!=scan.expected.low || initial.high!=scan.expected.high) {
+    scan.tiles = wfLookahead(wfN());
     scan.masks = nullptr;
     scan.pages = nullptr;
 }
@@ -111,11 +114,11 @@ if (scanEnabled && sparse && mutationRate+crossoverRate<=0.03) {
 #include "wf_sparse.inc"
 } else {
     scan.pages = nullptr;
-    for (int i=0;i<Batch::maxN;) {
+    for (int i=0;i<wfN();) {
         int first = i;
         WFSpan span{PairEngine(rng).checkpoint(),bits,first,0};
         // The position of the sentinel gives the count of available strands.
-        int end = std::min(Batch::maxN,i+(63-__builtin_clzll(bits))/2);
+        int end = std::min(wfN(),i+(63-__builtin_clzll(bits))/2);
         PairEngine start(rng);
         if (scanEnabled) {
             int count = std::min(end-i,scan.skip(span.seed,model));
@@ -140,7 +143,7 @@ if (scanEnabled && sparse && mutationRate+crossoverRate<=0.03) {
         int shift = (i-first)*2;
         bits >>= shift;
         rng = start;
-        if (i<Batch::maxN) {
+        if (i<wfN()) {
             bool refill = i==end;
             unsigned single = !refill && scanEnabled ? scan.single() : 0;
             if (single) {

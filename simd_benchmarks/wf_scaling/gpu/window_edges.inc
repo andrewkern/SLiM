@@ -1,7 +1,7 @@
 auto &edges = *static_cast<tsk_edge_table_t *>(treeRequest().edges);
 auto &w = treeWindow();
 int g = int(w.rows.size())-1;
-int n = Inheritance::size;
+int n = wfHaplosomes();
 int more = 0, previous = -1;
 for (int i=0; i<cutCount; ++i) more += sparseCuts[i].position > 0;
 // Stock multi-event edges arrive in increasing child order. Encode the
@@ -19,4 +19,4 @@ for (size_t i=edgeStart;i<edges.num_rows;++i) {
 }
 if (edges.num_rows!=edgeStart && tsk_edge_table_truncate(&edges,edgeStart)<0) std::abort();
 w.edgeCount += n+more;
-storeWindow(g,sparseCuts,cutCount);
+storeWindow(n,g,sparseCuts.data(),cutCount);

@@ -3,13 +3,14 @@
 TreeClock timer("restore_records");
 auto &saved = wfRecords();
 auto &dest = treeseq_[0].tables_;
-constexpr int width = TreeWindow::n;
+const int width = wfHaplosomes();
 int n = saved.nodes, e = saved.edges;
 std::vector<WFRecordedNode> nodes(n);
 std::vector<WFEdge> edges(e);
-static HaploIndex sources[width];
+static std::vector<HaploIndex> sources;
+sources.resize(width);
 bool latest = treeWindow().rows.empty();
-wfReadRecords(n,e,nodes.data(),edges.data(),saved.generations,latest ? sources : nullptr);
+wfReadRecords(n,e,nodes.data(),edges.data(),saved.generations,latest ? sources.data() : nullptr);
 std::vector<tsk_flags_t> flags(n);
 std::vector<double> times(n), left(e), right(e);
 std::vector<tsk_id_t> pop(n), parents(e), children(e);

@@ -8,7 +8,7 @@ FAMILIES = ("uniform", "hotspots", "gaps", "stacks", "crossovers", "dense",
             "fixation", "scaling", "maps", "resize", "remember", "effects",
             "silent", "restart", "long", "selection")
 MULTI_DEMES = {"three": 3, "four": 4, "five": 5}
-NONWF = ("nonwf", "spatial")
+NONWF = ("nonwf", "spatial", "invalidate")
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,46 @@ def benchmark_script(ticks):
 '''
 
 
+# Crossing a boundary in both directions exercises growth, graph changes,
+# and then reuse of a larger allocation for a smaller active cohort.
+RESIZE_PATHS = (
+    (127, 1025, 16385, 33001, 1023, 1024, 1, 127),
+    (16384, 131073, 10000, 16384),
+)
+RESIZE_PERIOD = 12
+
+
+def runtime_resize(index):
+    sizes = RESIZE_PATHS[index]
+    ticks = RESIZE_PERIOD * len(sizes)
+    # The interval crosses a size change and also simplifies within each cohort.
+    script = benchmark_script(ticks).split("1 early()")[0].replace(
+        "initializeTreeSeq();", "initializeTreeSeq(simplificationInterval=7);")
+    script += '1 early() { sim.addSubpop("p1", N); }\n'
+    for i in range(len(sizes)):
+        tick = RESIZE_PERIOD * (i + 1) + 1
+        script += f"""
+{tick} first() {{
+    catn("COHORT " + community.tick + " " + p1.individualCount);
+    catn(sim.mutations.id);
+    catn(sim.mutationCounts(NULL));
+    catn(format("%.17g", p1.cachedFitness(NULL)));
+}}
+"""
+        if i + 1 < len(sizes):
+            script += f"{tick} early() {{ p1.setSubpopulationSize({sizes[i+1]}); }}\n"
+    script += f"""
+{ticks+1} first() {{
+    sim.outputFull();
+    catn(format("%.17g", runif(16)));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    catn("COMPLETE");
+    sim.simulationFinished();
+}}
+"""
+    return Case("runtime_resize", 7301 + index, (2, 1)[index], ticks, script)
+
+
 def two_populations(master, index, n, scenario, ticks=140):
     # Use the same draw of the model parameters for each demographic history.
     rng = random.Random(f"two-v1/{master}/{index}/{n}")
@@ -57,7 +97,7 @@ def two_populations(master, index, n, scenario, ticks=140):
     seed = rng.randrange(1, 1 << 62)
     depth = rng.choice([1, 2, 4, 7, 10])
     if scenario == "mixed":
-        # Exactly one deme fits the CUDA build for ticks 2 through 98.
+        # From ticks 2 through 98 the demes have different sizes.
         other = rng.choice([n // 2, n - 1, n + 1, n + n // 2]) if n > 1 else 2
         definitions += (f"OTHER={other}",)
         script += '''
@@ -86,6 +126,9 @@ def population_model(master, index, n, scenario, ticks):
     if scenario == "spatial":
         filename = "nonwf_spatial.slim"
         family = "spatial_2d"
+    elif scenario == "invalidate":
+        family = "scattered_phenotypes"
+        filename = "nonwf_overlap.slim"
     elif scenario == "nonwf":
         filename = "nonwf_overlap.slim"
         definitions += (f"FIXED_COHORT={'T' if index % 2 else 'F'}",)
@@ -96,6 +139,18 @@ def population_model(master, index, n, scenario, ticks):
                         f"A={rng.uniform(0.003, 0.04)}", f"B={rng.uniform(0.04, 0.11)}")
         family = {"three": "stepping_stone", "four": "bottleneck", "five": "hub"}[scenario]
     script = Path(__file__).with_name(filename).read_text()
+    if scenario == "invalidate":
+        # One child per adult. Tree recording forbids changing an adult's
+        # genome. Cache two newborns instead to leave holes in the batch.
+        script += """
+2: early() {
+    if (p1.individualCount < 10) stop("Need five surviving adults.");
+    if (RECORD)
+        p1.individuals[p1.individuals.age == 0][c(1, 3)].demandPhenotypeForIndividuals();
+    else
+        p1.haplosomes[c(0, 4)].addNewMutation(m2, -0.025, 700000 + community.tick);
+}
+"""
     return Case(family, seed, 2, ticks, script, definitions)
 
 

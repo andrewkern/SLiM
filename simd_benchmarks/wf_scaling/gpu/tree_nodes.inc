@@ -4,14 +4,19 @@ auto &request = treeRequest();
 if (request.children) {
     TreeClock nodeClock("nodes");
     auto **children = static_cast<Individual **>(request.children);
-    constexpr int n = Inheritance::size;
+    const int n = wfHaplosomes();
     if (haplosome_metadata_size_ != sizeof(HaplosomeMetadataRec)) std::abort();
 #include "window_nodes.inc"
-    static tsk_flags_t nodeFlags[n];
-    static double times[n];
-    static tsk_id_t populations[n];
-    static HaplosomeMetadataRec records[n];
-    static tsk_size_t offsets[n+1];
+    static std::vector<tsk_flags_t> nodeFlags;
+    nodeFlags.resize(n);
+    static std::vector<double> times;
+    times.resize(n);
+    static std::vector<tsk_id_t> populations;
+    populations.resize(n);
+    static std::vector<HaplosomeMetadataRec> records;
+    records.resize(n);
+    static std::vector<tsk_size_t> offsets;
+    offsets.resize(n+1);
     for (int i=0; i<n/2; ++i) {
         auto pid = SLiM_GetNextPedigreeID();
         if (!i) request.firstPid = pid;
@@ -29,8 +34,8 @@ if (request.children) {
             offsets[j+1] = (j+1)*sizeof(records[0]);
         }
     }
-    int err = tsk_node_table_append_columns(&shared_node_table, n, nodeFlags, times,
-        populations, nullptr, reinterpret_cast<const char *>(records), offsets);
+    int err = tsk_node_table_append_columns(&shared_node_table, n, nodeFlags.data(), times.data(),
+        populations.data(), nullptr, reinterpret_cast<const char *>(records.data()), offsets.data());
     if (err < 0) handle_error("tsk_node_table_append_columns", err);
     request.children = nullptr;
     request.edges = &treeseq_[0].tables_.edges;

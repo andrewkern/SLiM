@@ -95,19 +95,19 @@ and `SLIM_GPU_SIMPLIFY` in addition to the fast resident settings.
 
 ```sh
 g=simd_benchmarks/wf_scaling/gpu
+python3 "$g/build.py" "$work/resident" "$work/tree"
 for n in 100 1000 10000; do
     case "$n" in
         100) device=0; cpu=56 ;;
         1000) device=1; cpu=55 ;;
         10000) device=2; cpu=29 ;;
     esac
-    python3 "$g/build.py" "$work/resident" "$work/tree$n" --population "$n"
     CUDA_VISIBLE_DEVICES=$device python3 "$g/end_to_end.py" "$work/base/slim" \
-        "$work/tree$n/slim_gpu" "$work/n$n.csv" --population "$n" --cpu "$cpu" \
+        "$work/tree/slim_gpu" "$work/n$n.csv" --population "$n" --cpu "$cpu" \
         --record-only --simplify
 done
 python3 "$g/end_to_end_summary.py" "$work/n100.csv" "$work/n1000.csv" "$work/n10000.csv"
-python3 "$g/end_to_end.py" "$work/base/slim" "$work/tree10000/slim_gpu" \
+python3 "$g/end_to_end.py" "$work/base/slim" "$work/tree/slim_gpu" \
     "$work/check.csv" --population 10000 --cpu 29 --record-only --check-trees \
     --stress --steps 210 --seeds 41
 ```

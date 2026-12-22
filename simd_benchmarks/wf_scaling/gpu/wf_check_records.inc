@@ -13,8 +13,8 @@ if (rc<0) handle_error("sort resident WF reference",rc);
 rc = tsk_table_collection_deduplicate_sites(&reference,0);
 if (rc<0) handle_error("deduplicate resident WF sites",rc);
 int n = int(reference.nodes.num_rows);
-std::vector<tsk_id_t> samples(TreeWindow::n), index(n);
-for (int i=0;i<TreeWindow::n;++i) samples[i] = n-TreeWindow::n+i;
+std::vector<tsk_id_t> samples(wfHaplosomes()), index(n);
+for (int i=0;i<wfHaplosomes();++i) samples[i] = n-wfHaplosomes()+i;
 tsk_flags_t flags = TSK_SIMPLIFY_FILTER_SITES | TSK_SIMPLIFY_KEEP_INPUT_ROOTS |
                     TSK_SIMPLIFY_NO_FILTER_NODES | TSK_SIMPLIFY_NO_UPDATE_SAMPLE_FLAGS;
 if (!retain_coalescent_only_) flags |= TSK_SIMPLIFY_KEEP_UNARY_IN_INDIVIDUALS;

@@ -42,6 +42,62 @@ class Plans(unittest.TestCase):
         self.assertEqual(sum(len(t.modes("both")) * 2 for t in trials if not t.padded), 2866)
         self.assertEqual(sum(len(t.modes("both")) * 2 for t in trials if t.padded), 80)
 
+    def test_runtime_suite_checks_every_cohort(self):
+        trials = list(suite("runtime"))
+        self.assertEqual({t.scenario for t in trials},
+                         {"runtime", "fluctuating", "mixed", "four", "invalidate", "spatial"})
+        self.assertGreater(len({t.n for t in trials}), 1)
+        for trial in (t for t in trials if t.scenario == "runtime"):
+            sizes = runner.RESIZE_PATHS[trial.index]
+            period = runner.RESIZE_PERIOD
+            self.assertEqual(trial.n, sizes[0])
+            self.assertEqual(trial.n, sizes[-1])
+            self.assertEqual(trial.case.script.count("setSubpopulationSize("), len(sizes)-1)
+            stdout = "".join(f"COHORT {(i+1)*period+1} {n}\n" for i, n in enumerate(sizes))
+            trace = "".join(f"FITNESS_BATCH {i*period+1} {n} {n}\nWF_COHORT {i*period+2} {n}\n"
+                            for i, n in enumerate(sizes))
+            runner.observations(trial, stdout)
+            with self.assertRaisesRegex(ValueError, "Expected cohorts"):
+                runner.observations(trial, stdout.split("\n", 1)[1])
+            steps = trial.case.ticks - len(sizes)
+            result = dict(steps=steps, verified=steps)
+            self.assertFalse(runner.coverage(trial, "audit", False, result, trace))
+            no_seed = trace.split("\n", 1)[1]
+            self.assertTrue(runner.coverage(trial, "audit", False, result, no_seed))
+            wrong = trace.replace(f"WF_COHORT 2 {trial.n}", "WF_COHORT 2 17")
+            self.assertTrue(runner.coverage(trial, "audit", False, result, wrong))
+            self.assertTrue(runner.coverage(trial, "audit", False, dict(steps=1, verified=1), trace))
+
+    def test_population_size_drawn_by_script(self):
+        trial = next(t for t in suite("runtime") if t.scenario == "fluctuating")
+        self.assertFalse(any(a.startswith("N=") for a in trial.arguments(True)))
+        sizes = [trial.n] + list(range(501, 532))
+        stdout = "".join(f"TARGET {t} {n}\nSIZE {t} {n}\n" for t, n in enumerate(sizes, 1))
+        runner.observations(trial, stdout)
+        with self.assertRaisesRegex(ValueError, "random population sizes"):
+            runner.observations(trial, stdout.replace("SIZE 2 501", "SIZE 2 510"))
+        trace = "".join(f"FITNESS_BATCH {t} {n} {n}\n" for t, n in enumerate(sizes + sizes[-1:], 1))
+        trace += "WF_COHORT 34 531\n"
+        result = dict(steps=15, verified=15)
+        self.assertFalse(runner.coverage(trial, "audit", True, result, trace, stdout=stdout))
+        for wrong in (trace.replace("33 531 531", "33 501 501"), trace.replace("34 531", "34 501")):
+            self.assertTrue(runner.coverage(trial, "audit", True, result, wrong, stdout=stdout))
+
+    def test_partial_batch_coverage(self):
+        trial = next(t for t in suite("runtime") if t.scenario == "invalidate")
+        stdout = "".join(f"CANDIDATES {i} 1000\n" for i in range(1, trial.case.ticks + 1))
+        for record in (False, True):
+            expected = 498 if record else 502
+            trace = "GPU 1 tick 1 entries 0 runs 1\nWF_SIMPLIFY 0 1\nFITNESS_BATCH 1 1000 1000\n"
+            trace += "".join(f"FITNESS_BATCH {i} 1000 {expected}\n" for i in range(2, trial.case.ticks + 1))
+            result = runner.counters(trace, nonwf=True)
+            self.assertEqual(result["partial_batches"], trial.case.ticks - 1)
+            self.assertEqual(result["min_active"], expected)
+            self.assertFalse(runner.coverage(trial, "audit", record, result, trace, stdout=stdout))
+            for replacement in ("2 1000 0", "2 1000 500", "2 999 498", "3 1000 498", "2 1000 1001"):
+                wrong = trace.replace(f"BATCH 2 1000 {expected}", "BATCH " + replacement)
+                self.assertTrue(runner.coverage(trial, "audit", record, result, wrong, stdout=stdout))
+
     def test_fast_is_diverse_and_replayable(self):
         fast = list(suite("fast"))
         self.assertEqual({t.n for t in fast}, {1000})
@@ -209,11 +265,16 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(self.result(change, True), result)
 
     def test_unexpected_fallback_and_incomplete_audits(self):
-        for history, expected in (("two", 280), ("mixed", 183), ("three", 420), ("four", 488), ("five", 700)):
+        for history, expected in (("two", 280), ("mixed", 280), ("three", 420), ("four", 560), ("five", 700)):
             trial = randomized(history, 1000, 7301, 0)
             counts = dict(steps=0, verified=0, ordinary_gpu_fitness=expected)
             self.assertFalse(runner.coverage(trial, "audit", False, counts, ""))
             counts["ordinary_gpu_fitness"] -= 1
+            self.assertTrue(runner.coverage(trial, "audit", False, counts, ""))
+        for history, expected in (("mixed", 183), ("four", 488)):
+            trial = randomized(history, 1000, 7301, 0)
+            counts = dict(steps=0, verified=0, ordinary_gpu_fitness=expected)
+            self.assertFalse(runner.coverage(trial, "audit", False, counts, "", legacy=True))
             self.assertTrue(runner.coverage(trial, "audit", False, counts, ""))
         split = randomized("split", 1000, 7301, 0)
         counts = dict(steps=75, entries=2, verified=75, ordinary_gpu_fitness=127)
@@ -279,6 +340,28 @@ class Comparison(unittest.TestCase):
 
 
 class Archive(unittest.TestCase):
+    def test_runtime_reuses_one_executable_for_every_size(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(runner.os, "sched_getaffinity", return_value={0}, create=True), \
+                patch.object(runner.shutil, "which", return_value="taskset"), \
+                patch.object(runner, "compare", return_value=[{"result": "ok"}]) as compare, \
+                contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            stock, gpu = root / "stock", root / "slim_gpu"
+            for exe in (stock, gpu):
+                exe.write_text(exe.name)
+                exe.chmod(0o755)
+            options = ["--suite", "runtime", "--mode", "fast", "--record", "off"]
+            out = root / "out"
+            self.assertEqual(runner.main([str(stock), str(gpu), str(out), *options]), 0)
+            trials = list(suite("runtime"))
+            self.assertEqual([c.args[1] for c in compare.call_args_list], [gpu.resolve()] * len(trials))
+            config = json.loads((out / "config.json").read_text())
+            self.assertEqual(config["gpu_sha256"], {str(t.n): stock_cache.digest(gpu) for t in trials})
+            with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                runner.main([str(stock), str(root), str(root / "other"), *options])
+            self.assertIn("one slim_gpu executable", errors.getvalue())
+
     def test_missing_reference_stops_and_names_the_case(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "run") as execute, \
                 patch.object(runner.os, "sched_getaffinity", return_value={0}, create=True), \

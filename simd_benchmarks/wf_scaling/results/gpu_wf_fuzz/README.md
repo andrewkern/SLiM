@@ -2,6 +2,9 @@
 
 The [packaged comparison runner](../../gpu/WF_EQUIVALENCE.md) replays
 this matrix with `--suite full`. Use `--fast` for twelve short cases.
+These archived results predate [runtime population sizes](../gpu_runtime/README.md).
+The updated executable covers resized demes and nonWF candidate batches
+that the original size-specific builds skipped.
 
 **All 2,866 WF comparisons with identical simulation settings matched stock**
 after correcting a [short-chromosome crossover error](#short-chromosomes)
@@ -168,6 +171,8 @@ the individual locations in the three recorded stock tree sequences.
 The GPU builds matched the encoded tables except for provenance. Only
 the first pre-selection population matched the compiled size in these
 runs. CUDA fitness ran then and tree simplification used the fallback.
+The [spatial timing study](../gpu_spatial/README.md) measures this model
+through N = 100,000 with fixed genetic rates.
 
 ## What the comparison checks
 
@@ -261,7 +266,7 @@ when upgrading from a previous version.
 
 ```sh
 d=simd_benchmarks/wf_scaling
-python3 "$d/gpu/fuzz_wf.py" "$d/.stock-cache/slim" "$d/gpu/build" \
+python3 "$d/gpu/fuzz_wf.py" "$d/.stock-cache/slim" "$d/gpu/build/runtime/slim_gpu" \
     "$(mktemp -d)/full" --suite full --reuse-stock "$d/.stock-cache"
 ```
 
@@ -274,21 +279,21 @@ d=simd_benchmarks/wf_scaling
 a="$d/.stock-cache"
 work=$(mktemp -d)
 for suite in demes nonwf; do
-    python3 "$d/gpu/fuzz_wf.py" "$a/slim" "$d/gpu/build" "$work/$suite" \
+    python3 "$d/gpu/fuzz_wf.py" "$a/slim" "$d/gpu/build/runtime/slim_gpu" "$work/$suite" \
         --suite "$suite" --stock-cache "$a"
 done
 for scenario in three four five nonwf spatial; do
     cases=1
     if [ "$scenario" = nonwf ]; then cases=2; fi
-    python3 "$d/gpu/fuzz_wf.py" "$a/slim" "$d/gpu/build" "$work/large-$scenario" \
+    python3 "$d/gpu/fuzz_wf.py" "$a/slim" "$d/gpu/build/runtime/slim_gpu" "$work/large-$scenario" \
         --scenario "$scenario" --population 10000 --cases "$cases" --stock-cache "$a"
 done
 ```
 
 ### Individual cohorts
 
-Follow the [build instructions](../../gpu/WF_LOOP.md#build-and-run) for
-each required N. These commands use the local, ignored build and stock
+Follow the [build instructions](../../gpu/WF_LOOP.md#build-and-run) once
+for all sizes. These commands use the local, ignored build and stock
 directories. On a new machine, point the commands at your serial stock
 and CUDA executables and use `--save-stock` with a fresh archive on
 the first run. Reuse requires the same binary digest, script, arguments
@@ -301,22 +306,22 @@ a="$d/.stock-cache"
 work=$(mktemp -d)
 export CUDA_VISIBLE_DEVICES=1
 for scenario in two mixed split; do
-    python3 "$g/fuzz_wf.py" "$a/slim" "$g/build" "$work/$scenario" \
+    python3 "$g/fuzz_wf.py" "$a/slim" "$g/build/runtime/slim_gpu" "$work/$scenario" \
         --population 1000 --cpu 54 --scenario "$scenario" --cases 16 \
         --reuse-stock "$a/fuzz-06e1585c"
-    python3 "$g/fuzz_wf.py" "$a/slim" "$g/build" "$work/long-$scenario" \
+    python3 "$g/fuzz_wf.py" "$a/slim" "$g/build/runtime/slim_gpu" "$work/long-$scenario" \
         --population 1000 --cpu 54 --scenario "$scenario" --cases 2 \
         --steps 5000 --timeout 300 --reuse-stock "$a/fuzz-long-06e1585c"
 done
 for n in 10000 100000; do
-    python3 "$g/end_to_end.py" "$a/slim" "$g/build/$n/slim_gpu" "$work/$n.csv" \
+    python3 "$g/end_to_end.py" "$a/slim" "$g/build/runtime/slim_gpu" "$work/$n.csv" \
         --population "$n" --cpu 54 --seeds 41 42 --check-loop --check-trees \
         --require-records --require-full-fitness --reuse-stock "$a/runs"
 done
-python3 "$g/fuzz_wf.py" "$a/slim" "$g/build" "$work/one" \
+python3 "$g/fuzz_wf.py" "$a/slim" "$g/build/runtime/slim_gpu" "$work/one" \
     --population 100 --cpu 54 --seed 7301 --start 5 --cases 1 \
     --reuse-stock "$a/fuzz-06e1585c"
-python3 "$g/check_wf_models.py" "$a/slim" "$g/build/100/slim_gpu" "$work/short.csv" \
+python3 "$g/check_wf_models.py" "$a/slim" "$g/build/runtime/slim_gpu" "$work/short.csv" \
     --population 100 --cpu 54 --seed 631 --short \
     --reuse-stock "$a/fuzz-short-06e1585c"
 ```
@@ -334,8 +339,8 @@ histories above and 16 one-deme cases at each of the [24 build sizes](builds.csv
 extended to 48 at N = 100, 32 at 1,000 and 24 at 10,000. Master 51719
 adds 64 one-deme cases at N = 100, 48 at 1,000 and 32 each at 33 and 1,025.
 
-Build the [standalone sampler](../gpu_wf_loop/README.md#reproduce) for
-the desired N. Run `"$work/check_alias" --fuzz 1000 1059000` to compare
+Build the [standalone sampler](../gpu_runtime/README.md) once.
+Run `"$work/check_alias" --population "$n" --fuzz 1000 1059000` to compare
 the first thousand generated vectors plus the fixed checks. The
 [current sampler test](../gpu_wf_sparse/README.md#validation) includes
 128 additional checks for a total of 289 fixed vectors. To

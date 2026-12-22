@@ -19,14 +19,14 @@ python3 -m pip install -r "$g/requirements-wf.txt"
 python3 "$g/fuzz_wf.py" --fast --list
 ```
 
-Set `stock` to your serial reference executable. Set `gpu` to a single
-N = 1,000 `slim_gpu` or a directory containing `1000/slim_gpu`. Choose
+Set `stock` to your serial reference executable and `gpu` to one
+`slim_gpu` executable. The same file runs every population size. Choose
 an available GPU. The first invocation saves missing stock results.
 Later invocations with the same cache only rerun the GPU comparisons.
 
 ```sh
 stock="$d/.stock-cache/slim"
-gpu="$g/build"
+gpu="$g/build/runtime/slim_gpu"
 export CUDA_VISIBLE_DEVICES=0
 python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/fast" \
     --fast --stock-cache "$d/.stock-cache"
@@ -40,11 +40,12 @@ executables run on the first available CPU by default. Override it with
 
 ## Choose coverage
 
-| Option | GPU comparisons | Required builds | Coverage |
+| Option | GPU comparisons | Starting N per deme | Coverage |
 |---|---:|---|---|
 | `--fast` or `--suite fast` | 12 | 1,000 | 12 distinct models, one recording setting each |
 | `--suite smoke` | 16 | 1,000 | Dense crossovers and three two-deme histories, both recording settings and both GPU modes |
 | `--suite standard` | 88 | 1,000 | All 16 single-deme families and two seeds per two-deme history, both settings and modes |
+| `--suite runtime` | 28 | 127, 1,000, 16,384, 21,680 | Growth and contraction in the same process, unequal demes, overlapping generations and 2D space |
 | `--suite demes` | 24 | 1,000 | Three, four and five demes, two seeds per history, both settings and modes |
 | `--suite full` | 2,866 + 80 padded | 24 sizes | The WF matrix, including `demes`, three more histories at N = 10,000, 5,000-tick runs and short chromosomes |
 | `--suite nonwf` | 24 | 1,000 | Two nonspatial models and a 2D spatial model, two seeds each, both recording settings and GPU modes |
@@ -55,7 +56,7 @@ resizing with selfing, remembered samples, steady migration, unequal deme
 sizes and a split followed by admixture and removal. The cases span
 42–140 ticks. `wf_suites.py` fixes each model, seed and recording setting.
 Add `--list` to see the case IDs, families, recording settings and GPU modes
-without running simulations. Use `--list-sizes` to print only the required N values.
+without running simulations. Use `--list-sizes` to print the initial N values.
 
 `--fast` selects models. `--mode fast` alone keeps the selected model set
 and disables internal audits. `--mode audit` adds internal checks of the
@@ -64,7 +65,7 @@ override the plan. For example, `--fast --mode audit --record both`
 runs 24 comparisons. `--record off` and plan inspection work without tskit.
 
 With multiple demes the resident generation loop pauses. Ordinary CUDA fitness
-can process each deme of the compiled size. The split case checks both
+processes each eligible deme at its own size. The split case checks both
 exit and re-entry. With recording enabled the runner compares the encoded
 tskit tables, including metadata and row order. It ignores provenance and
 file UUIDs. The output comparison covers the population dumps, mutation
@@ -77,13 +78,50 @@ crash with padding disabled. The GPU executable runs the unpadded model.
 The full plan uses audit-only runs for the short tests and benchmark,
 matching the original study. Standalone GSL sampler tests are separate.
 
+## Testing runtime sizes
+
+Run the suite with the same executable used for `--fast`.
+
+```sh
+python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/runtime" \
+    --suite runtime --stock-cache "$d/.stock-cache"
+```
+
+The two resize models hold each size for 12 ticks and simplify every
+seven ticks when recording. One goes from 127 through 1,025, 16,385,
+33,001, 1,023, 1,024 and 1, then returns to 127. The other grows from
+16,384 to 131,073, shrinks to 10,000 and returns to 16,384. The runner
+checks stock population counts, cached fitness, mutation state, RNG
+probes, final genomes and recorded tables. It also requires resident
+execution for 11 generations at each size, with the correct cohort width
+on every entry.
+
+A [third WF model](wf_fluctuating.slim) chooses a new size using SLiM's
+random stream on each of the first 32 ticks. It receives no `N` argument.
+Seed 7301 starts at 21,680. The runner verifies all 32 target sizes
+against the actual counts in the next generation. A final observation
+in `first()` at tick 33 causes a fresh fitness batch. The last 15
+generations must run on the GPU at the final size. This case checks
+the recorded locations as part of the full individuals table.
+
+The remaining cases check both demes when they trade
+sizes, a four-deme bottleneck, and nonWF populations before selection.
+The `invalidate` model changes two nonadjacent adults' genomes with
+recording off. With recording on, SLiM prohibits those changes, so the
+model precomputes two nonadjacent newborn phenotypes. The runner checks
+that the batch contains exactly the number of newborns plus two or minus
+two respectively, after the first tick.
+
+For archived runs only, the other suites still accept a directory with
+`<N>/slim_gpu` subpaths. This selects the old size-specific coverage
+expectations. Always pass the actual executable for current builds.
+
 ## Checking cached fitness at fixation
 
 Three cases in the full suite fix selected alleles in the last generation
 before a fitness read. They expose an ordering error even when the final
 genomes and future RNG draws match. A fixed allele must stop contributing
-to the fitness of that generation. Use builds for N = 1 and N = 1,025
-to repeat these checks with both recording settings and both GPU modes.
+to the fitness of that generation. Repeat these checks at N = 1 and N = 1,025 with both recording settings and both GPU modes.
 
 ```sh
 for case_id in resident-n1-s7301-i5-t100 resident-n1025-s7301-i4-t100 \
@@ -95,7 +133,7 @@ done
 
 ## More populations and overlapping generations
 
-Use the same stock executable, N = 1,000 GPU build and cache as above.
+Use the same stock and GPU executables and cache as above.
 
 ```sh
 for suite in demes nonwf; do
@@ -137,10 +175,15 @@ one position inside the square and both axes must show variation.
 before selection over the whole run. At least one must do so.
 
 For all three models, the runner checks that newborns and older individuals coexist.
-It records when fitness first used CUDA, when a batch was first declined,
-and how often the pre-selection size equalled N. The WF loop fields stay
-empty because nonWF ticks do not emit that report. These checks establish
-compatibility for the tested models. They do not measure nonWF speedup.
+Each tick must have a CUDA fitness batch with the exact pre-selection
+count observed by stock. `ordinary_gpu_fitness` counts batches.
+`partial_batches` counts batches that reused some cached phenotypes.
+`min_active` and `max_active` describe the number actually recomputed.
+`max_candidates` gives the largest pre-selection population. The WF
+loop fields stay empty because nonWF ticks do not emit that report. These checks establish
+compatibility for the tested models. For speedup over stock, the
+[spatial benchmark](../results/gpu_spatial/README.md) holds the genetic
+rates and simplification interval fixed across population sizes.
 
 ## Replaying and expanding tests
 
@@ -162,7 +205,8 @@ python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/new" \
 
 Without a suite, `--scenario resident` cycles through the single-deme
 families. Select `two`, `mixed` or `split` for two demes, `three`, `four`
-or `five` for larger networks, or `nonwf` or `spatial` for overlapping generations.
+or `five` for larger networks, or `nonwf`, `invalidate` or `spatial` for
+overlapping generations.
 Use `--steps` to change the default 140 ticks. The demographic events
 require at least 99 ticks for `mixed`, 88 for `split` and 87 for the other
 histories. The generator seed, index and N
@@ -193,15 +237,13 @@ stock="$work/stock/slim"
 cmake -G "Unix Makefiles" -S . -B "$work/base" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-DSLIM_GPU_RUN_CACHE
 cmake --build "$work/base" --target slim -j 12
-gpu="$work/build"
-for n in $(python3 "$g/fuzz_wf.py" --fast --list-sizes); do
-    python3 "$g/build.py" "$work/base" "$gpu/$n" --population "$n" --arch sm_80
-done
+python3 "$g/build.py" "$work/base" "$work/build" --arch sm_80
+gpu="$work/build/slim_gpu"
 python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$work/fast" --fast --stock-cache "$work/cache"
 ```
 
-Replace `--fast` with `--suite full` in the build loop and comparison
-command for the complete matrix. Use `--population 100 1000` with
+Replace `--fast` with `--suite full` in the comparison command for the
+complete matrix. Use `--population 100 1000` with
 `--suite full` to select just those sizes. Full stock runs at 100,000
 diploids can take many minutes each.
 

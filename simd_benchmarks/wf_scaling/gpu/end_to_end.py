@@ -316,7 +316,7 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                 if name == "gpu" and args.require_full_fitness and counts[0] != args.steps:
                     raise ValueError(f"Last CUDA fitness marker {counts[0]}, expected {args.steps} at seed {seed}")
                 if name == "gpu" and not counts[0]:
-                    raise ValueError("No CUDA fitness batches. Check --population at build time.")
+                    raise ValueError("No CUDA fitness batches. Check model eligibility and CUDA flags.")
                 if name == "gpu" and args.trees and record and args.steps >= 200 and not counts[2]:
                     raise ValueError("Missing tree parent batches: "+result.stderr[-600:])
                 simplifies = ["",""]

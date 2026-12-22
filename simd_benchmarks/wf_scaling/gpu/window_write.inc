@@ -2,7 +2,7 @@ TreeClock writeTime("write");
 auto &win = treeWindow();
 auto &t = treeseq_[0].tables_;
 auto &mut = t.mutations;
-constexpr int width = TreeWindow::n;
+const int width = wfHaplosomes();
 int count = 0;
 int mutations = int(mut.num_rows)-win.firstMutation;
 // Pending mutations are the only tskit rows that refer to virtual nodes.
@@ -10,9 +10,10 @@ int stop = win.base()+width;
 for (int i=win.firstMutation; i<int(mut.num_rows); ++i)
     if (mut.node[i]<win.first || mut.node[i]>=stop) std::abort();
 // Only the last cohort needs its immediate parent pedigree IDs.
-static HaploIndex lastSources[width];
+static std::vector<HaploIndex> lastSources;
+lastSources.resize(width);
 auto *links = compactWindow(win.rows.size(), simplify, win.first,
-    mutations ? mut.node+win.firstMutation : nullptr, mutations, count, lastSources);
+    mutations ? mut.node+win.firstMutation : nullptr, mutations, count, lastSources.data());
 static std::vector<tsk_flags_t> flagsOut;
 static std::vector<double> timesOut, l, r;
 static std::vector<tsk_id_t> pop, parents, childIds;

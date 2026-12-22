@@ -254,7 +254,7 @@ __global__ void wfSquash(WFWork w, const int *order, int n) {
 static WFStorage &wfStorage() { static WFStorage storage; return storage; }
 
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
-                int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident) {
+                int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident, int cohort) {
     // Edges arrive sorted by parent time. Count dependency levels in a
     // single pass, including cross-generation links from prior simplification.
     std::vector<int> order, offsets(2);
@@ -286,7 +286,8 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
     if (flags) check(cudaMemcpy(w.flags,flags,n,cudaMemcpyHostToDevice));
     else {
         // The resident recorder has no remembered or linked individuals.
-        int first = n-2*Batch::maxN;
+        if (cohort<=0 || cohort>n) return false;
+        int first = n-cohort;
         check(cudaMemsetAsync(w.flags,0,first));
         check(cudaMemsetAsync(w.flags+first,1,n-first));
     }

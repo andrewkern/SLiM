@@ -1,0 +1,5 @@
+family,ticks,audits,original_steps,runtime_steps,original_fitness,runtime_fitness
+resize,varied,76,2628,3884,1370,1466
+mixed,140,56,0,0,10248,15680
+mixed,5000,4,0,0,39612,40000
+bottleneck,140,6,0,0,2928,3360

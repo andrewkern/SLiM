@@ -16,7 +16,7 @@ import time
 import stock_cache
 import wf_loop
 import wf_suites
-from wf_fuzz_models import MULTI_DEMES, NONWF
+from wf_fuzz_models import MULTI_DEMES, NONWF, RESIZE_PATHS, RESIZE_PERIOD
 
 try:
     import _tskit
@@ -51,6 +51,15 @@ def first_difference(a, b):
             f"stock {a[start:offset+45]!r} GPU {b[start:offset+45]!r}")
 
 
+BATCH_FIELDS = ("ordinary_gpu_fitness", "partial_batches", "min_active", "max_active", "max_candidates")
+
+
+def fitness_batches(stderr):
+    """Return (tick, individuals presented, phenotypes actually recomputed)."""
+    return [tuple(map(int, row)) for row in
+            re.findall(r"^FITNESS_BATCH (\d+) (\d+) (\d+)$", stderr, re.M)]
+
+
 def counters(stderr, *, nonwf=False):
     counts = re.findall(r"^WF_SIMPLIFY (\d+) (\d+)$", stderr, re.M)
     records = re.findall(r"^WF_RECORDS (\d+) ", stderr, re.M)
@@ -58,8 +67,14 @@ def counters(stderr, *, nonwf=False):
                  gpu_simplified=int(counts[-1][0]) if counts else 0,
                  simplified=int(counts[-1][1]) if counts else 0)
     if nonwf:
-        # Only WF ticks emit WF_LOOP. The ordinary hook logs its first batch
-        # and then every hundredth, so it cannot provide a total here.
+        # The default marker is sampled. Only an explicit trace provides totals.
+        batches = fitness_batches(stderr)
+        if batches:
+            active = [a for _, _, a in batches]
+            trees.update(ordinary_gpu_fitness=len(batches),
+                         partial_batches=sum(a < n for _, n, a in batches),
+                         min_active=min(active), max_active=max(active),
+                         max_candidates=max(n for _, n, _ in batches))
         first = re.search(r"^GPU 1 tick (\d+) entries ", stderr, re.M)
         declined = re.search(r"^FITNESS_DECLINED (\d+) ", stderr, re.M)
         return dict(first_gpu_fitness_tick=int(first[1]) if first else None,
@@ -93,6 +108,10 @@ def spatial_observations(samples, stdout):
     return dict(xy_positions=sum(s[1] for s in samples), wrapped_births=int(wrapped[0]))
 
 
+def size_observations(stdout, label):
+    return [tuple(map(int, row)) for row in re.findall(rf"^{label} (\d+) (\d+)$", stdout, re.M)]
+
+
 def observations(trial, stdout):
     """Validate the demographic events independently of matching stdout."""
     ticks = [24, 50, 86, trial.case.ticks if trial.is_nonwf else trial.case.ticks + 1]
@@ -115,6 +134,19 @@ def observations(trial, stdout):
         if trial.scenario == "spatial":
             result.update(spatial_observations(samples, stdout))
         return result
+    if trial.scenario == "fluctuating":
+        targets = size_observations(stdout, "TARGET")
+        if ([t for t, _ in targets] != list(range(1, 33)) or targets[0][1] != trial.n
+                or any(n == m for (_, n), (_, m) in zip(targets, targets[1:]))
+                or targets != size_observations(stdout, "SIZE")):
+            raise ValueError("Missing or incorrect random population sizes")
+        return {}
+    if trial.scenario == "runtime":
+        expected = [(RESIZE_PERIOD * (i + 1) + 1, n) for i, n in enumerate(RESIZE_PATHS[trial.index])]
+        observed = size_observations(stdout, "COHORT")
+        if observed != expected:
+            raise ValueError(f"Expected cohorts {expected}, saw {observed}")
+        return {}
     if trial.scenario not in MULTI_DEMES:
         return {}
     count = MULTI_DEMES[trial.scenario]
@@ -136,21 +168,55 @@ def observations(trial, stdout):
     return totals
 
 
-def coverage(trial, mode, record, result, stderr):
+def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
     case = trial.case
     if trial.is_nonwf:
         if result["first_gpu_fitness_tick"] != 1:
             return "Missing initial CUDA fitness batch at the target size"
         if record and not result["simplified"]:
             return "Missing tree simplification diagnostics"
+        if not legacy and stdout is not None:
+            expected = [tuple(map(int, row)) for row in re.findall(r"^CANDIDATES (\d+) (\d+)$", stdout, re.M)]
+            batches = fitness_batches(stderr)
+            if len(batches) != case.ticks or len(expected) != case.ticks:
+                return f"Expected CUDA fitness on all {case.ticks} ticks, saw {len(batches)} batches"
+            for (tick, n), (observed, count, active) in zip(expected, batches):
+                if (tick, n) != (observed, count) or not 0 < active <= count:
+                    return f"Expected tick {tick} and {n} candidates, saw tick {observed}, {active} of {count}"
+                if trial.scenario == "invalidate" and tick > 1:
+                    recompute = n // 2 + (-2 if record else 2)
+                    if active != recompute:
+                        return f"Expected {recompute} active phenotypes at tick {tick}, saw {active}"
         return ""
     steps = result["steps"]
     if result["verified"] != (steps if mode == "audit" else 0):
         return "Incomplete resident audit"
-    if trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES:
-        # Only demes matching the fixed N use CUDA fitness. Mixed resizes
-        # one on 2..98 and the four-deme bottleneck resizes two on 50..85.
-        missed = {"mixed": 97, "four": 2 * 36}.get(trial.scenario, 0)
+    if trial.scenario in ("runtime", "fluctuating"):
+        if trial.scenario == "fluctuating":
+            # The last first() observation at tick 33 invalidates the
+            # parent map once more, then the final size remains resident.
+            targets = size_observations(stdout, "TARGET")
+            if len(targets) != 32:
+                return "Missing random population sizes"
+            last = targets[-1][1]
+            batches = targets + [(33, last)]
+            expected = [(34, last)]
+        else:
+            # One ordinary seed batch starts each constant-size interval.
+            sizes = RESIZE_PATHS[trial.index]
+            batches = [(RESIZE_PERIOD * i + 1, n) for i, n in enumerate(sizes)]
+            expected = [(tick + 1, n) for tick, n in batches]
+        starts = size_observations(stderr, "WF_COHORT")
+        # Ignore a trailing batch after simulationFinished() in the
+        # final first() block. It follows the observed generations.
+        seeds = [row for row in fitness_batches(stderr) if row[0] <= case.ticks]
+        if seeds != [(tick, n, n) for tick, n in batches]:
+            return f"Expected full CUDA batches at {batches}, saw {seeds}"
+        if starts != expected or steps != case.ticks - len(batches):
+            return f"Expected resident cohorts {expected}, saw {starts} and {steps} resident steps"
+    elif trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES:
+        # The archived per-N binaries skipped resized demes.
+        missed = {"mixed": 97, "four": 2 * 36}.get(trial.scenario, 0) if legacy else 0
         expected = MULTI_DEMES.get(trial.scenario, 2) * case.ticks - missed
         if steps or result["ordinary_gpu_fitness"] != expected:
             return f"Expected {expected} CUDA fitness batches and no resident steps"
@@ -181,7 +247,8 @@ def invoke(args, gpu, trial, record, mode, path):
     stock = mode == "stock"
     audit = mode == "audit"
     env = ({k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")} if stock
-           else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth))
+           else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth,
+                                    trace_batches=trial.is_nonwf or trial.scenario in ("runtime", "fluctuating")))
     if not stock and trial.is_nonwf:
         env["SLIM_GPU_TREE_TIMING"] = "1"
         env["SLIM_GPU_TRACE_FALLBACK"] = "1"
@@ -297,7 +364,8 @@ def compare(args, gpu, trial, record, directory):
                 except TREE_ERRORS as exc:
                     failed, detail = "invalid_trees", str(exc)
             if not failed:
-                problem = coverage(trial, mode, record, result, run.stderr)
+                legacy = getattr(args, "legacy_builds", False)
+                problem = coverage(trial, mode, record, result, run.stderr, legacy=legacy, stdout=ref.stdout)
                 if problem:
                     failed, detail = "coverage", problem
         result["result"] = failed or "ok"
@@ -308,8 +376,8 @@ def compare(args, gpu, trial, record, directory):
 
 def select_trials(parser, args):
     if args.population is not None:
-        if len(set(args.population)) != len(args.population) or not all(1 <= n <= 100000 for n in args.population):
-            parser.error("Population sizes must be distinct and between 1 and 100000")
+        if len(set(args.population)) != len(args.population) or not all(n > 0 for n in args.population):
+            parser.error("Population sizes must be positive and distinct")
     if args.suite:
         if any(value is not None for value in (args.seed, args.start, args.cases, args.scenario, args.steps)):
             parser.error("Use --population or --only to filter a fixed suite. Omit --suite for custom models.")
@@ -350,16 +418,16 @@ def main(argv=None):
     start_time = time.perf_counter()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stock", type=Path, nargs="?", help="serial stock executable")
-    parser.add_argument("gpu", type=Path, nargs="?", help="directory with <N>/slim_gpu builds or one executable")
+    parser.add_argument("gpu", type=Path, nargs="?", help="one slim_gpu executable for all sizes, or a legacy <N>/slim_gpu directory")
     parser.add_argument("out", type=Path, nargs="?", help="new directory for results and failure artifacts")
     preset = parser.add_mutually_exclusive_group()
     preset.add_argument("--suite", choices=wf_suites.SUITES,
-                        help="demes tests three to five populations, full covers WF, nonwf includes 2D spatial models")
+                        help="runtime tests size changes, full covers WF, nonwf includes 2D spatial models")
     preset.add_argument("--fast", dest="suite", action="store_const", const="fast",
                         help="12 diverse short comparisons at N=1000, equivalent to --suite fast")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--list", action="store_true", help="show the plan without running SLiM or requiring binaries")
-    preview.add_argument("--list-sizes", action="store_true", help="print just the required GPU build sizes")
+    preview.add_argument("--list-sizes", action="store_true", help="print just the population sizes in the plan")
     parser.add_argument("--only", metavar="CASE_ID", help="select a named suite case from results.csv")
     parser.add_argument("--population", type=int, nargs="+", help="diploids per deme or size filter for --suite")
     parser.add_argument("--cpu", type=int, help="CPU for both binaries (default first available)")
@@ -423,17 +491,19 @@ def main(argv=None):
         args.timeout = 1800 if args.suite == "full" else 120
     if args.timeout < 1:
         parser.error("Use a positive timeout")
-    if args.gpu.is_file() and len(populations) != 1:
-        parser.error("Multiple sizes require a directory of builds")
     args.stock = args.stock.resolve()
+    args.legacy_builds = args.gpu.is_dir()
+    if args.legacy_builds and args.suite == "runtime":
+        parser.error("The runtime suite requires one slim_gpu executable for all sizes")
     builds = {n: (args.gpu / str(n) / "slim_gpu" if args.gpu.is_dir() else args.gpu).resolve()
               for n in populations}
-    for path in [args.stock, *builds.values()]:
+    for path in [args.stock, *set(builds.values())]:
         if not path.is_file() or not os.access(path, os.X_OK):
             parser.error(f"Missing executable {path}")
+    digests = {path: stock_cache.digest(path) for path in set(builds.values())}
     metadata = dict(vars(args), population=populations, gpu_device=os.environ.get("CUDA_VISIBLE_DEVICES"),
                     stock_sha256=stock_cache.digest(args.stock), tskit_version=getattr(tskit, "__version__", None),
-                    gpu_sha256={n: stock_cache.digest(path) for n, path in builds.items()}, planned=planned)
+                    gpu_sha256={n: digests[path] for n, path in builds.items()}, planned=planned)
     if metadata["stock_sha256"] in metadata["gpu_sha256"].values():
         parser.error("Use an independent serial stock binary as the reference")
     if args.out.exists():
@@ -447,6 +517,7 @@ def main(argv=None):
     if any(t.scenario in MULTI_DEMES for t in trials):
         fields.extend("migrants_p1 migrants_p2 migrants_p3 migrants_p4 migrants_p5 pulse_migrants_p2".split())
     if any(t.is_nonwf for t in trials):
+        fields.extend(BATCH_FIELDS[1:])
         fields.extend(("matching_size_ticks min_survivors max_survivors oldest_age "
                        "first_gpu_fitness_tick first_declined_tick gpu_edge_sorts").split())
     if any(t.scenario == "spatial" for t in trials):

@@ -31,7 +31,7 @@ for (int i=0;i<group.pending;++i) {
             if (!cache.active() || !chrom.treeseq_substitutions_map_.empty()) return false;
             auto &rows = cache.pending;
             auto start = rows.size();
-            int base = window.first+item.generation*TreeWindow::n;
+            int base = window.first+item.generation*wfHaplosomes();
             int singles = 0;
             for (size_t k=0;k<added.size();++k) {
                 if (stacks[k].depth>1) {

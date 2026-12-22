@@ -56,20 +56,20 @@ In particular the tally and parent markers can lag the final tick.
 ## Reproduction
 
 Use the [serial stock and cache-enabled Release builds](README.md#reproduce)
-and Python with tskit (tested with 1.0.2). The GPU executable is specialized
-at build time so each population size can enter the CUDA path. The tested
+and Python with tskit (tested with 1.0.2). One GPU executable
+can run the entire series. The tested
 host used NVIDIA A100 PCIe 80 GB GPUs. The 100 and 10,000 runs used GPU 0
 and core 56. The 1,000 runs used GPU 1 and core 55.
 
 ```sh
 g=simd_benchmarks/wf_scaling/gpu
+python3 "$g/build.py" "$work/resident" "$work/gpu"
 for n in 100 1000 10000; do
     cpu=56
     device=0
     if [ "$n" = 1000 ]; then cpu=55; device=1; fi
-    python3 "$g/build.py" "$work/resident" "$work/gpu$n" --population "$n"
     CUDA_VISIBLE_DEVICES=$device python3 "$g/end_to_end.py" "$work/base/slim" \
-        "$work/gpu$n/slim_gpu" "$work/n$n.csv" --population "$n" --cpu "$cpu"
+        "$work/gpu/slim_gpu" "$work/n$n.csv" --population "$n" --cpu "$cpu"
 done
 python3 "$g/end_to_end_summary.py" "$work/n100.csv" "$work/n1000.csv" "$work/n10000.csv"
 ```

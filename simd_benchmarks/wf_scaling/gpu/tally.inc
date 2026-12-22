@@ -12,7 +12,7 @@ if (traceTally) {
 }
 if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
     chromosome->Type() == ChromosomeType::kA_DiploidAutosome &&
-    chromosome->tallied_haplosome_count_ == 2*Batch::maxN &&
+    chromosome->tallied_haplosome_count_ > 0 &&
     mutation_block->last_used_index_ >= 0 && mutation_block->last_used_index_ < Batch::maxIDs) {
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();

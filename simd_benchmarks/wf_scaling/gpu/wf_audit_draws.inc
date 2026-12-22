@@ -9,7 +9,7 @@ auto require = [&](bool ok) {
     if (!ok) EIDOS_TERMINATION << "GPU WF sparse draw mismatch at tick " <<
         community_.Tick() << " after " << editsSeen << " edits." << EidosTerminate();
 };
-for (int i=0;i<Batch::maxN;++i) {
+for (int i=0;i<wfN();++i) {
     WFSpan span{PairEngine(rng).checkpoint(),0,i,1};
     rng(); rng();
     for (int side=0;side<2;++side) {

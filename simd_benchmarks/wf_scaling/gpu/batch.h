@@ -5,45 +5,35 @@
 struct Pair { int start[2], end[2]; };
 struct Entry { int position, id; float het, hom; };
 struct Range { int start, length; };
-#ifndef SLIM_GPU_POPULATION
-#define SLIM_GPU_POPULATION 10000
-#endif
-// A mapped slot reserves its high bit for a newly generated range.
-#if SLIM_GPU_POPULATION >= 16384
+// The upper bit tags a fresh range. Slot width is independent of N, so
+// the same map remains valid across the former 16-bit boundary.
 using HaploIndex = uint32_t;
-#else
-using HaploIndex = uint16_t;
-#endif
-constexpr unsigned freshBit = 1u << (8*sizeof(HaploIndex)-1);
-static_assert(2*SLIM_GPU_POPULATION < freshBit, "haplosome index overflow");
+constexpr unsigned freshBit = 1u << 31;
 struct Patch { HaploIndex child, slot; };
+
+// Views into grow-only host/device allocations. No capacity acts as a
+// loop bound. These limits bound mutation staging, not population size.
 struct Batch {
-    static constexpr int maxN = SLIM_GPU_POPULATION, maxRuns = 16, maxEntries = 2000000;
-    // Tree recording retains lost mutations between simplifications. Size
-    // both indexed tables for the allocation high-water mark, which can
-    // exceed the live registry. Larger indices still trigger CPU fallback.
-    static constexpr int maxIDs = 2*maxN > 65536 ? 2*maxN : 65536;
-    double initial[maxN];
-    Pair pairs[maxN * maxRuns];
-    int ids[maxEntries];
-    Entry entries[maxIDs];
-    Range ranges[2*maxN];
-    HaploIndex slots[2*maxN];
-    Patch patches[2*maxN];
-    Range maps[2][2*maxN];
-    // Filtering preserves start offsets but removes neutral IDs.
-    int fullLength[2][2*maxN], freshLength[2*maxN];
-    // Opaque run identities. Only the host may dereference them.
-    uintptr_t fresh[2*maxN], tokens[2][2*maxN];
+    static constexpr int maxRuns = 16, maxEntries = 2000000, maxIDs = 1<<20;
+    double *initial;
+    Pair *pairs;
+    int *ids;
+    Entry *entries;
+    Range *ranges;
+    HaploIndex *slots;
+    Patch *patches;
+    Range *maps[2];
+    int *fullLength[2], *freshLength;
+    uintptr_t *fresh, *tokens[2];
 };
-Batch *getBatch();
+Batch *getBatch(int n=0, int pairs=0);
 const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map, bool tokens, int patchCount, bool direct, bool async=false);
 const double *finishFitness();
-void verifyMap(int map, const Range *ranges);
+void verifyMap(int n, int map, const Range *ranges);
 
 struct WeightedRun { int start, length, copies; };
 struct Tally {
-    static constexpr int maxRuns = 2*Batch::maxN*Batch::maxRuns, maxEntries = 8000000;
+    static constexpr int maxRuns = 1<<22, maxEntries = 8000000;
     WeightedRun runs[maxRuns];
     int ids[maxEntries];
     int counts[Batch::maxIDs];
@@ -64,6 +54,7 @@ inline int arenaCapacity() {
 #ifndef __CUDACC__
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 // Serial append-only storage. Reserve enough space for an entire batch before
 // exposing offsets. An abandoned batch invalidates even its uncommitted handles.
 struct RunArena {
@@ -131,8 +122,10 @@ struct FlatGeneration {
 };
 inline FlatGeneration &flatGeneration() { static FlatGeneration view; return view; }
 struct Inheritance {
-    static constexpr int size = 2*Batch::maxN;
-    HaploIndex sources[size], changed[size];
+    // Owned by one eligible WF deme until its deferred state is flushed.
+    // NonWF fitness batches and independent demes never set this width.
+    int size = 0;
+    std::vector<HaploIndex> sources, changed;
     int recorded = 0, patches = 0, tick = -1, longest = 0;
     uint32_t generation = 0;
     bool active = false, deviceSources = false;
@@ -146,6 +139,8 @@ struct Inheritance {
     }
 };
 inline Inheritance &inheritance() { static Inheritance state; return state; }
+inline int wfHaplosomes() { return inheritance().size; }
+inline int wfN() { return wfHaplosomes()/2; }
 inline bool mapEnabled() {
     static const bool enabled = filterEnabled() && std::getenv("SLIM_GPU_MAP");
     return enabled;
@@ -155,16 +150,22 @@ inline bool mapEnabled() {
 // Keep GSL thresholds and uniforms at double precision.
 struct ParentSeed { uint64_t low, high; };
 struct ParentDraws {
-    union {
-        double uniform[2*Batch::maxN];
-        ParentSeed seeds[Batch::maxN];
-    };
+    int n;
     bool replay;
-    double threshold[Batch::maxN];
-    HaploIndex alias[Batch::maxN];
-    uint8_t flags[2*Batch::maxN]; // low bit is strand, next bit marks a CPU event
+    double *uniform;
+    // A launch transfers either two uniforms or one checkpoint per child.
+#ifdef __CUDACC__
+    __host__ __device__
+#endif
+    ParentSeed *seeds() const {
+        static_assert(sizeof(ParentSeed)==2*sizeof(double), "Wrong parent checkpoint size");
+        return reinterpret_cast<ParentSeed *>(uniform);
+    }
+    double *threshold;
+    HaploIndex *alias;
+    uint8_t *flags; // low bit is strand, next bit marks a CPU event
 };
-ParentDraws *parentDraws();
+ParentDraws *parentDraws(int n);
 void checkParentDraws(double *values);
 uintptr_t *resolveParents(HaploIndex *sources, int map);
 
@@ -207,7 +208,7 @@ struct EditResult {
     int length, previous, offset;
 };
 struct EditBatch {
-    static constexpr int capacity = Batch::maxN > 10000 ? 8192 : 2048, maxIDs = 1<<20;
+    static constexpr int capacity = 8192, maxIDs = 1<<20;
     GameteEdit edits[capacity];
     int used;  // Device allocation counter, returned with the results.
     EditResult results[capacity];
@@ -230,7 +231,8 @@ template<class R> int runLength(const R *run) {
     return run->gpu_all_ & deviceOnly ? int((run->gpu_all_ ^ deviceOnly)>>32) : run->size();
 }
 template<class R> void restoreGametes(const uintptr_t *runs, int count) {
-    static R *pending[Inheritance::size];
+    static std::vector<R *> pending;
+    pending.resize(count < Tally::maxRuns ? count : Tally::maxRuns);
     auto *data = getTally();
     int n = 0, total = 0;
     auto finish = [&]() {
@@ -247,7 +249,7 @@ template<class R> void restoreGametes(const uintptr_t *runs, int count) {
         auto *run = reinterpret_cast<R *>(runs[i]);
         if (!(run->gpu_all_ & deviceOnly)) continue;
         int length = runLength(run);
-        if (length > EditBatch::maxIDs-total) finish();
+        if (n == Tally::maxRuns || length > EditBatch::maxIDs-total) finish();
         uint32_t start = uint32_t(run->gpu_all_);
         // Mark now to deduplicate shared runs within this serial gather.
         run->gpu_all_ = (uint64_t(tallyArena().generation)<<32) | start;
@@ -276,7 +278,7 @@ void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, doub
 struct WFEdge { int left, right, parent, child; };
 struct WFMutation { int node, position; };
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
-                int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident);
+                int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident, int cohort=0);
 
 #ifndef __CUDACC__
 #include <chrono>
@@ -302,12 +304,11 @@ struct TreeClock {
 constexpr int windowGenerations = 32;
 struct WindowLink { int id, parent, other, cut; };
 struct WindowCut { int child, position; };
-void storeWindow(int generation, const WindowCut *cuts, int count);
+void storeWindow(int width, int generation, const WindowCut *cuts, int count);
 const WindowLink *compactWindow(int generations, bool simplify, int first,
     int *mutations, int count, int &retained, HaploIndex *lastSources);
 
 #ifndef __CUDACC__
-#include <vector>
 #include <functional>
 #endif
 #include "wf_records.h"
@@ -317,7 +318,6 @@ const WindowLink *compactWindow(int generations, bool simplify, int first,
 // and departures from the eligible WF loop flush all pending generations.
 // Only a scheduled simplification can request lossy compaction.
 struct TreeWindow {
-    static constexpr int n = Inheritance::size;
     std::vector<WFGeneration> rows;
     // Extra intervals use a relative strand in parent and a virtual
     // node offset in child. They are ordered by child, then coordinate.
@@ -326,8 +326,8 @@ struct TreeWindow {
     std::vector<int64_t> basePids;
     void *current = nullptr;
     int first = 0, firstMutation = 0, edgeCount = 0, end = 0;
-    int base() const { return first + (int(rows.size())-1)*n; }
-    int parent(int i) const { return rows.size()==1 ? bases[i] : base()-n+2*i; }
+    int base() const { return first + (int(rows.size())-1)*wfHaplosomes(); }
+    int parent(int i) const { return rows.size()==1 ? bases[i] : base()-wfHaplosomes()+2*i; }
     std::function<void(bool)> write;
     void flush(bool simplify=false) {
         wfPool().publish();

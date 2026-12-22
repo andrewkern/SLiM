@@ -6,12 +6,8 @@ arena.reset();
 filteredRuns = 0;
 auto &plan = inheritance();
 const int tick = species->community_.Tick();
-if (mapEnabled() && !species->UserWantsMutrunExperiments() &&
-    species->community_.AllSpecies().size() == 1 &&
-    species->community_.CycleStage() == SLiMCycleStage::kWFStage6CalculateFitness &&
-    species->population_.subpops_.size() == 1)
-    map = tick & 1;
-const int size = 2*individuals_count;
+if (seedWF) map = tick & 1;
+const int size = 2*activeCount;
 const bool reuse = map >= 0 && plan.tick == tick-1 && plan.generation == all.generation &&
                    plan.recorded == size;
 // Parent indices remain in device slots until fitness. On invalidation
@@ -25,14 +21,13 @@ if (directBatch && !flatGeneration().direct) return false;
 plan.tick = -1;
 plan.active = plan.deviceSources = false;
 plan.recorded = 0;
-if (!directBatch) for (int i=0; i<individuals_count; ++i) {
-    if (!f_force_recalc && !recalc_decisions[i]) { flatGeneration().flush(); all.reset(); return false; }
-    batch->initial[i] = individuals_buffer[i]->trait_info_[trait_index].phenotype_;
+if (!directBatch) for (int i=0; i<activeCount; ++i) {
+    batch->initial[i] = active[i]->trait_info_[trait_index].phenotype_;
 }
 // Direct inheritance uses a parent haplosome index. The high bit tags a
 // fresh range for a changed gamete or a full rebuild after invalidation.
 if (reuse) {
-    if (patchCount < 0) std::memcpy(batch->slots, plan.sources, size*sizeof(HaploIndex));
+    if (patchCount < 0) std::memcpy(batch->slots, plan.sources.data(), size*sizeof(HaploIndex));
     arena.hits += size-plan.patches;
 }
 if (early) {
@@ -41,7 +36,7 @@ if (early) {
     arena.misses += patchCount;
 } else for (int k=0; k<(reuse ? plan.patches : size); ++k) {
     int j = reuse ? plan.changed[k] : k;
-    auto *h = individuals_buffer[j/2]->haplosomes_[j%2];
+    auto *h = active[j/2]->haplosomes_[j%2];
     if (h->mutrun_count_ != 1) { flatGeneration().flush(); all.reset(); return false; }
     auto *flat = flatGeneration().runs;
     const MutationRun *run = flat ? reinterpret_cast<const MutationRun *>(flat[j]) : h->mutruns_[0];

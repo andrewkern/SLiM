@@ -9,14 +9,14 @@ if (recordTrees) {
     TreeClock edgeClock("edges");
     auto &edges = *static_cast<tsk_edge_table_t *>(treeRequest().edges);
     size_t extra = edges.num_rows-edgeStart;
-    size_t capacity = Inheritance::size + editCount + extra;
+    size_t capacity = wfHaplosomes() + editCount + extra;
     static std::vector<double> left, right;
     static std::vector<tsk_id_t> parentIds, childIds;
     left.resize(capacity); right.resize(capacity);
     parentIds.resize(capacity); childIds.resize(capacity);
     size_t written = 0, fallback = edgeStart;
     const double end = double(chr.last_position_)+1;
-    for (int i=0; i<Batch::maxN; ++i) {
+    for (int i=0; i<wfN(); ++i) {
         auto *child = p_subpop.child_individuals_[i];
         auto *a = source_subpop.parent_individuals_[sources[2*i]>>1];
         auto *b = source_subpop.parent_individuals_[sources[2*i+1]>>1];
