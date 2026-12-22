@@ -7,7 +7,10 @@ accelerates eligible periods between size changes. The [spatial nonWF
 loop](SPATIAL.md) handles local mating, inheritance, crowding, survival and
 tree recording for a periodic 2D habitat. Its population can change on
 every tick. Other eligible fitness batches use each call's actual counts.
-See the [profiles and paired timings](../results/gpu_runtime_tuning/README.md),
+See the [WF speedups over stock](../results/gpu_wf_current/README.md)
+and the [side-by-side WF and spatial figure](../results/gpu_wf_current/wf_spatial_speedup.svg)
+for single simulations at 100 to 200,000 diploids with tree recording off and on.
+For earlier measurements see the [profiles and paired timings](../results/gpu_runtime_tuning/README.md),
 [runtime-size checks](../results/gpu_runtime/README.md) and
 [earlier WF measurements](../results/gpu_wf_sparse/README.md).
 
