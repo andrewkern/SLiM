@@ -4,11 +4,11 @@
 auto canDefer = [&]() {
     if (std::getenv("SLIM_GPU_EAGER_MUTATIONS") || chr.GenomicElements().size()!=1) return false;
 #ifdef SLIM_KEEP_MUTTYPE_REGISTRIES
-    if (keeping_muttype_registries_) return false;
+    if (owner.keeping_muttype_registries_) return false;
 #endif
     auto &element = *chr.GenomicElements()[0]->genomic_element_type_ptr_;
     bool neutral = false, selected = false;
-    for (auto *type : species_.MutationTypes()) {
+    for (auto *type : owner.species_.MutationTypes()) {
         bool used = false;
         for (size_t i=0;i<element.mutation_type_ptrs_.size();++i)
             if (element.mutation_type_ptrs_[i]==type && element.mutation_fractions_[i]>0.) used = true;
@@ -19,16 +19,14 @@ auto canDefer = [&]() {
     return neutral && selected;
 };
 if (canDefer()) {
+    auto *mutation_block_ = owner.mutation_block_;
     auto &pool = wfPool();
     pool.entries.resize(mutation_block_->last_used_index_+1);
     if (registered) pool.live.assign(registry,registry+registered);
     chr.MutationRegistryClear();
-    pool.write = [this](bool liveOnly) {
-#include "wf_pool_sites.inc"
-    };
-    pool.restore = [this,subpop]() {
+    pool.restore = [&owner,mutation_block_,subpop]() {
         auto &cache = wfPool();
-        auto &chrom = *species_.Chromosomes()[0];
+        auto &chrom = *owner.species_.Chromosomes()[0];
         for (int id : cache.unused) mutation_block_->DisposeMutationToBlock(id);
         for (int id=0;id<int(cache.entries.size());++id) {
             auto &slot = cache.entries[id];

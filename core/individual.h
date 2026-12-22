@@ -463,6 +463,9 @@ public:
 	
 	// for Subpopulation::ExecuteMethod_takeMigrants()
 	friend Subpopulation;
+#ifdef SLIM_GPU_RUN_CACHE
+	friend struct spatial::Residents;
+#endif
 };
 
 class Individual_Class : public EidosDictionaryUnretained_Class

@@ -25,17 +25,33 @@ inline size_t gpuGrowth(size_t previous, size_t required) {
     return required <= previous ? previous : std::max(required, previous+previous/2);
 }
 
-template<class T> struct GPUTransfer {
+// Page locking pays off for per-tick asynchronous traffic. For large
+// snapshots that are used synchronously once or twice per simulation,
+// its allocation cost can exceed the cost of the transfer itself.
+template<class T, bool pinned=true> struct GPUTransfer {
     T *host = nullptr, *device = nullptr;
     size_t capacity = 0;
-    ~GPUTransfer() { cudaFree(device); cudaFreeHost(host); }
+    void release() {
+        cudaFree(device);
+        if (pinned) cudaFreeHost(host);
+        else delete[] host;
+        host = device = nullptr;
+    }
+    ~GPUTransfer() { release(); }
     void reserve(size_t size) {
         if (size<=capacity) return;
-        cudaFree(device);
-        cudaFreeHost(host);
+        release();
         capacity = std::max(size,capacity ? 2*capacity : (sizeof(T)>128 ? 1 : 1024));
         check(cudaMalloc(&device,capacity*sizeof(T)));
-        check(cudaMallocHost(&host,capacity*sizeof(T)));
+        if (pinned) check(cudaMallocHost(&host,capacity*sizeof(T)));
+        else host = new T[capacity];
+    }
+    // Bulk copies of packed columns can include gaps between aligned
+    // fields. Initialize the padding once when allocating the buffer.
+    void reserveInitialized(size_t size) {
+        if (size<=capacity) return;
+        reserve(size);
+        check(cudaMemsetAsync(device,0,capacity*sizeof(T)));
     }
     void receive(size_t size) {
         if (size) check(cudaMemcpyAsync(host,device,size*sizeof(T),cudaMemcpyDeviceToHost));
@@ -54,6 +70,13 @@ template<class T> struct GPUArray {
         if (keep) check(cudaMemcpyAsync(next,data,keep*sizeof(T),cudaMemcpyDeviceToDevice));
         cudaFree(data);
         data = next;
+    }
+    // For sparse arrays whose entire reserved prefix is copied on
+    // growth. Leave the retained values alone and zero the new tail.
+    void reserveInitialized(int n,int keep=0) {
+        if (n<=capacity) return;
+        reserve(n,keep);
+        check(cudaMemsetAsync(data+keep,0,(capacity-keep)*sizeof(T)));
     }
     void upload(const T *host,int n) {
         if (!n) return;

@@ -18,6 +18,10 @@ install(FILES "${WF_SOURCE_DIR}/fuzz_wf.py"
               "${WF_SOURCE_DIR}/spatial_queries.slim"
               "${WF_SOURCE_DIR}/check_spatial_queries.py"
               "${WF_SOURCE_DIR}/spatial_benchmark.py"
+              "${WF_SOURCE_DIR}/spatial_cases.py"
+              "${WF_SOURCE_DIR}/spatial_replicates.py"
+              "${WF_SOURCE_DIR}/spatial_summary.py"
+              "${WF_SOURCE_DIR}/SPATIAL.md"
               "${WF_SOURCE_DIR}/compare_gpu_timings.py"
               "${WF_SOURCE_DIR}/check_wf_models.py"
               "${WF_SOURCE_DIR}/stock_cache.py"
@@ -31,4 +35,5 @@ if(TEST_WF_EQUIVALENCE)
     message(FATAL_ERROR "TEST_WF_EQUIVALENCE requires Python 3")
   endif()
   add_test(NAME testWFEquivalence COMMAND "${WF_PYTHON}" "${WF_SOURCE_DIR}/test_wf_equivalence.py")
+  add_test(NAME testSpatialLoop COMMAND "${WF_PYTHON}" "${WF_SOURCE_DIR}/test_spatial_loop.py")
 endif()

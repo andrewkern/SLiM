@@ -45,7 +45,15 @@ src = src[:pos] + "const bool directBatch = flatGeneration().direct;\n    if (!d
 defines = []
 if args.profile:
     defines.append("-DSLIM_GPU_TIMING")
-subprocess.run([args.nvcc, *defines, "-O3", "-arch="+args.arch, "-std=c++14", "-lib", here / "batch.cu",
+# Use the same acceptance thresholds and step widths as SLiM's bundled
+# GSL sampler. Its tail and close comparisons still use GSL itself.
+ziggurat = (root / "gsl/randist/gausszig.c").read_text()
+with (out / "spatial_ziggurat.h").open("w") as header:
+    for name, dtype in (("ktab", "unsigned"), ("wtab", "double"), ("ytab", "double")):
+        start = ziggurat.index(name + "[128] = {")
+        table = ziggurat[start:ziggurat.index("};", start)+2]
+        header.write(f"__device__ const {dtype} {table}\n")
+subprocess.run([args.nvcc, *defines, "-O3", "-arch="+args.arch, "-std=c++14", "-I", out, "-lib", here / "batch.cu",
                 "-o", out / "libbatch.a"], check=True)
 
 
@@ -86,6 +94,14 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
         if src.count(release) != count:
             raise ValueError(f"Review spatial snapshot lifetime in interaction_type.cpp, expected {count} {release}")
         src = src.replace(release, f"spatial::release({name});")
+    pos = src.index("// Note that we do not create the k-d tree here.")
+    src = src[:pos] + """
+    if (spatiality_string_=="xy" && !receiver_constraints_.has_constraints_ &&
+        !exerter_constraints_.has_constraints_ && subpop_data->positions_) {
+        spatial::last = {this, p_subpop, subpop_data, subpop_data->positions_, max_distance_,
+                         max_distance_sq_, if_type_==SpatialKernelType::kFixed && if_param1_==1.};
+    }
+    """ + src[pos:]
     start = src.index("EidosValue_SP InteractionType::ExecuteMethod_nearestNeighbors(")
     pos = src.index("SLiM_kdNode *kd_root_ALL =", start)
     src = src[:pos] + '\n#include "nearest.inc"\n        ' + src[pos:]
@@ -109,6 +125,11 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
 
 if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
     src = (root / "core/subpopulation.cpp").read_text()
+    if "-DSLIM_GPU_RUN_CACHE" in flags:
+        start = src.index("void Subpopulation::ReproduceSubpopulation(")
+        src = src[:start] + '#include "spatial_plan.h"\n' + src[start:]
+        pos = src.index("if (species_.RandomizingCallbackOrder())", start)
+        src = src[:pos] + '#include "spatial_reproduce.inc"\n    ' + src[pos:]
     start = src.index("void Subpopulation::UpdateFitness(")
     pos = src.index("if (has_constant_fitness)\n", src.index("has_constant_fitness = false;", start))
     src = src[:pos] + '#include "direct.inc"\n    ' + src[pos:]
@@ -208,6 +229,45 @@ if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
             flatGeneration().flush();
         }
         """ + src[pos:]
+    if not args.profile and "-DSLIM_GPU_RUN_CACHE" in flags:
+        start = src.index("bool Community::_RunOneTickNonWF(void)")
+        src = src[:start] + '#include "spatial_host.h"\n#include "spatial_observe.h"\n' + src[start:]
+        pos = src.index("{", start)+1
+        src = src[:pos] + """
+    TreeClock tickTimer(tick_==1 ? "spatial_initial_tick" : "spatial_other_ticks");
+    spatial::Schedule plan;
+    auto &spatialState = spatial::residents();
+    bool spatialReady = false;
+    """ + src[pos:]
+        pos = src.index("for (SLiMEidosBlock *script_block : first_blocks)", start)
+        src = src[:pos] + """
+        spatialReady = log_file_registry_.empty() && all_tick_ranges_evaluated_ &&
+            plan.prepare(*this,first_blocks) && spatialState.resume(plan);
+        if (!spatialReady) spatialState.restore(tick_);
+        if (!spatialState.active())
+        """ + src[pos:]
+        # Stage 1 increments the tree clock before drawing a single birth.
+        # The device step replaces stages 1-5, leaving late events and
+        # all of SLiM's ordinary tick-end scheduling in place.
+        pos = src.index("tree_seq_tick_offset_ = 0;", start)+len("tree_seq_tick_offset_ = 0;")
+        src = src[:pos] + """
+        cycle_stage_ = SLiMCycleStage::kNonWFStage1GenerateOffspring;
+    }
+    if (!spatialReady || !spatialState.advance(plan,tick_)) {
+    {
+    """ + src[pos:]
+        pos = src.index("// Stage 6: Execute late()", pos)
+        src = src[:pos] + "}\n    " + src[pos:]
+        pos = src.index("for (SLiMEidosBlock *script_block : late_blocks)", pos)
+        end = src.index("ExecuteEidosEvent(script_block);", pos) + len("ExecuteEidosEvent(script_block);")
+        src = src[:pos] + """for (SLiMEidosBlock *script_block : late_blocks) {
+            spatial::LateEvent event(script_block,spatialState,tick_);
+            if (event.pending) ExecuteEidosEvent(script_block);
+        }""" + src[end:]
+        pos = src.index("subpop_pair.second->IncrementIndividualAges();", pos)
+        src = src[:pos] + "if (!spatialState.active()) " + src[pos:]
+        pos = src.index("SimulationHasFinished();", pos)
+        src = src[:pos] + "{ spatialState.finish(tick_); " + src[pos:pos+len("SimulationHasFinished();")] + " }" + src[pos+len("SimulationHasFinished();"):]
     (out / "community.cpp").write_text('#include "batch.h"\n#include <chrono>\n' + src)
     replace_object("community")
 
@@ -225,7 +285,36 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
         pos = src.index("{", src.index("void Species::"+method+"("))+1
         src = src[:pos] + f'\n    TreeClock treeClock("{tag}");\n' + src[pos:]
     pos = src.index("{", src.index("void Species::SimplifyAllTreeSequences("))+1
+    # Dispatch the active recorder before the WF fallback can
+    # materialize its deferred mutation objects.
     src = src[:pos] + '\n    generationLoop().drain();\n#include "wf_record.inc"\n    treeWindow().flush(true);\n' + src[pos:]
+    if not args.profile:
+        src = src[:pos] + """
+    if (spatial::trySimplify(*this)) {
+        auto &mutations = treeseq_[0].tables_.mutations;
+        auto &pool = wfPool();
+        bool check = std::getenv("SLIM_GPU_CHECK_TREES")!=nullptr;
+#include "wf_sweep.inc"
+        simplify_elapsed_ = 0;
+        reportSimplify(true);
+        return;
+    }
+    """ + src[pos:]
+        src = 'class Species;\nnamespace spatial { bool trySimplify(Species &); }\n' + src
+        start = src.index("void Species::WriteTreeSequence(")
+        src = src[:start] + 'namespace spatial { bool exportTree(Species &,tsk_table_collection_t &); }\n' + src[start:]
+        pos = src.index("{", src.index("void Species::WriteTreeSequence("))+1
+        src = src[:pos] + '\n    TreeClock outputClock("tree_output");\n' + src[pos:]
+        pos = src.index("ret = tsk_table_collection_build_index(&output_tables, 0);", pos)
+        src = src[:pos] + """const bool deviceOutput = p_simplify && spatial::exportTree(*this,output_tables);
+        if (!deviceOutput) """ + src[pos:]
+        # The resident export has already written the individual table
+        # in live order, including node and parent references.
+        pos = src.index("INDIVIDUALS_HASH local_individuals_lookup;", pos)
+        pos = src.rindex("{", 0, pos)
+        end = src.index("AddParentsColumnForOutput(&output_tables", pos)
+        end = src.index("}", end)+1
+        src = src[:pos] + "if (!deviceOutput) {\n        " + src[pos:end] + "\n        }" + src[end:]
     pos = src.index("population_.UniqueMutationRuns();", src.index("void Species::MaintainMutationRegistry("))
     src = src[:pos] + "if (!generationLoop().active) " + src[pos:]
     pos = src.index("RecalculateOptimizationFlags(/* p_sweep_registry */ true);",src.index("void Species::PrepareForCycle("))
@@ -284,6 +373,8 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     (out / "species.cpp").write_text(src)
     replace_object("species")
     src = (root / "core/population.cpp").read_text()
+    pos = src.index("Population::Population(Species &")
+    src = src[:pos] + '#include "resident_pool.h"\n' + src[pos:]
     # Capture instructions only in the simple hermaphrodite loop. SLiM
     # still consumes all random draws in stock order.
     draw = src.index("slim_popsize_t parent1 = source_subpop.DrawParentUsingFitness(parallel_rng_state);")
@@ -396,6 +487,24 @@ if "-DSLIM_GPU_RUN_CACHE" in flags:
     (out / "population.cpp").write_text(src)
     replace_object("population")
 replace_object("individual")
+if not args.profile and "-DSLIM_GPU_RUN_CACHE" in flags:
+    src = (root / "core/main.cpp").read_text()
+    pos = src.index("int main(")
+    src = src[:pos] + '#include "spatial_replicates.h"\n' + src[pos:]
+    pos = src.index("SLiM_WarmUp();", src.index("SLiM_ConfigureContext();", src.index("std::clock_t begin_cpu")))
+    pos += len("SLiM_WarmUp();")
+    src = src[:pos] + """
+    if (auto *jobs = std::getenv("SLIM_GPU_REPLICATES")) {
+        if (input_file || override_seed_ptr || keep_time || keep_mem || tree_seq_checks || tree_seq_force ||
+            show_progress || check_script) {
+            std::cerr << "Spatial replicates require a model on stdin and get their seeds from the job list.\\n";
+            return EXIT_FAILURE;
+        }
+        return spatial::replicateBatch(jobs,argc,argv,defined_constants);
+    }
+    """ + src[pos:]
+    (out / "main.cpp").write_text(src)
+    replace_object("main")
 link[link.index("-o")+1] = out / "slim_gpu"
 subprocess.run([args.nvcc, *(arg for arg in link[1:] if not str(arg).startswith('-') or arg=='-o'),
                 out / "libbatch.a", "-lpthread", "-ldl"], check=True, cwd=build)

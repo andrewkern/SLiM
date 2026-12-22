@@ -40,7 +40,17 @@ def tree_difference(expected, actual):
         if not a.equals(b):
             if a.num_rows != b.num_rows:
                 return f"{name} row count differs, stock {a.num_rows} GPU {b.num_rows}"
-            return f"{name} content differs at equal row count {a.num_rows}"
+            message = f"{name} content differs at equal row count {a.num_rows}"
+            if name == "individuals" and a.num_rows and a.location.size == b.location.size == 3 * a.num_rows:
+                # Stock writes all three coordinates even in 2D. Expose
+                # differences on unused axes without relaxing equality.
+                import numpy as np
+                ends = np.arange(a.num_rows + 1) * 3
+                if np.array_equal(a.location_offset, ends) and np.array_equal(b.location_offset, ends):
+                    diff = a.location.view(np.uint64) != b.location.view(np.uint64)
+                    x, y, z = diff.reshape(-1, 3).sum(axis=0)
+                    message += f" (location differences X={x}, Y={y}, Z={z})"
+            return message
     return "Tree sequence metadata or sequence length differs"
 
 
@@ -52,7 +62,8 @@ def first_difference(a, b):
 
 
 BATCH_FIELDS = ("ordinary_gpu_fitness", "partial_batches", "min_active", "max_active", "max_candidates")
-GRID_FIELDS = ("gpu_density_grids", "gpu_mate_grids")
+GRID_FIELDS = ("gpu_density_grids", "gpu_mate_grids", "spatial_steps", "spatial_restores",
+               "spatial_simplified", "spatial_compactions")
 
 
 def fitness_batches(stderr):
@@ -93,7 +104,11 @@ def counters(stderr, *, nonwf=False):
     if nonwf:
         grids = Counter(kind for kind, _ in spatial_grids(stderr))
         if grids:
-            trees.update(gpu_density_grids=grids["counts"], gpu_mate_grids=grids["nearest"])
+            trees.update(gpu_density_grids=grids["counts"], gpu_mate_grids=grids["nearest"],
+                         spatial_steps=stderr.count("SPATIAL_STEP "),
+                         spatial_restores=stderr.count("SPATIAL_RESTORE "),
+                         spatial_simplified=stderr.count("SPATIAL_RECORDS "),
+                         spatial_compactions=stderr.count("SPATIAL_COMPACT "))
         # The default marker is sampled. Only an explicit trace provides totals.
         batches = fitness_batches(stderr)
         if batches:
@@ -215,7 +230,28 @@ def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
                     if active != recompute:
                         return f"Expected {recompute} active phenotypes at tick {tick}, saw {active}"
             if trial.scenario == "spatial":
-                return grid_coverage(expected, stderr)
+                problem = grid_coverage(expected, stderr)
+                if problem or not trial.spatial_path:
+                    return problem
+                steps = [int(t) for t in re.findall(r"^SPATIAL_STEP (\d+) ", stderr, re.M)]
+                restored = [int(t) for t in re.findall(r"^SPATIAL_RESTORE (\d+) ", stderr, re.M)]
+                if steps != sorted(set(steps)) or any(t < 2 or t > case.ticks for t in steps):
+                    return "Duplicate, unordered or out-of-range resident tick"
+                if trial.spatial_path == "resident":
+                    if steps != list(range(2, case.ticks + 1)) or any(t < case.ticks for t in restored):
+                        return f"Expected continuous spatial execution, {len(steps)} steps, restores {restored}"
+                    if mode == "audit" and not restored:
+                        return "Missing final spatial audit restore"
+                    if record and not result.get("spatial_simplified"):
+                        return "No resident spatial simplification"
+                elif trial.spatial_path == "remember" and record:
+                    if steps != list(range(2, 30)) or restored != [29]:
+                        return "Expected a host handoff at the remembered sample on tick 29"
+                elif trial.spatial_path in ("resume", "remember"):
+                    if not steps or not any(t < steps[-1] for t in restored):
+                        return "Missing a spatial restore followed by resumed GPU execution"
+                elif trial.spatial_path == "fallback" and steps:
+                    return "Unexpected resident execution of an unsupported callback"
         return ""
     steps = result["steps"]
     if result["verified"] != (steps if mode == "audit" else 0):
@@ -280,7 +316,12 @@ def invoke(args, gpu, trial, record, mode, path):
                                     trace_batches=trial.is_nonwf or trial.scenario in ("runtime", "fluctuating")))
     if not stock and trial.is_nonwf:
         env["SLIM_GPU_TRACE_FALLBACK"] = "1"
-    if audit and (trial.is_nonwf or trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES):
+    if audit and trial.spatial_path:
+        # Keep this suite on the device through each independent tskit
+        # cross-check. Replay every gamete and displacement in stock order.
+        env["SLIM_GPU_HOST_SPATIAL_DRAWS"] = "1"
+        env["SLIM_GPU_FLUSH_ON_EXIT"] = "1"
+    elif audit and (trial.is_nonwf or trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES):
         # Compare every ordinary GPU phenotype to SLiM's CPU implementation.
         env["SLIM_GPU_VERIFY"] = "1"
     cmd = ["taskset", "-c", str(args.cpu), args.stock if stock else gpu, *trial.arguments(record)]
@@ -450,7 +491,7 @@ def main(argv=None):
     parser.add_argument("out", type=Path, nargs="?", help="new directory for results and failure artifacts")
     preset = parser.add_mutually_exclusive_group()
     preset.add_argument("--suite", choices=wf_suites.SUITES,
-                        help="runtime tests size changes, full covers WF, nonwf includes 2D spatial models")
+                        help="runtime tests resizing, full covers WF, nonwf includes 2D models, spatial tests resident nonWF")
     preset.add_argument("--fast", dest="suite", action="store_const", const="fast",
                         help="12 diverse short comparisons at N=1000, equivalent to --suite fast")
     preview = parser.add_mutually_exclusive_group()

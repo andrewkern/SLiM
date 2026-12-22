@@ -1,10 +1,7 @@
 // Each evaluate() creates a snapshot of the positions. SLiM keeps them
 // frozen for all queries until re-evaluation, invalidation or destruction.
 #pragma once
-struct GPUNeighbors {
-    int count, nearest;
-    enum { None = -1, Tie = -2 };
-};
+#include "spatial_mates.h"
 bool gpuFindNeighbors(const double *positions, int n, double width, double height,
                       double radius, double radiusSquared, GPUNeighbors *output);
 
@@ -18,7 +15,19 @@ bool gpuFindNeighbors(const double *positions, int n, double width, double heigh
 namespace spatial {
 using Snapshots = std::map<const double *,std::vector<GPUNeighbors>>;
 static Snapshots snapshots;
+// A fused reproduction block can only use the evaluated snapshot for
+// its own interaction and subpopulation. Clear the view on invalidation.
+struct Evaluation {
+    const InteractionType *interaction;
+    const Subpopulation *deme;
+    const InteractionsData *data;
+    const double *positions;
+    double radius, squared;
+    bool density;
+};
+static Evaluation last{};
 static void release(double *positions) {
+    if (last.positions==positions) last = {};
     snapshots.erase(positions);
     std::free(positions);
 }
@@ -52,5 +61,14 @@ static const GPUNeighbors *query(const InteractionsData &data,double radius,doub
     return neighbors.data();
 #endif
 }
+}
+const GPUNeighbors *spatialMates(const InteractionType *interaction, const Subpopulation *deme,
+                                 int n, SpatialGridInfo &info) {
+    const auto &v = spatial::last;
+    if (!interaction || v.interaction!=interaction || v.deme!=deme || spatial::verify() ||
+        !v.data->evaluated_ || v.data->positions_!=v.positions || v.data->individual_count_!=n)
+        return nullptr;
+    info = {v.radius, v.squared, v.data->bounds_x1_, v.data->bounds_y1_, v.density};
+    return spatial::query(*v.data,v.radius,v.squared,"nearest");
 }
 #endif

@@ -29,27 +29,7 @@ auto consumed = [&](PairEngine before) {
     }
     return k;
 };
-// When all mutations share one genomic element, CUDA can also resolve
-// the type. Its alias table is invariant until the next script boundary.
-MutationType **choices = nullptr;
-if (pool.active() && model.length[1]) {
-    auto &element = *chr.GenomicElements()[0]->genomic_element_type_ptr_;
-    int size = int(element.mutation_type_ptrs_.size());
-    if (size && size<=WFSingle::maxTypes) {
-        choices = element.mutation_type_ptrs_.data();
-        if (scan.pages && scan.pageModel.types==size) {
-            model = scan.pageModel;
-        } else {
-            auto *aliases = gsl_ran_discrete_preproc(size,element.mutation_fractions_.data());
-            model.types = size;
-            for (int i=0;i<size;++i) {
-                model.threshold[i] = aliases->F[i];
-                model.alias[i] = int(aliases->A[i]);
-            }
-            gsl_ran_discrete_free(aliases);
-        }
-    }
-}
+MutationType **choices = pool.active() ? resolveTypes(scan.pages ? &scan.pageModel : nullptr) : nullptr;
 int extra = 0, last = -1;
 auto accept = [&](int raw,unsigned single,int choice) {
     int v = raw-extra;

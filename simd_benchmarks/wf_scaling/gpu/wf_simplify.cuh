@@ -52,12 +52,17 @@ struct WFStorage {
     }
 };
 
-__global__ void wfIndex(WFWork w, int count) {
+// Spatial inputs already have integer coordinates and ordered row IDs.
+// Gather and index them directly, avoiding a round trip through double columns.
+template<bool gather>
+__global__ void wfIndex(WFWork w,int count,const WFEdge *rows,const int *order) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
-    if (i >= count) return;
-    WFEdge e = w.edges[i];
-    if (!i || w.edges[i-1].parent != e.parent) w.nodes[e.parent].first = i;
-    if (i+1 == count || w.edges[i+1].parent != e.parent) w.nodes[e.parent].stop = i+1;
+    if (i>=count) return;
+    auto row = [&](int j) { return rows[gather ? order[j] : j]; };
+    WFEdge e = row(i);
+    if (gather) w.edges[i] = e;
+    if (!i || row(i-1).parent!=e.parent) w.nodes[e.parent].first = i;
+    if (i+1==count || row(i+1).parent!=e.parent) w.nodes[e.parent].stop = i+1;
     w.next[i] = atomicExch(&w.nodes[e.child].incoming, i);
     // Parent intervals of one child are disjoint. If their lengths sum
     // to the chromosome length, this child can never be an input root.
@@ -254,7 +259,8 @@ __global__ void wfSquash(WFWork w, const int *order, int n) {
 static WFStorage &wfStorage() { static WFStorage storage; return storage; }
 
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
-                int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident, int cohort) {
+                int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident, int cohort,
+                const uint8_t *deviceFlags, const WFEdge *deviceEdges) {
     // Edges arrive sorted by parent time. Count dependency levels in a
     // single pass, including cross-generation links from prior simplification.
     std::vector<int> order, offsets(2);
@@ -283,7 +289,8 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
     check(cudaMemset(w.nodes,0xff,n*sizeof(WFNode)));
     check(cudaMemsetAsync(w.covered,0,n*sizeof(int)));
     check(cudaMemset(w.sizes,0,3*sizeof(int)));
-    if (flags) check(cudaMemcpy(w.flags,flags,n,cudaMemcpyHostToDevice));
+    if (deviceFlags) check(cudaMemcpyAsync(w.flags,deviceFlags,n,cudaMemcpyDeviceToDevice));
+    else if (flags) check(cudaMemcpy(w.flags,flags,n,cudaMemcpyHostToDevice));
     else {
         // The resident recorder has no remembered or linked individuals.
         if (cohort<=0 || cohort>n) return false;
@@ -293,13 +300,14 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
     }
     if (resident) {
         check(cudaMemset(w.counts,0,(maxDepth+1)*sizeof(int)));
-        wfPack<<<(count+255)/256,256>>>(w,edgeWorkspace().out,count,length);
+        if (!deviceEdges) wfPack<<<(count+255)/256,256>>>(w,edgeWorkspace().out,count,length);
     } else {
         check(cudaMemcpy(w.edges,edges,count*sizeof(WFEdge),cudaMemcpyHostToDevice));
         check(cudaMemcpy(w.order,order.data(),order.size()*sizeof(int),cudaMemcpyHostToDevice));
     }
     if (mutations) check(cudaMemcpy(w.mut,sites,mutations*sizeof(WFMutation),cudaMemcpyHostToDevice));
-    wfIndex<<<(count+255)/256,256>>>(w,count);
+    if (deviceEdges) wfIndex<true><<<(count+255)/256,256>>>(w,count,deviceEdges,edgeWorkspace().b);
+    else wfIndex<false><<<(count+255)/256,256>>>(w,count,w.edges,nullptr);
     if (resident) {
         wfReady<<<(n+255)/256,256>>>(w,n);
         // Poll once per group of levels rather than synchronizing every

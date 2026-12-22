@@ -55,10 +55,12 @@ struct WFRecords {
     }
 };
 inline WFRecords &wfRecords() { static WFRecords records; return records; }
+struct SimplifyStats { uint64_t calls = 0, accelerated = 0; };
+inline SimplifyStats &simplifyStats() { static SimplifyStats stats; return stats; }
 inline void reportSimplify(bool done) {
-    static uint64_t calls = 0, accelerated = 0;
-    accelerated += done;
-    std::fprintf(stderr,"WF_SIMPLIFY %llu %llu\n",(unsigned long long)accelerated,(unsigned long long)++calls);
+    auto &stats = simplifyStats();
+    stats.accelerated += done;
+    std::fprintf(stderr,"WF_SIMPLIFY %llu %llu\n",(unsigned long long)stats.accelerated,(unsigned long long)++stats.calls);
 }
 #endif
 bool wfMarkTracked(int size,const int64_t *ids,int count,const char *derived,int *keep);

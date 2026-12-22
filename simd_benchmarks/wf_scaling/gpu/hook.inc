@@ -181,6 +181,12 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
         static uint64_t batches = 0;
         static double packing = 0, transfer = 0, scatter = 0;
         static uint64_t bytes = 0, hits = 0, misses = 0;
+        static unsigned epoch = 0;
+        if (epoch!=replicateEpoch()) {
+            epoch = replicateEpoch();
+            batches = bytes = hits = misses = 0;
+            packing = transfer = scatter = 0;
+        }
         // Exclude the initial CUDA context setup from steady-state measurements.
         if (batches) {
             hits += arena.hits; misses += arena.misses;
@@ -208,13 +214,13 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
     };
     if (tryBatch()) break;
     if (std::getenv("SLIM_GPU_TRACE_FALLBACK")) {
-        static bool reported = false;
-        if (!reported) {
+        static unsigned reported = ~0u;
+        if (reported!=replicateEpoch()) {
             auto *block = species->SpeciesMutationBlock();
             std::cerr << "FITNESS_DECLINED " << species->community_.Tick() << " high_water "
                       << block->last_used_index_ << " runs " << individuals_buffer[0]->haplosomes_[0]->mutrun_count_
                       << " direct " << directBatch << std::endl;
-            reported = true;
+            reported = replicateEpoch();
         }
     }
 }

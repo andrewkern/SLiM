@@ -61,6 +61,11 @@ if (map >= 0) {
     plan.tick = tick;
     plan.generation = all.generation;
     static uint64_t batchesMapped = 0, inherited = 0;
+    static unsigned mappedEpoch = 0;
+    if (mappedEpoch!=replicateEpoch()) {
+        mappedEpoch = replicateEpoch();
+        batchesMapped = inherited = 0;
+    }
     if (reuse) inherited += size-plan.patches;
     if (++batchesMapped % 400 == 0)
         std::cerr << "MAPPED " << batchesMapped << " " << inherited << std::endl;

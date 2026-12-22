@@ -1,4 +1,4 @@
-"""Run a serial slim_gpu benchmark binary with the resident WF loop enabled."""
+"""Run a serial slim_gpu benchmark binary with the WF and spatial nonWF loops enabled."""
 import argparse
 import os
 import re

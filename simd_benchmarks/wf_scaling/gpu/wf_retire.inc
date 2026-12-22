@@ -52,7 +52,8 @@ for (int i=0;i<group.pending;++i) {
     }
     group.removed = wfRemoved(i);
     if (wfPool().active()) {
-#include "wf_pool_retire.inc"
+        resident_pool::registerBirths(added);
+        resident_pool::retire(chrom,mutation_block_,group.removed,item.states);
     } else {
         for (const auto &m : added)
             chrom.MutationRegistryAdd_PARALLEL(mutation_block_->mutation_buffer_+m.id,true);

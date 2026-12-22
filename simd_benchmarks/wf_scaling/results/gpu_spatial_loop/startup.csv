@@ -1,0 +1,11 @@
+series,trial,other_context,cpu,device,first_call_ms,process_s
+standalone,1,,,,285.945,0.41
+standalone,2,,,,245.319,0.35
+standalone,3,,,,218.267,0.33
+shared_device,1,0,49,2,281.084,0.41184
+shared_device,2,0,49,2,276.886,0.40591
+shared_device,3,1,49,2,259.319,0.38909
+shared_device,4,1,49,2,275.317,0.40492
+shared_device,5,1,49,2,274.219,0.40066
+shared_device,6,1,49,2,283.976,0.41037
+shared_device,7,0,49,2,267.408,0.3973

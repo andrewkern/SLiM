@@ -171,9 +171,13 @@ can finish successfully. Check the counters to establish coverage.
 ## Periodic 2D interactions
 
 The launcher also enables `SLIM_GPU_SPATIAL` for the
-[2D nonWF model](nonwf_spatial.slim). This feature works independently
-of the resident WF loop. SLiM runs the reproduction script and draws
-random numbers. On the first eligible query after `evaluate()`, a
+[2D nonWF model](nonwf_spatial.slim). The [resident spatial loop](SPATIAL.md)
+keeps eligible overlapping generations on the GPU, including the
+surviving parents, offspring and genealogy. Its `SPATIAL_STEP` count
+is separate from `WF_LOOP`.
+
+Individual queries can still use CUDA when SLiM interprets the reproduction
+script. On the first eligible query after `evaluate()`, a
 [CUDA grid](spatial.cuh) computes neighbor counts and the nearest
 individual within the interaction radius for each focal individual.
 Further queries use the same [snapshot](spatial.h) until SLiM invalidates

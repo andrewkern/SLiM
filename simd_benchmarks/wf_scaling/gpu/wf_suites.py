@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from check_wf_models import short_models
+from spatial_cases import spatial_cases
 from wf_fuzz_models import (MULTI_DEMES, NONWF, RESIZE_PATHS, Case, benchmark_script, generate,
                             population_model, runtime_resize, two_populations)
 
@@ -10,7 +11,7 @@ from wf_fuzz_models import (MULTI_DEMES, NONWF, RESIZE_PATHS, Case, benchmark_sc
 SIZES = (1, 7, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 257, 511,
          512, 513, 1000, 1023, 1024, 1025, 10000, 16383, 16384, 100000)
 HISTORIES = ("two", "mixed", "split")
-SUITES = ("fast", "smoke", "standard", "demes", "full", "nonwf", "runtime")
+SUITES = ("fast", "smoke", "standard", "demes", "full", "nonwf", "runtime", "spatial")
 
 # Short, distinct cases from the full sweep. One production-mode comparison
 # per case keeps process startup bounded. Half exercise tree recording.
@@ -40,6 +41,7 @@ class Trial:
     case: Case
     padded: bool = False
     recordings: tuple = (False, True)
+    spatial_path: str = ""
 
     @property
     def name(self):
@@ -124,6 +126,10 @@ def suite(name):
         yield Trial("fluctuating", 21680, 7301, 0, Case("random_resize", 7301, 1, 48, script))
         for scenario in ("mixed", "four", "invalidate", "spatial"):
             yield randomized(scenario, 1000, 7301, 0)
+        return
+    if name == "spatial":
+        for i, (n, path, case) in enumerate(spatial_cases()):
+            yield Trial("spatial", n, 64920, i, case, spatial_path=path)
         return
     if name == "nonwf":
         for i in range(4):

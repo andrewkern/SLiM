@@ -196,8 +196,14 @@ typedef struct {
 #pragma mark Species
 #pragma mark -
 
+#ifdef SLIM_GPU_RUN_CACHE
+namespace spatial { struct Residents; }
+#endif
 class Species : public EidosDictionaryUnretained
 {
+#ifdef SLIM_GPU_RUN_CACHE
+	friend struct spatial::Residents;
+#endif
 	//	This class has its copy constructor and assignment operator disabled, to prevent accidental copying.
 	
 private:

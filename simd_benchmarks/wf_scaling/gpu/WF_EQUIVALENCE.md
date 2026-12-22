@@ -49,6 +49,7 @@ executables run on the first available CPU by default. Override it with
 | `--suite demes` | 24 | 1,000 | Three, four and five demes, two seeds per history, both settings and modes |
 | `--suite full` | 2,866 + 80 padded | 24 sizes | The WF matrix, including `demes`, three more histories at N = 10,000, 5,000-tick runs and short chromosomes |
 | `--suite nonwf` | 24 | 1,000 | Two nonspatial models and a 2D spatial model, two seeds each, both recording settings and GPU modes |
+| `--suite spatial` | 112 | 127–1,025 | 28 periodic nonWF models, both recording settings, fast and audit |
 
 The fast set covers strong selection, hotspots, mutation stacking,
 high crossover rates, forced fixation, fitness scaling, changing maps,
@@ -174,10 +175,23 @@ one position inside the square and both axes must show variation.
 `wrapped_births` counts offspring that crossed a periodic boundary
 before selection over the whole run. At least one must do so.
 
+The dedicated `--suite spatial` varies genetic rates and distributions,
+dispersal, callback order, mutation stacking, fixation policy, observations
+and tree exports. It tests changes to the habitat, rates, output size
+and remembered samples. It checks that eligible reproduction steps stay on the
+GPU, that host events allow re-entry and that an unsupported callback
+runs in SLiM. Audit mode for **this suite** replays draws with the serial
+samplers, flushes the final cohort and checks simplifications with tskit.
+
+```sh
+python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/spatial" \
+    --suite spatial --stock-cache "$d/.stock-cache"
+```
+
 The runtime build must also report the density grid at each tick and
 the adult mate grid before each subsequent round of reproduction.
 `gpu_density_grids` and `gpu_mate_grids` count those builds. In audit
-mode the harness sets `SLIM_GPU_VERIFY` to check the accelerated counts
+mode for `--suite nonwf` the harness sets `SLIM_GPU_VERIFY` to check the accelerated counts
 and selected individuals against SLiM's own k-d tree queries.
 
 The following focused test prints and checks individual queries in
@@ -197,10 +211,11 @@ count observed by stock. `ordinary_gpu_fitness` counts batches.
 `partial_batches` counts batches that reused some cached phenotypes.
 `min_active` and `max_active` describe the number actually recomputed.
 `max_candidates` gives the largest pre-selection population. The WF
-loop fields stay empty because nonWF ticks do not emit that report. These checks establish
-compatibility for the tested models. For speedup over stock, the
-[spatial benchmark](../results/gpu_spatial/README.md) holds the genetic
-rates and simplification interval fixed across population sizes.
+loop fields stay empty because nonWF ticks do not emit that report.
+`spatial_steps`, `spatial_restores`, `spatial_simplified` and
+`spatial_compactions` measure the resident nonWF path. See the spatial
+guide (`SPATIAL.md` beside `spatial_benchmark.py`) for timing both
+single runs and batches against archived stock references.
 
 ## Replaying and expanding tests
 
@@ -273,16 +288,17 @@ spatial checks, timing scripts, this guide and the Python dependency file under
 
 ```sh
 cmake -S . -B "$work/tools" -DTEST_WF_EQUIVALENCE=ON
-ctest --test-dir "$work/tools" -R '^testWFEquivalence$' --output-on-failure
+ctest --test-dir "$work/tools" -R '^(testWFEquivalence|testSpatialLoop)$' --output-on-failure
 cmake --install "$work/tools" --component wf-equivalence --prefix "$work/prefix"
 "$work/prefix/bin/slim-wf-compare" "$stock" "$gpu" "$work/installed-test" \
     --fast --reuse-stock "$work/cache"
 ```
 
-The CTest check runs without CUDA. It verifies the generated stock
-inputs against the published keys and exercises comparison and archive
-failures. Its tree-specific checks require tskit. Run
-`python3 "$g/test_wf_equivalence.py"` for the same checks directly.
+Both CTest checks run without CUDA. They verify the generated stock
+inputs against the published keys, exercise comparison and archive
+failures, and check the spatial batch and streaming protocols. The
+tree-specific checks require tskit. Run `python3 "$g/test_wf_equivalence.py"`
+and `python3 "$g/test_spatial_loop.py"` for the same checks directly.
 When extending the model generator, keep old seeds reproducible and
 add a distinct case or generator version for new behavior.
 

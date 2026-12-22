@@ -98,6 +98,10 @@ extern Haplosome_Class *gSLiM_Haplosome_Class;
 #define SLIM_HAPLOSOME_MUTRUN_BUFSIZE 1
 
 
+#ifdef SLIM_GPU_RUN_CACHE
+namespace spatial { struct Residents; }
+#endif
+
 class Haplosome : public EidosObject
 {
 	//	This class has its copy constructor and assignment operator disabled, to prevent accidental copying.
@@ -484,6 +488,9 @@ public:
 	friend Individual;
 	friend Individual_Class;
 	friend HaplosomeWalker;
+#ifdef SLIM_GPU_RUN_CACHE
+	friend struct spatial::Residents;
+#endif
 };
 
 class Haplosome_Class : public EidosClass

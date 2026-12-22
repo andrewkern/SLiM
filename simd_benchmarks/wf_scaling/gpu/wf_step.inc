@@ -19,7 +19,15 @@ if (!loop.active) {
         std::cerr << "WF_COHORT " << community_.Tick() << " " << wfN() << std::endl;
     loop.consecutive = 0;
     auto *subpop = &p_subpop;
-#include "wf_pool_begin.inc"
+    resident_pool::begin(*this,subpop,chr,registered,registry);
+    if (wfPool().active()) wfPool().write = [this](bool liveOnly) {
+        auto &win = treeWindow();
+        auto &dest = *static_cast<tsk_table_collection_t *>(treeRequest().tables);
+        const int cohort = wfHaplosomes();
+        resident_pool::writeSites(dest,mutation_block_,liveOnly,[&](const WFPool::Row &row) {
+            return win.rows[(row.node-win.first)/cohort].time;
+        });
+    };
     loop.retire = [this,subpop]() {
 #include "wf_retire.inc"
     };
@@ -45,19 +53,7 @@ WFTimeline timeline{};
 int maxNew = 0;
 auto &pool = wfPool();
 auto deferMutation = [&](int j,int pos,MutationType *type) {
-    int id;
-    if (!pool.unused.empty()) {
-        id = pool.unused.back();
-        pool.unused.pop_back();
-    } else {
-        id = mutation_block_->NewMutationFromBlock();
-        if (id>=int(pool.entries.size())) pool.entries.resize(id+1);
-    }
-    auto effect = type->all_neutral_DES_ ? slim_effect_t(0) : type->DrawEffectSizeForTrait(0);
-    pool.entries[id] = {type,gSLiM_next_mutation_id++,pos,community_.Tick(),effect,WFPool::Fresh};
-    float het = std::max(0.f,1.f+type->DefaultDominanceForTrait(0)*effect);
-    float hom = std::max(0.f,1.f+effect);
-    added.push_back({j,id,{pos,effect==0.f ? -1 : id,het,hom}});
+    added.push_back(resident_pool::reserve(mutation_block_,community_.Tick(),j,pos,type));
 };
 auto mutationAt = [&](int j,std::pair<slim_position_t,GenomicElement *> &position) {
     if (pool.active()) {

@@ -670,3 +670,4 @@ void readGametes(int count, int ids) {
 #include "wf_records.cuh"
 #include "wf_tracked.cuh"
 #include "spatial.cuh"
+#include "spatial_loop.cuh"

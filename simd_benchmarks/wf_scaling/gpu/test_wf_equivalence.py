@@ -166,6 +166,17 @@ class Plans(unittest.TestCase):
         self.assertEqual(len(keys), 6)
         self.assertEqual({reference_key(t, r) for t in spatial for r in t.recordings}, keys)
 
+    def test_spatial_suite(self):
+        cases = list(suite("spatial"))
+        self.assertEqual(len(cases), 28)
+        self.assertEqual(len({t.case.family for t in cases}), 28)
+        self.assertEqual(len({t.name for t in cases}), 28)
+        self.assertEqual({t.spatial_path for t in cases}, {"resident", "resume", "fallback", "remember"})
+        self.assertEqual(sum(len(t.recordings) for t in cases), 56)
+        self.assertEqual((min(t.n for t in cases), max(t.n for t in cases)), (127, 1025))
+        self.assertTrue(all(t.is_nonwf and t.scenario == "spatial" and t.case.ticks == 103
+                            for t in cases))
+
     def test_cli_plans(self):
         def preview(*args):
             with contextlib.redirect_stdout(io.StringIO()) as text:
@@ -184,6 +195,7 @@ class Plans(unittest.TestCase):
         self.assertIn("'same_settings': 32", preview("--mode", "fast"))
         self.assertIn("'same_settings': 24", preview("--suite", "demes"))
         self.assertIn("'same_settings': 24", preview("--suite", "nonwf"))
+        self.assertIn("'same_settings': 112", preview("--suite", "spatial"))
         self.assertIn("spatial-n1000-s7301-i1-t140 spatial_2d off,on fast,audit", preview("--suite", "nonwf"))
         self.assertIn("spatial-n1000-s7301-i0-t87", preview("--scenario", "spatial", "--cases", "1", "--steps", "87"))
         self.assertIn("five-n10000-s7301-i0-t140 hub off,on fast,audit", preview("--suite", "full"))
@@ -329,6 +341,42 @@ class Comparison(unittest.TestCase):
             runner.observations(trial, output.replace("CANDIDATES 2 1000", "CANDIDATES 2 950"))
         with self.assertRaisesRegex(ValueError, "newborn"):
             runner.observations(trial, output.replace("510 231 8", "510 510 0"))
+
+    def test_spatial_path_coverage(self):
+        paths = {t.spatial_path: t for t in suite("spatial")}
+        n = paths["resident"].n
+        ticks = range(1, paths["resident"].case.ticks + 1)
+        stdout = "".join(f"CANDIDATES {t} {n}\n" for t in ticks)
+        stderr = f"GPU 1 tick 1 entries {n} runs 1\nWF_SIMPLIFY 1 1\n"
+        steps = ""
+        for tick in ticks:
+            if tick > 1:
+                stderr += f"SPATIAL_GRID nearest {n}\n"
+                steps += f"SPATIAL_STEP {tick} {n}\n"
+            stderr += f"SPATIAL_GRID counts {n}\nFITNESS_BATCH {tick} {n} {n}\n"
+        complete = stderr + steps + "SPATIAL_RECORDS 17 1\n"
+        final_restore = f"SPATIAL_RESTORE {ticks[-1]} 102 {n}\n"
+        boundary = f"SPATIAL_RESTORE 41 39 {n}\n"
+
+        def problem(expected, trace, mode="fast"):
+            counts = runner.counters(trace, nonwf=True)
+            return runner.coverage(paths[expected], mode, True, counts, trace, stdout=stdout)
+
+        self.assertFalse(problem("resident", complete))
+        self.assertFalse(problem("resident", complete + final_restore, "audit"))
+        self.assertTrue(problem("resident", complete, "audit"))
+        self.assertTrue(problem("resident", complete.replace("SPATIAL_STEP 17 ", "")))
+        self.assertTrue(problem("resident", stderr + steps))
+        self.assertTrue(problem("resident", complete + boundary))
+        self.assertFalse(problem("resume", complete + boundary))
+        self.assertTrue(problem("resume", complete + final_restore))
+        self.assertTrue(problem("resume", stderr + boundary))
+        self.assertTrue(problem("resume", complete + boundary + steps))
+        remembered = stderr + steps.split("SPATIAL_STEP 30 ")[0] + f"SPATIAL_RESTORE 29 28 {n}\n"
+        self.assertFalse(problem("remember", remembered))
+        self.assertTrue(problem("remember", remembered + f"SPATIAL_STEP 31 {n}\n"))
+        self.assertFalse(problem("fallback", stderr, "audit"))
+        self.assertTrue(problem("fallback", complete))
 
     def test_spatial_nonwf_observations(self):
         trial = randomized("spatial", 1000, 7301, 0)
