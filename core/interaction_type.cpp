@@ -33,6 +33,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#ifdef SLIM_USE_CUDA
+#include "gpu/integration/interaction.h"
+#endif
 
 
 #pragma mark -
@@ -190,6 +193,9 @@ void InteractionType::EvaluateSubpopulation(Subpopulation *p_subpop)
 		// FIXME we could keep the positions array allocated; we would then need a flag indicating whether it's valid.
 		if (subpop_data->positions_)
 		{
+#ifdef SLIM_USE_CUDA
+			spatial::forget(subpop_data->positions_);
+#endif
 			free(subpop_data->positions_);
 			subpop_data->positions_ = nullptr;
 		}
@@ -517,6 +523,12 @@ void InteractionType::EvaluateSubpopulation(Subpopulation *p_subpop)
 	// the subpopulation of receivers does not influence the choice of which callbacks are used.
 	subpop_data->evaluation_interaction_callbacks_ = community_.ScriptBlocksMatching(community_.Tick(), SLiMEidosBlockType::SLiMEidosInteractionCallback, -1, interaction_type_id_, subpop_id, -1, -1, nullptr, /* p_active_only */ false);
 	
+#ifdef SLIM_USE_CUDA
+	if (spatiality_string_ == "xy" && !receiver_constraints_.has_constraints_ &&
+		!exerter_constraints_.has_constraints_ && subpop_data->positions_)
+		spatial::last = {this, p_subpop, subpop_data, subpop_data->positions_, max_distance_,
+			max_distance_sq_, if_type_ == SpatialKernelType::kFixed && if_param1_ == 1.0};
+#endif
 	// Note that we do not create the k-d tree here.  Non-spatial models will never have a k-d tree; spatial models may or
 	// may not need one, depending upon what methods are called by the client, which may vary cycle by cycle.
 	// Also, receiver subpopulations need to be evaluated too, but (if used only for receivers) will not require a k-d tree.
@@ -586,6 +598,9 @@ void InteractionType::_InvalidateData(InteractionsData &data)
 	
 	if (data.positions_)
 	{
+#ifdef SLIM_USE_CUDA
+		spatial::forget(data.positions_);
+#endif
 		free(data.positions_);
 		data.positions_ = nullptr;
 	}
@@ -5585,6 +5600,9 @@ EidosValue_SP InteractionType::ExecuteMethod_nearestNeighbors(EidosGlobalStringI
 		// Find the neighbors
 		double *receiver_position = receiver_subpop_data.positions_ + (size_t)receiver_index_in_subpop * SLIM_MAX_DIMENSIONALITY;
 		InteractionsData &exerter_subpop_data = InteractionsDataForSubpop(data_, exerter_subpop);
+#ifdef SLIM_USE_CUDA
+#include "gpu/spatial/nearest.inc"
+#endif
 		SLiM_kdNode *kd_root_ALL = EnsureKDTreePresent_ALL(exerter_subpop, exerter_subpop_data);
 		
 		EidosValue_Object *result_vec = (new (gEidosValuePool->AllocateChunk()) EidosValue_Object(gSLiM_Individual_Class));
@@ -5594,6 +5612,9 @@ EidosValue_SP InteractionType::ExecuteMethod_nearestNeighbors(EidosGlobalStringI
 		
 		FindNeighbors(exerter_subpop, kd_root_ALL, exerter_subpop_data.kd_node_count_ALL_, receiver_position, (int)count, *result_vec, receiver, /* constraints_active */ false);
 		
+#ifdef SLIM_USE_CUDA
+		spatial::checkNearest(gpuNearest, receiver_index_in_subpop, *exerter_subpop, *result_vec);
+#endif
 		return EidosValue_SP(result_vec);
 	}
 	else
@@ -6445,6 +6466,9 @@ EidosValue_SP InteractionType::ExecuteMethod_totalOfNeighborStrengths(EidosGloba
 	CheckSpatialCompatibility(receiver_subpop, exerter_subpop);
 	
 	InteractionsData &exerter_subpop_data = InteractionsDataForSubpop(data_, exerter_subpop);
+#ifdef SLIM_USE_CUDA
+#include "gpu/spatial/spatial.inc"
+#endif
 	SLiM_kdNode *kd_root_EXERTERS = EnsureKDTreePresent_EXERTERS(exerter_subpop, exerter_subpop_data);
 	
 	// If there are no exerters satisfying constraints, short-circuit
@@ -6587,6 +6611,9 @@ EidosValue_SP InteractionType::ExecuteMethod_totalOfNeighborStrengths(EidosGloba
 		if (saw_error_4)
 			EIDOS_TERMINATION << "ERROR (InteractionType::ExecuteMethod_totalOfNeighborStrengths): totalOfNeighborStrengths() tested a tag or tagL constraint, but a receiver's value for that property was not defined (had not been set)." << EidosTerminate();
 		
+#ifdef SLIM_USE_CUDA
+		spatial::checkCounts(gpuCounts, receivers_count, result_vec->data());
+#endif
 		return result_SP;
 	}
 }
@@ -6724,6 +6751,9 @@ _InteractionsData& _InteractionsData::operator=(_InteractionsData&& p_source) no
 	if (this != &p_source)  
 	{
 		if (positions_)
+#ifdef SLIM_USE_CUDA
+			spatial::forget(positions_);
+#endif
 			free(positions_);
 		
 		// keep in mind that the two k-d trees may share their memory
@@ -6786,6 +6816,9 @@ _InteractionsData::~_InteractionsData(void)
 {
 	if (positions_)
 	{
+#ifdef SLIM_USE_CUDA
+		spatial::forget(positions_);
+#endif
 		free(positions_);
 		positions_ = nullptr;
 	}

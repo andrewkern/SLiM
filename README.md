@@ -76,12 +76,26 @@ Compilation of SLiM from Source
 
 You can build both SLiM and SLiMgui from sources.  This can be useful, in particular, if you wish to run a recent development version of SLiM, rather than the last released version.  See chapter 2 of the SLiM manual for more information on building from sources on various platforms.
 
-Comparing the experimental CUDA WF build with stock
----------------------------------------------------
+Experimental CUDA acceleration
+------------------------------
 
-The [WF comparison harness](simd_benchmarks/wf_scaling/gpu/WF_EQUIVALENCE.md)
+[GPU implementation and build guide](gpu/README.md) ·
+[Spatial nonWF models](gpu/SPATIAL.md) · [Measurements and figures](benchmarks/gpu/README.md)
+
+The default build is CPU-only. With CMake 3.18 or newer and a CUDA
+toolkit, enable a separate serial `slim_gpu` target. Adjust architecture
+80 for your GPU. The launcher turns on the supported acceleration paths.
+
+```sh
+cmake -S . -B build/gpu -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SLIM_GPU=ON -DCMAKE_CUDA_ARCHITECTURES=80
+cmake --build build/gpu --target slim_gpu -j 12
+python3 gpu/wf_loop.py build/gpu/slim_gpu -s 41 -d N=1000 gpu/wf_example.slim
+```
+
+The [WF comparison harness](tests/gpu/WF_EQUIVALENCE.md)
 checks population state, fitness, random draws and recorded tree tables.
-[Build one CUDA executable](simd_benchmarks/wf_scaling/gpu/WF_LOOP.md#build-and-run)
+[Build one CUDA executable](gpu/WF_LOOP.md#build-and-run)
 for all population sizes. Use `--fast` for 12 short cases at N = 1,000,
 `--suite runtime` for size changes and partial fitness batches, or
 `--suite full` to replay the WF matrix. Use `--suite demes` for three to five populations
@@ -91,9 +105,8 @@ The optional `wf-equivalence` CMake component installs the same tool as
 `slim-wf-compare`.
 
 ```sh
-python3 simd_benchmarks/wf_scaling/gpu/fuzz_wf.py "$stock" "$gpu" "$out" --fast
+tests/gpu/slim-wf-compare "$stock" build/gpu/slim_gpu "$out" --fast
 ```
 
-Supply the serial stock executable, the GPU executable and a new output
-directory. See the [runtime-size results](simd_benchmarks/wf_scaling/results/gpu_runtime/README.md)
+Set `stock` to the serial reference executable and `out` to a new directory. See the [runtime-size results](benchmarks/gpu/results/gpu_runtime/README.md)
 for the model coverage and known limits.

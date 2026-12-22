@@ -1,0 +1,2 @@
+# Python 3.11 or newer. Only the recorded arm needs tskit.
+tskit==1.0.2

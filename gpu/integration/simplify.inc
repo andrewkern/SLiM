@@ -1,0 +1,17 @@
+// Species::SimplifyAllTreeSequences(). Dispatch the active recorder before
+// falling back to SLiM's tables, which requires materializing pending rows.
+#ifdef SLIM_GPU_RESIDENT
+if (spatial::trySimplify(*this)) {
+    auto &mutations = treeseq_[0].tables_.mutations;
+    auto &pool = wfPool();
+    bool check = std::getenv("SLIM_GPU_CHECK_TREES") != nullptr;
+#include "gpu/trees/wf_sweep.inc"
+    simplify_elapsed_ = 0;
+    reportSimplify(true);
+    return;
+}
+#endif
+generationLoop().drain();
+#include "gpu/trees/wf_record.inc"
+treeWindow().flush(true);
+TreeClock treeClock("simplify");

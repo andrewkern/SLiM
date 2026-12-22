@@ -46,6 +46,9 @@
 #elif STD_UNORDERED_MAP_HASHING()
 #include <unordered_map>
 #endif
+#ifdef SLIM_USE_CUDA
+#include "gpu/integration/population.h"
+#endif
 
 
 // the initial capacities for the haplosome and individual pools here are just guesses at balancing low default memory usage, maximizing locality, and minimization of additional allocs
@@ -2971,6 +2974,10 @@ void Population::EvolveSubpopulation(Subpopulation &p_subpop, bool p_mate_choice
 						{
 							EIDOS_BENCHMARK_START(EidosBenchmarkType::k_WF_REPRO);
 							EIDOS_THREAD_COUNT(gEidos_OMP_threads_WF_REPRO);
+#ifdef SLIM_USE_CUDA
+#include "gpu/wf/parents.inc"
+						if (!gpuHandled)
+#endif
 #pragma omp parallel default(none) shared(gEidos_RNG_PERTHREAD, migrants_to_generate, base_child_count, base_pedigree_id, p_subpop, source_subpop, child_sex, prevent_incidental_selfing) if(will_parallelize) num_threads(thread_count)
 							{
 								Eidos_RNG_State *parallel_rng_state = EIDOS_STATE_RNG(omp_get_thread_num());
@@ -2992,6 +2999,9 @@ void Population::EvolveSubpopulation(Subpopulation &p_subpop, bool p_mate_choice
 									(p_subpop.*MungeIndividualCrossed_TEMPLATED)(new_child, source_subpop.parent_individuals_[parent1], source_subpop.parent_individuals_[parent2], child_sex);
 								}
 							}
+#ifdef SLIM_USE_CUDA
+						plan.active = false;
+#endif
 							EIDOS_BENCHMARK_END(EidosBenchmarkType::k_WF_REPRO);
 							
 							child_count += migrants_to_generate;
@@ -3327,6 +3337,10 @@ void Population::HaplosomeCrossed(Chromosome &p_chromosome, Haplosome &p_child_h
 	}
 	
 	// swap strands in half of cases to assure random assortment; in the present design we _always_ randomize
+#ifdef SLIM_USE_CUDA
+	// A supplied GPU draw has already selected the strand.
+	if (!parentState().supplied)
+#endif
 	if (Eidos_RandomBool(EIDOS_STATE_RNG(omp_get_thread_num())))
 		std::swap(parent_haplosome_1, parent_haplosome_2);
 	
@@ -3389,6 +3403,9 @@ void Population::HaplosomeCrossed(Chromosome &p_chromosome, Haplosome &p_child_h
 		num_breakpoints = p_chromosome.DrawBreakpointCount(p_parent_sex);
 #else
 		// get both the number of mutations and the number of breakpoints here; this allows us to draw both jointly, super fast!
+#ifdef SLIM_USE_CUDA
+		if (!slim_gpu::suppliedCounts(num_mutations, num_breakpoints))
+#endif
 		p_chromosome.DrawMutationAndBreakpointCounts(parent_sex, &num_mutations, &num_breakpoints);
 #endif
 		
@@ -3462,13 +3479,25 @@ void Population::HaplosomeCrossed(Chromosome &p_chromosome, Haplosome &p_child_h
 		}
 	}
 	
+#ifdef SLIM_USE_CUDA
+	slim_gpu::recordSource(parent_individual, parent_haplosome_1, num_mutations, num_breakpoints);
+#endif
+#ifdef SLIM_GPU_GAMETES
+	if (subpops_.size() == 1)
+		slim_gpu::countGamete(community_.Tick(), subpops_.begin()->second->child_subpop_size_, num_mutations, num_breakpoints);
+#endif
 	slim_position_t *breakpoints_ptr = nullptr;
 	int breakpoints_count = 0;
 	
 	if (num_breakpoints > 0)
 	{
 		// we need a defined end breakpoint, so we add it now
+#ifdef SLIM_USE_CUDA
+		// A larger sentinel can skip a whole run on very short chromosomes.
+		all_breakpoints.emplace_back(p_chromosome.last_position_mutrun_ + 1);
+#else
 		all_breakpoints.emplace_back(p_chromosome.last_position_mutrun_ + 10);
+#endif
 		
 		// A leading zero in the breakpoints vector switches copy strands before copying begins.
 		// We want to handle that up front, primarily because we don't want to record it in treeseq.
@@ -6839,6 +6868,15 @@ void Population::AddTallyForMutationTypeAndBinNumber(int p_mutation_type_index, 
 
 void Population::RecalculateFitness(slim_tick_t p_tick, bool p_force_trait_recalculation)
 {
+#ifdef SLIM_USE_CUDA
+	if (generationLoop().active)
+	{
+		species_.all_trait_values_NAN_ = false;
+		generationLoop().fitnessReady = true;
+		++generationLoop().tables;
+		return;
+	}
+#endif
 	// calculate the fitnesses of the parents and make lookup tables; the main thing we do here is manage the mutationEffect() callbacks
 	// as per the SLiM design spec, we get the list of callbacks once, and use that list throughout this stage, but we construct
 	// subsets of it for each subpopulation, so that UpdateFitness() can just use the callback list as given to it
@@ -7014,6 +7052,13 @@ void Population::ClearParentalHaplosomes(void)
 // Scan through all mutation runs in the simulation and unique them
 void Population::UniqueMutationRuns(void)
 {
+#ifdef SLIM_USE_CUDA
+	generationLoop().flush();
+	inheritance().invalidate();
+#endif
+#ifdef SLIM_GPU_TIMING
+	FitnessScope gpuTimer(fitnessTimers().unique);
+#endif
 	if (child_generation_valid_)
 		EIDOS_TERMINATION << "ERROR (Population::UniqueMutationRuns): (internal error) called with child generation active!" << EidosTerminate();
 	
@@ -7508,6 +7553,16 @@ void Population::JoinMutationRunsForChromosome(int32_t p_new_mutrun_count, Chrom
 // Tally mutations and remove fixed/lost mutations
 void Population::MaintainMutationRegistry(void)
 {
+#ifdef SLIM_USE_CUDA
+	if (generationLoop().active)
+	{
+		auto *chr = species_.Chromosomes()[0];
+		chr->total_haplosome_count_ = chr->tallied_haplosome_count_ = wfHaplosomes();
+		InvalidateMutationReferencesCache();
+		if (generationLoop().pending == wfDepth) generationLoop().drain();
+		return;
+	}
+#endif
 	if ((model_type_ == SLiMModelType::kModelTypeWF) && child_generation_valid_)
 		EIDOS_TERMINATION << "ERROR (Population::MaintainMutationRegistry): (internal error) MaintainMutationRegistry() may only be called from the parent generation in WF models." << EidosTerminate();
 	
@@ -7680,6 +7735,9 @@ void Population::TallyMutationRunReferencesForPopulationForChromosome(Chromosome
 	if (child_generation_valid_)
 		EIDOS_TERMINATION << "ERROR (Population::TallyMutationRunReferencesForPopulationForChromosome): (internal error) called with child generation active!" << EidosTerminate();
 	
+#ifdef SLIM_USE_CUDA
+	if (slim_gpu::tallyRuns(community_, p_chromosome)) return;
+#endif
 	slim_refcount_t tallied_haplosome_count = 0;
 	int first_haplosome_index = species_.FirstHaplosomeIndices()[p_chromosome->Index()];
 	int last_haplosome_index = species_.LastHaplosomeIndices()[p_chromosome->Index()];
@@ -8002,6 +8060,9 @@ void Population::TallyMutationRunReferencesForPopulationForChromosome(Chromosome
 
 void Population::TallyMutationRunReferencesForPopulation(bool p_clock_for_mutrun_experiments)
 {
+#ifdef SLIM_GPU_TIMING
+	FitnessScope gpuTimer(fitnessTimers().usage);
+#endif
 	// Each chromosome is tallied separately, in the present design; this allows parallelization to work differently for each
 	if (p_clock_for_mutrun_experiments)
 	{
@@ -8219,6 +8280,9 @@ void Population::TallyMutationRunReferencesForHaplosomes(const Haplosome * const
 
 void Population::FreeUnusedMutationRuns(void)
 {
+#ifdef SLIM_GPU_TIMING
+	FitnessScope gpuTimer(fitnessTimers().reclaim);
+#endif
 	// It is assumed by this method that mutation run tallies are up to date!
 	// The caller must ensure that by calling TallyMutationRunReferencesForPopulation()!
 	
@@ -8722,6 +8786,10 @@ void Population::_TallyMutationReferences_FAST_FromMutationRunUsage(bool p_clock
 		if (p_clock_for_mutrun_experiments)
 			chromosome->StartMutationRunExperimentClock();
 		
+#ifdef SLIM_USE_CUDA
+		if (slim_gpu::tallyMutations(community_, species_, chromosome, mutation_block, p_clock_for_mutrun_experiments))
+			continue;
+#endif
 		// each thread does its own tallying, for its own MutationRunContext
 #ifdef _OPENMP
 		int mutrun_context_count = chromosome->ChromosomeMutationRunContextCount();
@@ -9061,6 +9129,9 @@ EidosValue_SP Population::Eidos_CountsForTalliedMutations(EidosValue *mutations_
 // TallyMutationReferencesAcrossPopulation() must have cached tallies across the whole population before this is called, or it will malfunction!
 void Population::RemoveAllFixedMutations(void)
 {
+#ifdef SLIM_GPU_TIMING
+	FitnessScope gpuTimer(fitnessTimers().removal);
+#endif
 	if (child_generation_valid_)
 		EIDOS_TERMINATION << "ERROR (Population::RemoveAllFixedMutations): (internal error) called with child generation active!" << EidosTerminate();
 	
@@ -9087,10 +9158,24 @@ void Population::RemoveAllFixedMutations(void)
 		int registry_size = registry_run.size();
 		const MutationIndex *registry = registry_run.begin_pointer_const();
 		
+#ifdef SLIM_USE_CUDA
+		WFRemoved removed{generationLoop().removed};
+#endif
 		for (int registry_index = 0; registry_index < registry_size; ++registry_index)
 		{
+#ifdef SLIM_USE_CUDA
+			if (removed.mask)
+			{
+				registry_index = removed.next(registry_size);
+				if (registry_index >= registry_size) break;
+			}
+#endif
 			MutationIndex mutation_index = registry[registry_index];
+#ifdef SLIM_USE_CUDA
+			slim_refcount_t reference_count = generationLoop().retiring ? generationLoop().reference(mutation_index) : refcount_block_ptr[mutation_index];
+#else
 			slim_refcount_t reference_count = *(refcount_block_ptr + mutation_index);
+#endif
 			Mutation *mutation = mut_block_ptr + mutation_index;
 			bool remove_mutation = false;
 			
@@ -9244,6 +9329,12 @@ void Population::RemoveAllFixedMutations(void)
 		
 		//std::cout << "Chromosome " << chromosome_index << ": removing " << fixed_mutation_accumulator.size() << " fixed mutations..." << std::endl;
 		
+#ifdef SLIM_USE_CUDA
+		// Resident retirement has already purged fixed IDs on the device.
+		if (!generationLoop().retiring)
+		{
+			inheritance().invalidate();
+#endif
 		// We remove fixed mutations from each MutationRun just once; this is the operation ID we use for that
 		int first_haplosome_index = species_.FirstHaplosomeIndices()[chromosome_index];
 		int last_haplosome_index = species_.LastHaplosomeIndices()[chromosome_index];
@@ -9283,7 +9374,12 @@ void Population::RemoveAllFixedMutations(void)
 			}
 		}
 		
+#ifdef SLIM_USE_CUDA
+		}
+		slim_tick_t tick = generationLoop().retiring ? generationLoop().tick : community_.Tick();
+#else
 		slim_tick_t tick = community_.Tick();
+#endif
 		
 		// TREE SEQUENCE RECORDING
 		if (species_.RecordingTreeSequence())

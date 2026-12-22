@@ -33,6 +33,9 @@
 #include <cmath>
 #include <fstream>
 #include <utility>
+#ifdef SLIM_USE_CUDA
+#include "gpu/integration/state.h"
+#endif
 
 
 #pragma mark -
@@ -98,8 +101,8 @@ Individual::Individual(Subpopulation *p_subpopulation, slim_popsize_t p_individu
 	tagL3_set_ = false;
 	tagL4_set_ = false;
 	
-	// Initialize x/y/z to 0.0, only when leak-checking (they show up as used before initialized in Valgrind)
-#if SLIM_LEAK_CHECKING()
+	// Tree output serializes all three axes, even when a reused GPU cohort has unused coordinates.
+#if SLIM_LEAK_CHECKING() || defined(SLIM_USE_CUDA)
 	spatial_x_ = 0.0;
 	spatial_y_ = 0.0;
 	spatial_z_ = 0.0;
@@ -8860,6 +8863,9 @@ template void Individual_Class::DemandPhenotype_INDIVIDUALS<true>(Species *, Ind
 template <const bool f_force_recalc>
 void Individual_Class::DemandPhenotype_SUBPOP(Species *species, Subpopulation *subpop, const std::vector<slim_trait_index_t> &p_trait_indices, const std::vector<SLiMEidosBlock*> &p_subpop_mutationEffect_callbacks)
 {
+#ifdef SLIM_GPU_TIMING
+	FitnessScope gpuTimer(fitnessTimers().demand);
+#endif
 	// Given a subpopulation `subpop` that is guaranteed to belong to the provided species, and a vector of
 	// trait indices guaranteed to be of length 1 or longer, this method loops over the chromosomes of the
 	// species (the top-level loop to make mutation run experiment timing simple), then over the traits provided
@@ -8990,6 +8996,11 @@ void Individual_Class::DemandPhenotype_SUBPOP(Species *species, Subpopulation *s
 	if (!f_force_recalc)
 		recalc_decisions.resize(individuals_count * trait_indices.size());	// zero-fills to false
 	
+#ifdef SLIM_USE_CUDA
+	// The direct CUDA kernel initializes phenotypes itself.
+	const bool directBatch = flatGeneration().direct;
+	if (!directBatch)
+#endif
 	for (int trait_indices_index = 0; trait_indices_index < trait_indices_count; trait_indices_index++)
 	{
 		slim_trait_index_t trait_index = trait_indices[trait_indices_index];
@@ -9410,6 +9421,9 @@ void Individual_Class::DemandPhenotype_SUBPOP(Species *species, Subpopulation *s
 				case ChromosomeType::kX_XSexChromosome:
 				case ChromosomeType::kZ_ZSexChromosome:
 				{
+#ifdef SLIM_USE_CUDA
+#include "gpu/fitness/hook.inc"
+#endif
 #if DEBUG_TRAIT_DEMAND()
 					int total_individuals_recalculated = 0, independent_dominance_individuals = 0;
 #endif

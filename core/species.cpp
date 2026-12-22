@@ -79,6 +79,9 @@ extern "C" {
 #ifdef __cplusplus
 }
 #endif
+#ifdef SLIM_USE_CUDA
+#include "gpu/integration/trees.h"
+#endif
 
 
 // This is the version written to the provenance table of .trees files
@@ -874,6 +877,9 @@ void Species::CrosscheckAllTraitValues(void) const
 
 void Species::PrepareForTraitCalculations(std::vector<SLiMEidosBlock*> &mutationEffect_callbacks)
 {
+#ifdef SLIM_GPU_TIMING
+	FitnessScope gpuTimer(fitnessTimers().prepare);
+#endif
 	// There is nothing to validate, in no-genetics models.
 	if (!HasGenetics())
 		return;
@@ -1308,6 +1314,13 @@ void Species::PrepareForTraitCalculations(std::vector<SLiMEidosBlock*> &mutation
 			}
 		}
 		
+#ifdef SLIM_USE_CUDA
+		// Keep the main mutation lists valid for CPU fallback when the GPU filters runs.
+		if (filterEnabled() && new_trait_calculation_regime_DIPLOID == TraitCalculationRegime::kNoActiveCallbacks &&
+			Chromosomes().size() == 1 && Chromosomes()[0]->Type() == ChromosomeType::kA_DiploidAutosome &&
+			traits_.size() == 1 && pure_independent_dominance_traits.empty())
+			species_is_all_nonneutral = true;
+#endif
 		if (species_is_all_nonneutral)
 		{
 			// OK, we have concluded that the model is mostly or entirely composed of mutations that would need
@@ -5735,7 +5748,15 @@ void Species::PrepareForCycle(void)
 	{
 		//std::clock_t begin_cpu = std::clock();
 		
+#ifdef SLIM_USE_CUDA
+		if (!wfPool().active())
+		{
+			generationLoop().drain();
+#endif
 		RecalculateOptimizationFlags(/* p_sweep_registry */ true);
+#ifdef SLIM_USE_CUDA
+		}
+#endif
 		
 		//std::clock_t end_cpu = std::clock();
 		//double cpu_time_secs = static_cast<double>(end_cpu - begin_cpu) / CLOCKS_PER_SEC;
@@ -5766,6 +5787,9 @@ void Species::MaintainMutationRegistry(void)
 		// cycle would seem like overkill – very few duplicates would be found per call – every 100 should be fine.
 		// Anyway, if we start seeing this call in performance analysis, we should probably revisit this; the benefit is
 		// likely to be pretty small for most simulations, so if the cost is significant then it may be a lose.
+#ifdef SLIM_USE_CUDA
+		if (!generationLoop().active)
+#endif
 		if (cycle_ % 100 == 0)
 			population_.UniqueMutationRuns();
 	}
@@ -7862,6 +7886,9 @@ slim_sort_edges(tsk_table_sorter_t *sorter, tsk_size_t start)
 	std::size_t num_rows = static_cast<std::size_t>(sorter->tables->edges.num_rows);
 	//std::cout << num_rows << " edge table rows to be sorted" << std::endl;
 	
+#ifdef SLIM_USE_CUDA
+	if (slim_gpu::sortEdges(*sorter)) return 0;
+#endif
 	edge_plus_time *temp_edge_data = (edge_plus_time *)malloc(num_rows * sizeof(edge_plus_time));
 	if (!temp_edge_data)
 		EIDOS_TERMINATION << "ERROR (slim_sort_edges): allocation failed; you may need to raise the memory limit for SLiM." << EidosTerminate(nullptr);
@@ -8017,10 +8044,16 @@ slim_sort_edges_PARALLEL(tsk_table_sorter_t *sorter, tsk_size_t start)
 
 void Species::_SimplifyTreeSequence(TreeSeqInfo &tsinfo, const std::vector<tsk_id_t> &samples)
 {
+#ifdef SLIM_USE_CUDA
+	TreeClock treeClock("tables");
+#endif
 	// BEWARE!  This is an internal method, and should only be called from SimplifyAllTreeSequences()!
 	// It assumes that a variety of things will be done by the caller, and those things are not optional!
 	// With multiple chromosomes when running parallel, this will be called from inside a parallel region!
 	
+#ifdef SLIM_USE_CUDA
+#include "gpu/trees/wf_sites.inc"
+#endif
 	// sort the table collection
 	{
 		tsk_flags_t flags = TSK_NO_CHECK_INTEGRITY;
@@ -8057,7 +8090,11 @@ void Species::_SimplifyTreeSequence(TreeSeqInfo &tsinfo, const std::vector<tsk_i
 #endif	// _OPENMP
 		
 		try {
+#ifdef SLIM_USE_CUDA
+			ret = slim_gpu::sortTables(sorter, residentEdges, deferSites);
+#else
 			ret = tsk_table_sorter_run(&sorter, NULL);
+#endif
 		} catch (std::exception &e) {
 			EIDOS_TERMINATION << "ERROR (Species::_SimplifyTreeSequence): (internal error) exception raised during tsk_table_sorter_run(): " << e.what() << "." << EidosTerminate();
 		}
@@ -8068,6 +8105,10 @@ void Species::_SimplifyTreeSequence(TreeSeqInfo &tsinfo, const std::vector<tsk_i
 #endif
 	}
 	
+#ifdef SLIM_USE_CUDA
+#include "gpu/trees/tree_prune.inc"
+	if (!deferSites)
+#endif
 	// remove redundant sites we added
 	{
 		int ret = tsk_table_collection_deduplicate_sites(&tsinfo.tables_, 0);
@@ -8093,7 +8134,11 @@ void Species::_SimplifyTreeSequence(TreeSeqInfo &tsinfo, const std::vector<tsk_i
 		// (perhaps in parallel), without touching the node table at all, and then we clean up the node table afterwards.
 		flags |= TSK_SIMPLIFY_NO_FILTER_NODES | TSK_SIMPLIFY_NO_UPDATE_SAMPLE_FLAGS;
 		
+#ifdef SLIM_USE_CUDA
+#include "gpu/trees/tree_simplify.inc"
+#else
 		int ret = tsk_table_collection_simplify(&tsinfo.tables_, samples.data(), (tsk_size_t)samples.size(), flags, NULL);
+#endif
 		if (ret != 0) handle_error("tsk_table_collection_simplify", ret);
 		
 		EIDOS_BENCHMARK_END(EidosBenchmarkType::k_SIMPLIFY_CORE);
@@ -8229,6 +8274,9 @@ void Species::_MarkAndSweepTrackedMutations(void)
 
 void Species::SimplifyAllTreeSequences(void)
 {
+#ifdef SLIM_USE_CUDA
+#include "gpu/integration/simplify.inc"
+#endif
 #if DEBUG
 	if (!recording_tree_)
 		EIDOS_TERMINATION << "ERROR (Species::SimplifyAllTreeSequences): (internal error) tree sequence recording method called with recording off." << EidosTerminate();
@@ -8894,6 +8942,9 @@ void Species::SetCurrentNewIndividual(__attribute__((unused))Individual *p_indiv
 		metadata2 = hap_metadata_2F_;
 	}
 	
+#ifdef SLIM_USE_CUDA
+#include "gpu/trees/tree_nodes.inc"
+#endif
 	metadata1->haplosome_id_ = p_individual->PedigreeID() * 2;
 	metadata2->haplosome_id_ = p_individual->PedigreeID() * 2 + 1;
 	
@@ -9193,7 +9244,11 @@ void Species::RecordNewDerivedState(const Haplosome *p_haplosome, slim_position_
 	double time = -(double) (community_.tree_seq_tick_ + community_.tree_seq_tick_offset_);	// see Population::AddSubpopulationSplit() regarding tree_seq_tick_offset_
 	TreeSeqInfo &tsinfo0 = treeseq_[0];
 	
+#ifdef SLIM_USE_CUDA
+	if (time < slim_gpu::nodeTime(tsinfo0.tables_.nodes, haplosomeTSKID))
+#else
 	if (time < tsinfo0.tables_.nodes.time[haplosomeTSKID])
+#endif
 		EIDOS_TERMINATION << "ERROR (Species::RecordNewDerivedState): a mutation is being added with an invalid timestamp, greater than the time of the tree sequence node to which it belongs.  This can happen if you use addSubpopSplit() to split a new subpop from an old subpop, and then try to add a new mutation to the old subpop in the same tick.  That would imply that descendants of the old subpop ought to possess the new mutation -- but they don't, because the new subpop was already split off.  It therefore creates an inconsistency in the tree sequence.  Either add the new mutation prior to the split, or wait until the next tick to add the new mutation at a time that is clearly post-split.  (Details: invalid derived state recorded in tick " << community_.Tick() << ", haplosome " << haplosomeTSKID << ", id " << p_haplosome->haplosome_id_ << ", with time " << time << " >= " << tsinfo0.tables_.nodes.time[haplosomeTSKID] << ")." << EidosTerminate();
 	
 	// add the mutation table row with the final derived state and metadata
@@ -9241,12 +9296,19 @@ void Species::CheckAutoSimplification(void)
 			// Note that this overcounts the rows for shared tables, but since the ratio of old:new is what matters
 			// for the decision below, it seems to me that that overcounting is unimportant, and simpler to code.
 			uint64_t old_table_size = 0;
+#ifdef SLIM_USE_CUDA
+			old_table_size += slim_gpu::pendingRows();
+#endif
 			uint64_t new_table_size = 0;
 			
 			for (TreeSeqInfo &tsinfo : treeseq_)
 			{
+#ifdef SLIM_USE_CUDA
+				old_table_size += slim_gpu::nodeAndEdgeRows(tsinfo.tables_);
+#else
 				old_table_size += (uint64_t)tsinfo.tables_.nodes.num_rows;
 				old_table_size += (uint64_t)tsinfo.tables_.edges.num_rows;
+#endif
 				old_table_size += (uint64_t)tsinfo.tables_.sites.num_rows;
 				old_table_size += (uint64_t)tsinfo.tables_.mutations.num_rows;
 			}
@@ -9255,8 +9317,12 @@ void Species::CheckAutoSimplification(void)
 				
 			for (TreeSeqInfo &tsinfo : treeseq_)
 			{
+#ifdef SLIM_USE_CUDA
+				new_table_size += slim_gpu::nodeAndEdgeRows(tsinfo.tables_);
+#else
 				new_table_size += (uint64_t)tsinfo.tables_.nodes.num_rows;
 				new_table_size += (uint64_t)tsinfo.tables_.edges.num_rows;
+#endif
 				new_table_size += (uint64_t)tsinfo.tables_.sites.num_rows;
 				new_table_size += (uint64_t)tsinfo.tables_.mutations.num_rows;
 			}
@@ -11352,6 +11418,9 @@ void Species::_CreateDirectoryForMultichromArchive(std::string resolved_user_pat
 
 void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simplify, bool p_include_model, EidosDictionaryUnretained *p_metadata_dict, bool p_overwrite_directory)
 {
+#ifdef SLIM_GPU_RESIDENT
+	TreeClock outputClock("tree_output");
+#endif
 	int ret = 0;
 	bool is_multichrom = (chromosomes_.size() > 1);
 	
@@ -11441,11 +11510,20 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 		}
 		
 		// Add in the mutation.parent information; valid tree sequences need parents, but we don't keep them while running
+#ifdef SLIM_GPU_RESIDENT
+		const bool deviceOutput = p_simplify && spatial::exportTree(*this, output_tables);
+		if (!deviceOutput)
+#endif
 		ret = tsk_table_collection_build_index(&output_tables, 0);
 		if (ret < 0) handle_error("tsk_table_collection_build_index", ret);
 		ret = tsk_table_collection_compute_mutation_parents(&output_tables, TSK_NO_CHECK_INTEGRITY);
 		if (ret < 0) handle_error("tsk_table_collection_compute_mutation_parents", ret);
 		
+#ifdef SLIM_GPU_RESIDENT
+		// Resident export has already ordered the live individuals and set parent IDs.
+		if (!deviceOutput)
+		{
+#endif
 		{
 			// Create a local hash table for pedigree IDs to individuals table indices.  If we simplified, that validated
 			// tabled_individuals_hash_ as a side effect, so we can copy that as a base; otherwise, we make one from scratch.
@@ -11492,6 +11570,9 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 			BuildTabledIndividualsHash(&output_tables, &local_individuals_lookup);
 			AddParentsColumnForOutput(&output_tables, &local_individuals_lookup);
 		}
+#ifdef SLIM_GPU_RESIDENT
+		}
+#endif
 		
 		// Rebase the times in the nodes to be in tskit-land; see _InstantiateSLiMObjectsFromTables() for the inverse operation
 		// BCH 4/4/2019: switched to using tree_seq_tick_ to avoid a parent/child timestamp conflict
@@ -11810,6 +11891,9 @@ void Species::CheckTreeSeqIntegrity(void)
 
 void Species::CrosscheckTreeSeqIntegrity(void)
 {
+#ifdef SLIM_USE_CUDA
+	slim_gpu::restoreWF();
+#endif
 	THREAD_SAFETY_IN_ANY_PARALLEL("Species::CrosscheckTreeSeqIntegrity(): illegal when parallel");
 	
 #if DEBUG

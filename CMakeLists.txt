@@ -123,6 +123,7 @@ endif(NOT CMAKE_BUILD_TYPE)
 # Add "-D BUILD_SLIMGUI=ON" to the CMake command to build SLiMgui
 # This requires that Qt, a widget framework, is installed
 option(BUILD_SLIMGUI "Build the Qt-based GUI for SLiM" OFF)
+option(BUILD_SLIM_GPU "Build the experimental CUDA command-line executable alongside slim" OFF)
 
 # Add "-D ASAN=ON" to the CMake command to build with ASan runtime checking
 option(ASAN "Build with ASan runtime checking" OFF)
@@ -415,6 +416,10 @@ if(WIN32)
     target_link_libraries(${TARGET_NAME_SLIM} PUBLIC gnu PRIVATE bcrypt)
 endif()
 
+if(BUILD_SLIM_GPU)
+    include(gpu/SLiMGPU.cmake)
+endif()
+
 # EIDOS
 if(PARALLEL)
 	set(TARGET_NAME_EIDOS eidos_multi)
@@ -632,5 +637,5 @@ add_test(
 # Optional developer tools. Ordinary SLiM installations and tests do not
 # require Python, tskit, a second SLiM executable or a CUDA device.
 if(NOT CMAKE_VERSION VERSION_LESS "3.6")
-  include(simd_benchmarks/wf_scaling/gpu/equivalence.cmake)
+  include(tests/gpu/equivalence.cmake)
 endif()

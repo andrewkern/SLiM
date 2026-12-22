@@ -1,0 +1,4 @@
+// Values from gsl/randist/gausszig.c (Jochen Voss, GPL v2 or later).
+__device__ const unsigned ktab[128] = {@ktab@};
+__device__ const double wtab[128] = {@wtab@};
+__device__ const double ytab[128] = {@ytab@};

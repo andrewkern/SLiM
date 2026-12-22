@@ -62,6 +62,11 @@
 #include <stdlib.h>
 #include "json.hpp"
 #include <sys/utsname.h>
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/integration/community.h"
+#elif defined(SLIM_GPU_TIMING)
+#include "gpu/integration/state.h"
+#endif
 
 //TREE SEQUENCE
 //INCLUDE MSPRIME.H FOR THE CROSSCHECK CODE; NEEDS TO BE MOVED TO TSKIT
@@ -2712,9 +2717,19 @@ bool Community::_RunOneTickWF(void)
 		SLIM_PROFILE_BLOCK_START();
 #endif
 		
+#ifdef SLIM_GPU_TIMING
+		WFStageClock gpuStage(tick_, 0);
+#endif
 		cycle_stage_ = SLiMCycleStage::kWFStage0ExecuteFirstScripts;
 		std::vector<SLiMEidosBlock*> first_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventFirst, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
+#ifdef SLIM_USE_CUDA
+		if (!first_blocks.empty())
+		{
+			slim_gpu::restoreWF();
+			if (loopRequested()) generationLoop().report();
+		}
+#endif
 		for (SLiMEidosBlock *script_block : first_blocks)
 			ExecuteEidosEvent(script_block);
 		
@@ -2744,9 +2759,15 @@ bool Community::_RunOneTickWF(void)
 		SLIM_PROFILE_BLOCK_START();
 #endif
 		
+#ifdef SLIM_GPU_TIMING
+		WFStageClock gpuStage(tick_, 1);
+#endif
 		cycle_stage_ = SLiMCycleStage::kWFStage1ExecuteEarlyScripts;
 		std::vector<SLiMEidosBlock*> early_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventEarly, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
+#ifdef SLIM_USE_CUDA
+		if (!early_blocks.empty()) slim_gpu::restoreWF();
+#endif
 		for (SLiMEidosBlock *script_block : early_blocks)
 			ExecuteEidosEvent(script_block);
 		
@@ -2777,6 +2798,12 @@ bool Community::_RunOneTickWF(void)
 		SLIM_PROFILE_BLOCK_START();
 #endif
 		
+#ifdef SLIM_GPU_TIMING
+		WFStageClock gpuStage(tick_, 2);
+#endif
+#ifdef SLIM_USE_CUDA
+		slim_gpu::beforeReproduction(tick_, log_file_registry_.empty());
+#endif
 		cycle_stage_ = SLiMCycleStage::kWFStage2GenerateOffspring;
 		
 		// increment the tree-sequence tick immediately, since we are now going to make a new generation of individuals
@@ -2845,6 +2872,9 @@ bool Community::_RunOneTickWF(void)
 		SLIM_PROFILE_BLOCK_START();
 #endif
 		
+#ifdef SLIM_GPU_TIMING
+		WFStageClock gpuStage(tick_, 3);
+#endif
 		cycle_stage_ = SLiMCycleStage::kWFStage3SwapGenerations;
 		
 		for (Species *species : all_species_)
@@ -2877,6 +2907,9 @@ bool Community::_RunOneTickWF(void)
 		SLIM_PROFILE_BLOCK_START();
 #endif
 		
+#ifdef SLIM_GPU_TIMING
+		WFStageClock gpuStage(tick_, 4);
+#endif
 		cycle_stage_ = SLiMCycleStage::kWFStage4RemoveFixedMutations;
 		
 		for (Species *species : all_species_)
@@ -2907,9 +2940,15 @@ bool Community::_RunOneTickWF(void)
 		SLIM_PROFILE_BLOCK_START();
 #endif
 		
+#ifdef SLIM_GPU_TIMING
+		WFStageClock gpuStage(tick_, 5);
+#endif
 		cycle_stage_ = SLiMCycleStage::kWFStage5ExecuteLateScripts;
 		std::vector<SLiMEidosBlock*> late_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventLate, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
+#ifdef SLIM_USE_CUDA
+		if (!late_blocks.empty()) slim_gpu::restoreWF();
+#endif
 		for (SLiMEidosBlock *script_block : late_blocks)
 			ExecuteEidosEvent(script_block);
 		
@@ -2940,6 +2979,9 @@ bool Community::_RunOneTickWF(void)
 		SLIM_PROFILE_BLOCK_START();
 #endif
 		
+#ifdef SLIM_GPU_TIMING
+		WFStageClock gpuStage(tick_, 6);
+#endif
 		cycle_stage_ = SLiMCycleStage::kWFStage6CalculateFitness;
 		
 		for (Species *species : all_species_)
@@ -3062,6 +3104,9 @@ bool Community::_RunOneTickWF(void)
 //
 bool Community::_RunOneTickNonWF(void)
 {
+#ifdef SLIM_GPU_RESIDENT
+	spatial::Tick gpuTick(tick_);
+#endif
 #if (SLIMPROFILING == 1)
 	// PROFILING
 #if SLIM_PROFILE_NONNEUTRAL_CACHES()
@@ -3084,6 +3129,9 @@ bool Community::_RunOneTickNonWF(void)
 		cycle_stage_ = SLiMCycleStage::kNonWFStage0ExecuteFirstScripts;
 		std::vector<SLiMEidosBlock*> first_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventFirst, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
+#ifdef SLIM_GPU_RESIDENT
+		if (!gpuTick.prepare(*this, first_blocks, log_file_registry_.empty() && all_tick_ranges_evaluated_))
+#endif
 		for (SLiMEidosBlock *script_block : first_blocks)
 			ExecuteEidosEvent(script_block);
 		
@@ -3109,10 +3157,16 @@ bool Community::_RunOneTickNonWF(void)
 	//
 	// Stage 1: Generate offspring: call reproduction() callbacks
 	//
+	// increment the tree-seq tick at the start of reproduction; note that in first() events it is one less than tick_!
+	tree_seq_tick_++;
+	tree_seq_tick_offset_ = 0;
+#ifdef SLIM_GPU_RESIDENT
+	// A resident nonWF tick handles stages 1 through 5 together.
+	cycle_stage_ = SLiMCycleStage::kNonWFStage1GenerateOffspring;
+	if (!gpuTick.advance())
 	{
-		// increment the tree-seq tick at the start of reproduction; note that in first() events it is one less than tick_!
-		tree_seq_tick_++;
-		tree_seq_tick_offset_ = 0;
+#endif
+	{
 
 #if defined(SLIMGUI)
 		// zero out offspring counts used for SLiMgui's display
@@ -3369,6 +3423,9 @@ bool Community::_RunOneTickNonWF(void)
 	CheckLongTermBoundary();
 	AllSpecies_PurgeRemovedObjects();
 	AllSpecies_CheckIntegrity();
+#ifdef SLIM_GPU_RESIDENT
+	}  // end of the ordinary stages 1 through 5
+#endif
 	
 	
 	// ******************************************************************
@@ -3385,7 +3442,13 @@ bool Community::_RunOneTickNonWF(void)
 		std::vector<SLiMEidosBlock*> late_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventLate, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
 		for (SLiMEidosBlock *script_block : late_blocks)
+		{
+#ifdef SLIM_GPU_RESIDENT
+			spatial::LateEvent event(script_block, gpuTick.state, tick_);
+			if (!event.pending) continue;
+#endif
 			ExecuteEidosEvent(script_block);
+		}
 		
 		// the stage is done, so deregister script blocks as requested
 		DeregisterScheduledScriptBlocks();
@@ -3454,6 +3517,9 @@ bool Community::_RunOneTickNonWF(void)
 			if (species->Active())
 				species->AdvanceCycleCounter();
 		
+#ifdef SLIM_GPU_RESIDENT
+		if (!gpuTick.state.active())
+#endif
 		for (Species *species : all_species_)
 		{
 			if (species->Active())
@@ -3477,7 +3543,12 @@ bool Community::_RunOneTickNonWF(void)
 			result = (tick_ <= EstimatedLastTick());
 		
 		if (!result)
+		{
+#ifdef SLIM_GPU_RESIDENT
+			gpuTick.state.finish(tick_);
+#endif
 			SimulationHasFinished();
+		}
 		
 		// Use a special cycle stage for the interstitial space between ticks, when Eidos console input runs
 		cycle_stage_ = SLiMCycleStage::kStagePostCycle;

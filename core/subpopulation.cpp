@@ -40,6 +40,10 @@
 #include <map>
 #include <utility>
 #include <cmath>
+#ifdef SLIM_USE_CUDA
+#include "gpu/integration/parent_table.h"
+#include "gpu/spatial/spatial_plan.h"
+#endif
 
 
 #pragma mark -
@@ -1043,7 +1047,12 @@ Subpopulation::~Subpopulation(void)
 	//std::cout << "Subpopulation::~Subpopulation" << std::endl;
 	
 	if (lookup_parent_)
+	{
+#ifdef SLIM_USE_CUDA
+		parentState().table = nullptr;
+#endif
 		gsl_ran_discrete_free(lookup_parent_);
+	}
 	
 	if (lookup_female_parent_)
 		gsl_ran_discrete_free(lookup_female_parent_);
@@ -1289,6 +1298,9 @@ void Subpopulation::UpdateFitness(const std::vector<SLiMEidosBlock*> &p_subpop_m
 	if (Individual::s_any_individual_fitness_scaling_set_)
 		has_constant_fitness = false;
 	
+#ifdef SLIM_USE_CUDA
+#include "gpu/fitness/direct.inc"
+#endif
 	if (has_constant_fitness)
 	{
 		// We know this subpopulation has effectively constant fitness; we therefore don't express demand for
@@ -1425,6 +1437,9 @@ void Subpopulation::UpdateFitness(const std::vector<SLiMEidosBlock*> &p_subpop_m
 			}
 		}
 		
+#ifdef SLIM_USE_CUDA
+		if (!flatGeneration().fitness)
+#endif
 		(this->*(_CalculateFitnessAfterDemand_TEMPLATED))(p_subpop_fitnessEffect_callbacks, direct_effect_trait_indices, constant_fitness_effects);
 	}
 	
@@ -1435,6 +1450,9 @@ void Subpopulation::UpdateFitness(const std::vector<SLiMEidosBlock*> &p_subpop_m
 template<const bool f_has_constant_effects, const bool f_has_ind_fitnessScaling, const bool f_has_fitnessEffect_callbacks, const bool f_has_trait_effects, const bool f_single_trait>
 void Subpopulation::_CalculateFitnessAfterDemand(const std::vector<SLiMEidosBlock*> &p_fitnessEffect_callbacks, const std::vector<slim_trait_index_t> &p_direct_effect_trait_indices, slim_fitness_t p_constant_effects)
 {
+#ifdef SLIM_GPU_TIMING
+	FitnessScope gpuTimer(fitnessTimers().convert);
+#endif
 #if DEBUG
 	if (f_has_ind_fitnessScaling && !Individual::s_any_individual_fitness_scaling_set_)
 		EIDOS_TERMINATION << "ERROR (Subpopulation::_CalculateFitnessAfterDemand): (internal error) f_has_ind_fitnessScaling is incorrect (true, but s_any_individual_fitness_scaling_set_ == false)." << EidosTerminate(nullptr);
@@ -1567,6 +1585,13 @@ template void Subpopulation::_CalculateFitnessAfterDemand<true, true, true, true
 // WF only:
 void Subpopulation::UpdateWFFitnessBuffers(void)
 {
+#ifdef SLIM_GPU_TIMING
+	FitnessScope gpuTimer(fitnessTimers().buffers);
+#endif
+#ifdef SLIM_USE_CUDA
+	double gpuTotal = 0;
+	parentState().packed = false;
+#endif
 	// This is called only by UpdateFitness(), after the fitness of all individuals has been updated, and only in
 	// WF models.  It updates cached fitness buffers, and then generates GSL-based lookup tables for mate choice.
 	
@@ -1672,6 +1697,11 @@ void Subpopulation::UpdateWFFitnessBuffers(void)
 		{
 			double totalFitness = 0.0;
 			
+#ifdef SLIM_USE_CUDA
+			if (const double *values = flatGeneration().fitness)
+				totalFitness = gpuTotal = slim_gpu::copyParentFitness(cached_parental_fitness_, values, parent_subpop_size_);
+			else
+#endif
 			for (slim_popsize_t i = 0; i < parent_subpop_size_; i++)
 			{
 				double fitness = (double)parent_individuals_[i]->cached_fitness_UNSAFE_;
@@ -1714,9 +1744,16 @@ void Subpopulation::UpdateWFFitnessBuffers(void)
 	}
 	else
 	{
+#ifdef SLIM_USE_CUDA
+		if (slim_gpu::packParentTable(lookup_parent_, cached_parental_fitness_, gpuTotal))
+			return;
+#endif
 		// throw out the old tables
 		if (lookup_parent_)
 		{
+#ifdef SLIM_USE_CUDA
+			parentState().table = nullptr;
+#endif
 			gsl_ran_discrete_free(lookup_parent_);
 			lookup_parent_ = nullptr;
 		}
@@ -1724,7 +1761,13 @@ void Subpopulation::UpdateWFFitnessBuffers(void)
 		// we don't set up the discrete preproc if all individuals have equal fitness
 		if (!individual_cached_fitness_OVERRIDE_)
 		{
+#ifdef SLIM_GPU_TIMING
+			FitnessScope gpuLookup(fitnessTimers().lookup);
+#endif
 			lookup_parent_ = gsl_ran_discrete_preproc(parent_subpop_size_, cached_parental_fitness_);
+#ifdef SLIM_USE_CUDA
+			parentState().table = lookup_parent_;
+#endif
 		}
 	}
 }
@@ -2155,6 +2198,10 @@ slim_fitness_t Subpopulation::ApplyFitnessEffectCallbacks(const std::vector<SLiM
 // WF only:
 void Subpopulation::TallyLifetimeReproductiveOutput(void)
 {
+#ifdef SLIM_USE_CUDA
+	// The tree window is only active for hidden pedigrees.
+	if (!treeWindow().rows.empty()) return;
+#endif
 	if (species_.PedigreesEnabled())
 	{
 		lifetime_reproductive_output_MH_.resize(0);
@@ -2244,6 +2291,9 @@ void Subpopulation::SwapChildAndParentHaplosomes(void)
 		}
 	}
 	
+#ifdef SLIM_USE_CUDA
+	if (treeWindow().rows.empty())
+#endif
 	if (species_.PedigreesEnabled())
 	{
 		for (Individual *child : child_individuals_)
@@ -4837,6 +4887,9 @@ void Subpopulation::ReproduceSubpopulation(void)
 	if (registered_reproduction_callbacks_.size() == 0)
 		return;
 	
+#ifdef SLIM_USE_CUDA
+#include "gpu/spatial/spatial_reproduce.inc"
+#endif
 	if (species_.RandomizingCallbackOrder())
 	{
 		slim_popsize_t *shuffle_buf = species_.BorrowShuffleBuffer(parent_subpop_size_);

@@ -52,6 +52,9 @@
 
 // Get our Git commit SHA-1, as C string "g_GIT_SHA1"
 #include "../cmake/GitSHA1.h"
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/spatial/spatial_replicates.h"
+#endif
 
 
 static void PrintUsageAndDie(bool p_print_header, bool p_print_full_usage)
@@ -606,6 +609,17 @@ int main(int argc, char *argv[])	// FIXME: clang-tidy flags this with bugprone-e
 	SLiM_ConfigureContext();
 	Eidos_WarmUp();
 	SLiM_WarmUp();
+#ifdef SLIM_GPU_RESIDENT
+	if (const char *jobs = std::getenv("SLIM_GPU_REPLICATES"))
+	{
+		if (input_file || override_seed_ptr || keep_time || keep_mem || tree_seq_checks || tree_seq_force || show_progress || check_script)
+		{
+			std::cerr << "Spatial replicates require a model on stdin and get their seeds from the job list.\n";
+			return EXIT_FAILURE;
+		}
+		return spatial::replicateBatch(jobs, argc, argv, defined_constants);
+	}
+#endif
 	
 	Community *community = nullptr;
 	std::string model_name;

@@ -1,0 +1,51 @@
+# Where SLiM enters the GPU paths
+
+The [CMake target](../SLiMGPU.cmake) controls which hooks compile.
+A model's eligibility and the [launcher's settings](../wf_loop.py)
+determine which of those paths actually run. The ordinary `slim` target
+does not include these headers.
+
+| SLiM source | Entry point and responsibility |
+| --- | --- |
+| [main.cpp](../../core/main.cpp) | `main` handles the optional [spatial replicate stream](../spatial/spatial_replicates.h). |
+| [community.cpp](../../core/community.cpp) | `_RunOneTickWF` [restores deferred state](state.h) before script events. `_RunOneTickNonWF` asks a [spatial tick](community.h) to handle stages 1 through 5. |
+| [population.cpp](../../core/population.cpp) | [Parent draws](../wf/parents.inc) select the inheritance path. `HaplosomeCrossed` and the [tally hooks](population.h) handle unedited sources, reference counts and fallback. |
+| [individual.cpp](../../core/individual.cpp) | `DemandPhenotype_SUBPOP` dispatches the [diploid merge](../fitness/hook.inc) after SLiM determines which values are stale. |
+| [subpopulation.cpp](../../core/subpopulation.cpp) | `UpdateFitness` and `UpdateWFFitnessBuffers` consume [device fitness](../fitness/direct.inc) and [prepare the parent table](parent_table.h). `ReproduceSubpopulation` can batch [spatial reproduction](../spatial/spatial_reproduce.inc). |
+| [interaction_type.cpp](../../core/interaction_type.cpp) | Spatial queries reuse a [neighbor snapshot](../spatial/spatial.h) until SLiM invalidates the interaction. [Audit helpers](interaction.h) check CPU answers. |
+| [species.cpp](../../core/species.cpp) | The [recorder dispatch](simplify.inc) and [table helpers](trees.h) handle sorting, simplified ancestry, deferred row counts and output. |
+
+## State ownership
+
+* **WF** — [The loop](../wf/wf_loop.h) can hold a cohort across ticks.
+  A script that can read the population needs the current state. The
+  hook flushes the generation and tree window and invalidates the inheritance
+  map. A transition to ordinary reproduction also restores flat run lists.
+* **Spatial nonWF** — [The schedule](../spatial/spatial_schedule.h)
+  checks the active callbacks and events. Supported read-only late events
+  can [observe the cohort](../spatial/spatial_observe.h) directly. When
+  an operation requires host objects, [the resident state](../spatial/spatial_host.h)
+  restores them before SLiM resumes.
+* **Tree recording** — [The tree window](../trees/window.cuh) can buffer
+  several generations. The adaptive schedule counts virtual rows as well
+  as materialized rows. Tree output must use the current live order and
+  preserve node IDs and parent references.
+
+The class-layout guards in [MutationRun](../../core/mutation_run.h),
+[Haplosome](../../core/haplosome.h), [Individual](../../core/individual.h)
+and [Species](../../core/species.h) must agree across every translation
+unit in `slim_gpu`. Set these flags on the target. A global C++ flag would
+also change the CPU build.
+
+## Working on a hook
+
+Keep device code in the corresponding feature directory. Prefer ordinary
+functions for host logic. An `.inc` file can use a method's locals when
+the entry point depends on a private template specialization or must
+resume an existing loop. CMake tracks the included files as dependencies.
+
+Run the [comparison harness](../../tests/gpu/WF_EQUIVALENCE.md) after
+changes. Include both an eligible model and one that exits the GPU
+path. Check the next random draws and recorded tables as well as the
+printed population. The separate `SLIM_GPU_TIMING` build measures
+individual stages and disables resident loops.

@@ -1,7 +1,1 @@
-#!/bin/sh
-# The installed component keeps the modules and model files together.
-here=$(dirname "$(readlink -f "$0")")
-if [ -f "$here/../share/slim/wf-equivalence/gpu/fuzz_wf.py" ]; then
-    here="$here/../share/slim/wf-equivalence/gpu"
-fi
-exec python3 "$here/fuzz_wf.py" "$@"
+../../../tests/gpu/slim-wf-compare
