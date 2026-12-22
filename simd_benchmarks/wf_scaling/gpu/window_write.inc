@@ -36,7 +36,7 @@ for (int i=0;i<count;++i) {
     meta[i].is_vacant_[0] = row.vacant[link.id&1];
     offsetsOut[i+1] = size_t(i+1)*sizeof(meta[0]);
     auto append = [&](int left, int right, int parent) {
-        if (parent<0) parent = win.bases[(parent+width)/2]+(parent&1);
+        if (parent<0) parent = win.bases.empty() ? win.first+parent : win.bases[(parent+width)/2]+(parent&1);
         l[k]=left; r[k]=right; parents[k]=parent; childIds[k++]=win.first+i;
     };
     if (link.cut==-1) append(0,win.end,link.parent);

@@ -4,7 +4,8 @@ The opt-in loop keeps the parent and child haplosomes, mutation lists,
 allele counts, registry, fitness vector and sampling table on one GPU
 between eligible WF ticks. It can also retain the current genealogy across
 scheduled simplifications. The normal SLiM build and its defaults are unchanged.
-See [measurements and validation across sizes](../results/gpu_runtime/README.md),
+See the [profile and timing comparison](../results/gpu_runtime_tuning/README.md),
+[validation across sizes](../results/gpu_runtime/README.md),
 [earlier paired measurements](../results/gpu_wf_sparse/README.md) and the
 [original resident loop](../results/gpu_wf_loop/README.md).
 
@@ -41,11 +42,13 @@ For a custom script, disable mutation-run experiments with
 It clears inherited `SLIM_GPU*` settings so a previous diagnostic cannot
 silently change the run. Pass launcher options before the executable and
 SLiM options after it. `--loop-depth 1` through `--loop-depth 10` caps the
-number of generations in a graph. The default is one for N ≥ 32,768
-and two for smaller cohorts. `--check-loop` and
+number of generations in a graph. The default is five for N ≤ 1,024,
+two for N from 1,025 through 32,767 and one for N ≥ 32,768.
+`--check-loop` and
 `--check-trees` are expensive validation modes. The older `build.py --profile`
 instruments individual host stages and disables loop entry. Use the
-normal build and `end_to_end.py --tree-timing` for loop timings.
+normal build and `wf_loop.py --tree-timing` for individual stage times
+or `end_to_end.py --tree-timing` for a stock comparison.
 
 ## Changing population size
 
@@ -67,8 +70,9 @@ Its diploid count fixes the parent table length and twice that count
 gives the width of the inheritance and tree records. Before changing
 width the host drains work, writes pending tree records and invalidates
 the old parent map. The first ordinary fitness batch at the new size
-seeds the next interval. [CUDA graphs](wf_graph.cuh) are recaptured on
-a width change even if existing allocations are large enough.
+seeds the next interval. [CUDA graphs](wf_graph.cuh) capture the cohort
+size as a kernel argument and are recaptured on a width change even
+if existing allocations are large enough.
 
 The host and device buffers grow on demand. Launches, copies, random draws
 and tree offsets use live counts. A capacity larger than the cohort never
@@ -146,19 +150,44 @@ can finish successfully. Check the counters to establish coverage.
    The host defers ID reuse until those edits and all stack reads finish.
 6. A group can queue up to ten ticks. Bounds on the run arena, registry
    growth, scheduled simplification and SLiM's optimization sweeps can
-   shorten it. Each step has one packed event upload and one reply with
-   a removal mask and any mutation stacks. A group drain collects the
+   shorten it. Each graph uses one pinned upload for all of its
+   step descriptors and variable-length event arrays. Each step has one
+   reply with a removal mask and any mutation stacks. A group drain collects the
    replies and summary counters. The population stays resident through a drain.
    [Restoration](wf_restore.inc) rebuilds shared runs and fitness for host
    access and invalidates the old maps.
 7. With recording enabled, [resident simplification](wf_record.inc)
    compacts parent links, propagates ancestry and retains node and edge
    columns on the GPU. The new parents sort before the edges from the
-   previous simplification. The [warp sweep](wf_warp.cuh) processes up
+   previous simplification. The first imported cohort keeps explicit
+   node and pedigree IDs. After a resident simplification the current
+   cohort occupies consecutive rows. The recorder derives those IDs
+   from the first row when needed. The [warp sweep](wf_warp.cuh) processes up
    to 64 outgoing edges in parallel. Wider families use the general sweep.
    Buffered sites count toward SLiM's adaptive schedule even when their
    mutations are lost. Unsupported windows, including remembered samples,
    use the existing materialization path. Output materializes the tables.
+
+## Periodic 2D interactions
+
+The launcher also enables `SLIM_GPU_SPATIAL` for the
+[2D nonWF model](nonwf_spatial.slim). This feature works independently
+of the resident WF loop. SLiM runs the reproduction script and draws
+random numbers. On the first eligible query after `evaluate()`, a
+[CUDA grid](spatial.cuh) computes neighbor counts and the nearest
+individual within the interaction radius for each focal individual.
+Further queries use the same [snapshot](spatial.h) until SLiM invalidates
+or replaces it. Moving an individual alone leaves that snapshot intact.
+
+Both axes must be periodic. The radius must be positive and smaller
+than half either extent. Only same-deme queries without active interaction
+callbacks qualify. The grid serves single-receiver `nearestNeighbors()`
+calls with count one and `totalOfNeighborStrengths()` calls on the
+whole ordered deme with fixed unit strength and no constraints.
+Exact nearest-distance ties use SLiM's k-d tree traversal order.
+Other queries follow SLiM's existing path. The distance calculation
+uses separate binary64 products and sums. The grid is disabled for
+host builds defining `__FAST_MATH__` or `__FMA__`.
 
 ## Diagnostics
 
@@ -166,6 +195,10 @@ Pass `--trace-batches` before the executable to see the live counts.
 `FITNESS_BATCH tick candidates active` reports each ordinary CUDA fitness
 call. `WF_COHORT tick N` reports entry into each resident interval. In a
 resident interval the subsequent fitness evaluations stay on the device.
+`SPATIAL_GRID counts N` or `SPATIAL_GRID nearest N` identifies the
+first query that built each spatial grid. The
+[spatial checks](WF_EQUIVALENCE.md#more-populations-and-overlapping-generations)
+audit neighbor counts and individual identities against SLiM.
 
 The `WF_LOOP` line on stderr reports cumulative counters before
 `first()` events. [Report](wf_loop.py) names the fields in order.
@@ -193,6 +226,31 @@ the earlier CUDA scan even at low rates. Use `--host-scan` for a scalar
 scan instead. The independent `--eager-mutations` control constructs
 each mutation object at birth. These options enable the resident loop.
 See the [control measurements](../results/gpu_wf_sparse/README.md#controls).
+
+### Device activity
+
+The optional [CUPTI collector](cuda_activity.cpp) profiles the normal
+executable, including work inside CUDA graphs. This example uses the
+CUDA 12.2 headers and library in a Linux toolkit. Set `cuda` to the
+directory containing `include/cupti.h` and `lib/libcupti.so`.
+
+```sh
+cuda="$(dirname "$(dirname "$(command -v nvcc)")")/targets/x86_64-linux"
+c++ -std=c++14 -O2 -fPIC -shared -I"$cuda/include" "$g/cuda_activity.cpp" \
+    -L"$cuda/lib" -Wl,-rpath,"$cuda/lib" -lcupti -o "$work/activity.so"
+CUDA_INJECTION64_PATH="$work/activity.so" SLIM_CUDA_ACTIVITY="$work/activity.tsv" \
+    python3 "$g/wf_loop.py" --tree-timing "$work/wf/slim_gpu" -s 41 \
+    -d "TREE_PATH='$work/profile.trees'" "$g/wf_example.slim" 2>"$work/stages.log"
+```
+
+Use a fresh TSV path for each process. The collector reports cumulative
+nanoseconds, call counts and bytes copied. `Copy1`, `Copy2` and `Copy8`
+are host to device, device to host and device to device, respectively.
+The `TREE_TIME` lines in `stages.log` give a stage name and seconds.
+Stage times include nested stages and concurrent activities can overlap.
+Collect end-to-end wall times in separate runs with the profiler disabled.
+
+### Transition tests
 
 Reuse the same executable for the [transition model](wf_transitions.slim)
 at 1,000 diploids and the runtime-size suite. Set the serial stock path in

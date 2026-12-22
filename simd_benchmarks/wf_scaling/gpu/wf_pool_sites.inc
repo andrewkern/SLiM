@@ -17,11 +17,12 @@ zeros.resize(n+1,0);
 offsets.resize(n+1);
 alleles.resize(2*n);
 size_t rows = 0, used = 0;
+const int cohort = wfHaplosomes();
 for (const auto &row : cache.pending) {
     auto &event = cache.entries[row.id];
     if (liveOnly && event.state!=WFPool::Live) continue;
     pos[rows] = event.position;
-    times[rows] = win.rows[(row.node-win.first)/wfHaplosomes()].time;
+    times[rows] = win.rows[(row.node-win.first)/cohort].time;
     sites[rows] = dest.sites.num_rows+rows;
     nodes[rows] = row.node;
     alleles[used++] = event.key;

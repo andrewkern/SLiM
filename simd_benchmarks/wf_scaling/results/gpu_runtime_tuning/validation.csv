@@ -1,0 +1,6 @@
+suite,N,comparisons,passed,padded,recorded,resident_steps,verified,ordinary_gpu_fitness,resident_simplified,gpu_simplified,simplified,gpu_density_grids,gpu_mate_grids
+full,,2946,2946,80,1473,309820,183486,264266,25523,31897,32099,0,0
+fast,,12,12,0,6,621,0,728,32,57,57,0,0
+runtime,,28,28,0,14,588,294,4660,42,98,210,560,556
+nonwf,,24,24,0,12,0,0,3360,0,0,336,1120,1112
+resize,,8,8,0,4,338,338,126,68,99,100,0,0

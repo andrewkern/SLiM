@@ -3,6 +3,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 import fuzz_wf as runner
 import stock_cache
+import wf_loop
 from wf_suites import HISTORIES, SIZES, randomized, suite
 
 
@@ -27,6 +29,14 @@ def reference_key(trial, record):
 
 
 class Plans(unittest.TestCase):
+    def test_timing_is_opt_in(self):
+        with patch.dict(os.environ, {"SLIM_GPU_TREE_TIMING": "1", "SLIM_GPU_VERIFY": "1"}):
+            plain = wf_loop.environment()
+            self.assertNotIn("SLIM_GPU_TREE_TIMING", plain)
+            self.assertNotIn("SLIM_GPU_VERIFY", plain)
+            self.assertEqual(wf_loop.environment(tree_timing=True), dict(plain, SLIM_GPU_TREE_TIMING="1"))
+            self.assertEqual(plain["SLIM_GPU_SPATIAL"], "1")
+
     def test_published_matrix(self):
         expected = set()
         for name in ("cases", "long", "short", "demes"):

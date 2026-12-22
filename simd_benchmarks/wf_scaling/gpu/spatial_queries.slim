@@ -1,0 +1,107 @@
+// Boundary cases for the periodic neighbor grid. Keep this independent
+// of the long demographic model so individual tie choices are observable.
+initialize() {
+    initializeSLiMModelType("nonWF");
+    initializeSLiMOptions(dimensionality="xy", periodicity="xy");
+    initializeMutationRate(0.0);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeGenomicElementType("g1", m1, 1.0);
+    initializeGenomicElement(g1, 0, 999);
+    initializeRecombinationRate(0.0);
+    initializeInteractionType(1, "xy", reciprocal=T, maxDistance=0.125);
+    initializeInteractionType(2, "xy", reciprocal=T, maxDistance=0.32);
+    i2.setInteractionFunction("f", 0.3);
+    initializeInteractionType(3, "xy", maxDistance=0.32);
+    initializeInteractionType(4, "xy", maxDistance=0.32);
+    i4.setConstraints("exerter", tag=1);
+}
+
+interaction(i3) { return 0.375; }
+
+function (void) inspect(object<Subpopulation>$ p) {
+    inds = p.individuals;
+    catn(i1.totalOfNeighborStrengths(inds));
+    for (ind in inds) {
+        neighbor = i1.nearestNeighbors(ind, 1);
+        if (size(neighbor)) cat(neighbor.index + " ");
+        else cat("- ");
+    }
+    catn("");
+}
+
+1 early() {
+    if (exists("GRID_SIZES")) {
+        for (id in seqAlong(GRID_SIZES)) {
+            n = GRID_SIZES[id];
+            p = sim.addSubpop(id+1, n);
+            p.setSpatialBounds(c(0.0, 0.0, 2.0, 1.0));
+            inds = p.individuals;
+            for (radius in c(0.49, 0.32, 0.25, 0.125, 0.063, 1e-10)) {
+                i1.unevaluate();
+                i1.maxDistance = radius;
+                // Quantized positions make exact ties and seams common.
+                for (points in 0:3) {
+                    if (points == 0) pos = p.pointUniform(n);
+                    if (points == 1) pos = round(p.pointUniform(n)*8)/8;
+                    if (points == 2) pos = round(p.pointUniform(n)*2)/2;
+                    if (points == 3) pos = rep(c(0.0, 0.0), n);
+                    inds.setSpatialPosition(pos);
+                    i1.evaluate(p);
+                    inspect(p);
+                }
+            }
+        }
+        catn("COMPLETE");
+        sim.simulationFinished();
+        return;
+    }
+
+    sim.addSubpop("p1", 16);
+    sim.addSubpop("p2", 257);
+    for (p in sim.subpopulations)
+        p.setSpatialBounds(c(0.0, 0.0, 2.0, 1.0));
+    // Pairs across the seams, coincident individuals, a tie straddling
+    // the focal point, and values immediately inside and outside a circle.
+    inds = p1.individuals;
+    inds.setSpatialPosition(c(0.0, 0.0, 2.0, 1.0, 1.9375, 0.0, 0.0, 0.9375,
+                              0.5, 0.5, 0.375, 0.5, 0.625, 0.5, 1.0, 0.25,
+                              1.0, 0.25, 1.0, 0.25, 1.5, 0.625, 1.625, 0.625,
+                              1.5, 0.7500000000000001, 1.5, 0.7499999999999999,
+                              0.25, 0.25, 1.25, 0.875));
+    p2.individuals.setSpatialPosition(p2.pointUniform(257));
+    i1.evaluate(p1);
+    inspect(p1);
+    i1.evaluate(p2);
+    catn(i1.nearestNeighbors(p2.individuals[0], 1).index);
+    inspect(p2);
+    // The first snapshot must survive reordering, repeated receivers,
+    // another population and position changes until a fresh evaluate().
+    catn(i1.totalOfNeighborStrengths(inds[c(3, 1, 1, 0)]));
+    catn(i1.totalOfNeighborStrengths(inds, p2));
+    catn(i1.nearestNeighbors(inds[0], 3).index);
+    inds.setSpatialPosition(p1.pointUniform(16));
+    inspect(p1);
+    i1.evaluate(p1);
+    inspect(p1);
+    // Exercise one- and two-cell axes, very small radii, and changes
+    // to an interaction between queries.
+    for (r in c(0.49, 0.32, 0.063, 1e-10)) {
+        i1.unevaluate();
+        i1.maxDistance = r;
+        i1.evaluate(p2);
+        inspect(p2);
+    }
+    // Non-unit strength, interaction callbacks and exerter constraints
+    // must all retain the original sums, without building new grids.
+    i2.evaluate(p1);
+    catn(i2.totalOfNeighborStrengths(inds));
+    i3.evaluate(p1);
+    catn(i3.totalOfNeighborStrengths(inds));
+    catn(i3.nearestNeighbors(inds[0], 1).index);
+    inds.tag = asInteger(inds.index % 2);
+    i4.evaluate(p1);
+    catn(i4.totalOfNeighborStrengths(inds));
+    catn(runif(8));
+    catn("COMPLETE");
+    sim.simulationFinished();
+}

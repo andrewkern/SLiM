@@ -3,30 +3,11 @@
 // The previous result remains valid until the complete new result fits.
 namespace wf_records {
 
-template<class T> struct Array {
-    T *data = nullptr;
-    int capacity = 0;
-    ~Array() { cudaFree(data); }
-    void reserve(int n,int keep=0) {
-        if (n<=capacity) return;
-        T *next;
-        capacity = n+n/4;
-        check(cudaMalloc(&next,capacity*sizeof(T)));
-        if (keep) check(cudaMemcpyAsync(next,data,keep*sizeof(T),cudaMemcpyDeviceToDevice));
-        cudaFree(data);
-        data = next;
-    }
-    void upload(const T *host,int n) {
-        if (!n) return;
-        reserve(n);
-        check(cudaMemcpy(data,host,n*sizeof(T),cudaMemcpyHostToDevice));
-    }
-};
 struct Storage {
-    Array<WFRecordedNode> nodes, output;
-    Array<WFEdge> edges, extra;
-    Array<WFGeneration> rows;
-    Array<int> bases, size, index;
+    GPUArray<WFRecordedNode> nodes, output;
+    GPUArray<WFEdge> edges, extra;
+    GPUArray<WFGeneration> rows;
+    GPUArray<int> bases, size, index;
     void *scratch = nullptr;
     size_t bytes = 0;
     ~Storage() { cudaFree(scratch); }
@@ -141,12 +122,12 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
     if (in.initialNodes) {
         s.nodes.upload(in.initialNodes,in.first);
         s.edges.upload(in.initialEdges,in.edges);
-        s.bases.upload(in.bases,cohort/2);
+        if (in.bases) s.bases.upload(in.bases,cohort/2);
     }
     s.rows.upload(in.rows,in.generations);
     s.extra.upload(in.extra,in.extras);
     sort.reserve(std::max(n,maxEdges));
-    auto *bases = in.initialNodes ? s.bases.data : nullptr;
+    auto *bases = in.initialNodes && in.bases ? s.bases.data : nullptr;
     int seedCount = in.initialNodes ? in.edges : 0;
     s.size.upload(&seedCount,1);
     if (seedCount) previousEdges<<<(seedCount+255)/256,256>>>(sort.in,s.edges.data,seedCount,0);

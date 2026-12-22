@@ -1,6 +1,6 @@
 // Keep the registry in SLiM's swap/pop order on the GPU. The host needs
 // one bit per input slot, plus the step of fixation in groups that fix.
-__global__ void recordFates(const Step *op,WFTotals *totals) {
+__global__ void recordFates(const Step *op,WFTotals *totals,int haplosomes) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     int size = *op->registry.size+op->newCount;
     bool remove = false;
@@ -15,8 +15,8 @@ __global__ void recordFates(const Step *op,WFTotals *totals) {
                 op->counts[id-k*stripeLimit] = 0;
             }
         }
-        remove = !count || count==2*op->n;
-        if (count==2*op->n) {
+        remove = !count || count==haplosomes;
+        if (count==haplosomes) {
             // A fixed allele occurs in every run. Make its contribution
             // the identity until the next collection physically drops it.
             op->fates[id] = -op->step;

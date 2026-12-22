@@ -52,12 +52,36 @@ def first_difference(a, b):
 
 
 BATCH_FIELDS = ("ordinary_gpu_fitness", "partial_batches", "min_active", "max_active", "max_candidates")
+GRID_FIELDS = ("gpu_density_grids", "gpu_mate_grids")
 
 
 def fitness_batches(stderr):
     """Return (tick, individuals presented, phenotypes actually recomputed)."""
     return [tuple(map(int, row)) for row in
             re.findall(r"^FITNESS_BATCH (\d+) (\d+) (\d+)$", stderr, re.M)]
+
+
+def spatial_grids(stderr):
+    return [(kind, int(size)) for kind, size in
+            re.findall(r"^SPATIAL_GRID (counts|nearest) (\d+)$", stderr, re.M)]
+
+
+def grid_coverage(candidates, stderr):
+    """The periodic model evaluates adults first, then adults and their offspring."""
+    grids = iter(spatial_grids(stderr))
+    for tick, n in candidates:
+        if n <= 1:
+            continue
+        if tick > 1:
+            kind, adults = next(grids, (None, 0))
+            # Each adult produces at most one child. Isolated adults skip reproduction.
+            if kind != "nearest" or not adults <= n <= 2 * adults:
+                return f"Expected a CUDA mate grid at tick {tick} for {n} candidates"
+        if next(grids, None) != ("counts", n):
+            return f"Expected a CUDA density grid at tick {tick} for {n} candidates"
+    if next(grids, None) is not None:
+        return "Unexpected extra CUDA grid after the last density query"
+    return ""
 
 
 def counters(stderr, *, nonwf=False):
@@ -67,6 +91,9 @@ def counters(stderr, *, nonwf=False):
                  gpu_simplified=int(counts[-1][0]) if counts else 0,
                  simplified=int(counts[-1][1]) if counts else 0)
     if nonwf:
+        grids = Counter(kind for kind, _ in spatial_grids(stderr))
+        if grids:
+            trees.update(gpu_density_grids=grids["counts"], gpu_mate_grids=grids["nearest"])
         # The default marker is sampled. Only an explicit trace provides totals.
         batches = fitness_batches(stderr)
         if batches:
@@ -187,6 +214,8 @@ def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
                     recompute = n // 2 + (-2 if record else 2)
                     if active != recompute:
                         return f"Expected {recompute} active phenotypes at tick {tick}, saw {active}"
+            if trial.scenario == "spatial":
+                return grid_coverage(expected, stderr)
         return ""
     steps = result["steps"]
     if result["verified"] != (steps if mode == "audit" else 0):
@@ -247,10 +276,9 @@ def invoke(args, gpu, trial, record, mode, path):
     stock = mode == "stock"
     audit = mode == "audit"
     env = ({k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")} if stock
-           else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth,
+           else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth, tree_timing=trial.is_nonwf,
                                     trace_batches=trial.is_nonwf or trial.scenario in ("runtime", "fluctuating")))
     if not stock and trial.is_nonwf:
-        env["SLIM_GPU_TREE_TIMING"] = "1"
         env["SLIM_GPU_TRACE_FALLBACK"] = "1"
     if audit and (trial.is_nonwf or trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES):
         # Compare every ordinary GPU phenotype to SLiM's CPU implementation.
@@ -521,7 +549,7 @@ def main(argv=None):
         fields.extend(("matching_size_ticks min_survivors max_survivors oldest_age "
                        "first_gpu_fitness_tick first_declined_tick gpu_edge_sorts").split())
     if any(t.scenario == "spatial" for t in trials):
-        fields.extend(("xy_positions", "wrapped_births"))
+        fields.extend(("xy_positions", "wrapped_births", *GRID_FIELDS))
     counts = Counter()
     passed = Counter()
     with (args.out / "results.csv").open("w", newline="") as out:

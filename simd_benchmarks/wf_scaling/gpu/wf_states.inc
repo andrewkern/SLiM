@@ -20,12 +20,13 @@ zeros.resize(rows+1,0);
 offsets.resize(rows+1);
 alleles.clear();
 int singles = 0, deep = 0;
+const int baseNode = window.first+item.generation*wfHaplosomes();
 for (size_t k=0;k<rows;++k) {
     const auto &m = added[k];
     int pos = m.effect.position;
     positionsOut[k] = pos;
     siteIds[k] = tables.sites.num_rows+k;
-    nodeIds[k] = window.first+item.generation*wfHaplosomes()+m.child;
+    nodeIds[k] = baseNode+m.child;
     alleles.push_back(key(m.id));
     auto inherited = [&](int id) {
         int last = group.fates ? group.fates[id] : 0;

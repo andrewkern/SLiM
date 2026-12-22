@@ -174,6 +174,23 @@ one position inside the square and both axes must show variation.
 `wrapped_births` counts offspring that crossed a periodic boundary
 before selection over the whole run. At least one must do so.
 
+The runtime build must also report the density grid at each tick and
+the adult mate grid before each subsequent round of reproduction.
+`gpu_density_grids` and `gpu_mate_grids` count those builds. In audit
+mode the harness sets `SLIM_GPU_VERIFY` to check the accelerated counts
+and selected individuals against SLiM's own k-d tree queries.
+
+The following focused test prints and checks individual queries in
+both execution modes. It covers ties, coincident points, periodic
+boundaries, changes to the radius, re-evaluation and separate snapshots
+for two demes. The second command runs a larger sweep of 432 grids per
+seed with uniform, rounded and coincident positions.
+
+```sh
+python3 "$g/check_spatial_queries.py" "$stock" "$gpu"
+python3 "$g/check_spatial_queries.py" "$stock" "$gpu" --stress --seeds 3191 41 42 513012
+```
+
 For all three models, the runner checks that newborns and older individuals coexist.
 Each tick must have a CUDA fitness batch with the exact pre-selection
 count observed by stock. `ordinary_gpu_fitness` counts batches.
@@ -251,7 +268,7 @@ diploids can take many minutes each.
 
 Install the comparison tool separately from the simulators. The
 `wf-equivalence` component ships the companion modules, model files,
-this guide and the Python dependency file under
+spatial checks, timing scripts, this guide and the Python dependency file under
 `share/slim/wf-equivalence`. It does not change normal SLiM installs.
 
 ```sh
@@ -268,3 +285,36 @@ failures. Its tree-specific checks require tskit. Run
 `python3 "$g/test_wf_equivalence.py"` for the same checks directly.
 When extending the model generator, keep old seeds reproducible and
 add a distinct case or generator version for new behavior.
+
+## Matched timing runs
+
+`compare_gpu_timings.py` runs two or three GPU builds on the same logical
+CPU. Each process starts fresh. After the timer stops, the runner checks
+the exact stdout bytes, the first CUDA fitness batch, resident WF coverage
+and, when enabled, all tree tables except provenance.
+The CSV records build hashes, elapsed times,
+CPU times and the execution order. Use the same archive for each build.
+
+```sh
+export CUDA_VISIBLE_DEVICES=0
+python3 "$g/compare_gpu_timings.py" "$stock" "$work/wf-times.csv" \
+    --build before "$previous" --build after "$gpu" --cpu 2 \
+    --reuse-stock "$d/.stock-cache" --population 1000 100000 --repeats 3
+```
+
+Here `previous` is a second GPU executable or a directory containing
+`<N>/slim_gpu` builds. For three builds, supply `--build` three times.
+With two seeds and three repeats, each of the six orders occurs once
+per size and recording setting. The default WF workload runs for
+5,000 ticks at seeds 41 and 42. Add `--split-wf` in a separate diagnostic
+run to timestamp the first GPU batch and the end of the resident loop.
+The first interval includes process startup and CUDA initialization.
+The last interval includes the final script, any tree output and exit.
+
+Set `--model spatial` for the periodic 140-tick nonWF model. The runner
+expects archived WF references under `runs` and spatial references under
+`spatial-scaling` in the supplied cache. It uses spatial repeat 3 by
+default. Use `--spatial-reference` to select another saved repeat.
+To make those references, use `--save-stock` with `end_to_end.py` or
+`spatial_benchmark.py` in the source tree. The installed timing script
+is in `share/slim/wf-equivalence/gpu` next to the comparison models.

@@ -429,6 +429,8 @@ __global__ void __launch_bounds__(width) smallTable(const double *weights, Work 
     if (!k && ns && ns<pop.n) {
         int a = 0, b = pop.n-1, x = a;
         double px = stack[x], py = stack[b];
+        // Reduce loop overhead while retaining GSL's serial pop order.
+#pragma unroll 4
         while (a<ns && b>=ns) {
             // Each stack has at least one entry. The speculative reads
             // at exhaustion are in bounds and their values go unused.

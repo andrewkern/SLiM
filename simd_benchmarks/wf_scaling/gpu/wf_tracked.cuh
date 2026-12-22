@@ -4,8 +4,8 @@
 namespace wf_records {
 using Key = unsigned long long;
 struct Tracking {
-    Array<Key> table, ids, derived;
-    Array<int> index, keep;
+    GPUArray<Key> table, ids, derived;
+    GPUArray<int> index, keep;
 };
 __device__ int slot(Key id,int mask) {
     return int((id^(id>>32))*0x9e3779b9ULL)&mask;

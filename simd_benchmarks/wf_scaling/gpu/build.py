@@ -75,6 +75,38 @@ def replace_object(name):
     link[link.index(f'CMakeFiles/slim.dir/core/{name}.cpp.o')] = out / (name+".o")
 
 
+if "-DSLIM_GPU_RUN_CACHE" in flags:
+    src = (root / "core/interaction_type.cpp").read_text()
+    pos = src.index("void InteractionType::EvaluateSubpopulation(")
+    src = src[:pos] + '#include "spatial.h"\n' + src[pos:]
+    # Tie each result to the lifetime of the evaluated position buffer,
+    # including re-evaluation, invalidation, move assignment and destruction.
+    for name, count in (("subpop_data->positions_", 1), ("data.positions_", 1), ("positions_", 2)):
+        release = f"free({name});"
+        if src.count(release) != count:
+            raise ValueError(f"Review spatial snapshot lifetime in interaction_type.cpp, expected {count} {release}")
+        src = src.replace(release, f"spatial::release({name});")
+    start = src.index("EidosValue_SP InteractionType::ExecuteMethod_nearestNeighbors(")
+    pos = src.index("SLiM_kdNode *kd_root_ALL =", start)
+    src = src[:pos] + '\n#include "nearest.inc"\n        ' + src[pos:]
+    pos = src.index("return EidosValue_SP(result_vec);", pos)
+    src = src[:pos] + """
+        if (gpuNearest && (result_vec->Count()!=int(gpuNearest->nearest>=0) ||
+            (gpuNearest->nearest>=0 && result_vec->ObjectData()[0]!=exerter_subpop->parent_individuals_[gpuNearest->nearest])))
+            EIDOS_TERMINATION << "GPU nearest neighbor mismatch at index " << receiver_index_in_subpop << EidosTerminate();
+        """ + src[pos:]
+    start = src.index("EidosValue_SP InteractionType::ExecuteMethod_totalOfNeighborStrengths(")
+    pos = src.index("SLiM_kdNode *kd_root_EXERTERS =", start)
+    src = src[:pos] + '\n#include "spatial.inc"\n    ' + src[pos:]
+    pos = src.index("return result_SP;", start)
+    src = src[:pos] + """
+        if (gpuCounts) for (int i=0;i<receivers_count;++i)
+            if (gpuCounts[i].count!=result_vec->data()[i])
+                EIDOS_TERMINATION << "GPU neighbor count mismatch at index " << i << EidosTerminate();
+        """ + src[pos:]
+    (out / "interaction_type.cpp").write_text(src)
+    replace_object("interaction_type")
+
 if args.profile or "-DSLIM_GPU_RUN_CACHE" in flags:
     src = (root / "core/subpopulation.cpp").read_text()
     start = src.index("void Subpopulation::UpdateFitness(")

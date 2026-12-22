@@ -7,14 +7,15 @@ auto &residentState = generationLoop();
 auto *chromosome = species_.Chromosomes()[0];
 auto &context = chromosome->ChromosomeMutationRunContextForMutationRunIndex(0);
 static std::vector<WFRun> runs;
-runs.resize(wfHaplosomes());
+const int diploids = wfN();
+runs.resize(2*diploids);
 static std::vector<int> raw;
 static std::vector<double> fitness;
-fitness.resize(wfN());
+fitness.resize(diploids);
 raw.resize(wfCompact());
 wfDownload(runs.data(),raw.data(),residentState.fitnessReady ? fitness.data() : nullptr);
 std::unordered_map<int,MutationRun *> byStart;
-for (int i=0;i<wfN();++i) {
+for (int i=0;i<diploids;++i) {
     auto *ind = subpop->parent_individuals_[i];
     ind->migrant_ = false;
     ind->_InitializePerTraitInformation<1>();

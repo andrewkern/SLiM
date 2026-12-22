@@ -19,7 +19,7 @@ MODEL = Path(__file__).with_name("nonwf_spatial.slim")
 DIAGNOSTIC_FIELDS = (
     "N", "ticks", "seed", "record", "core", "device", "matching_size_ticks",
     "first_gpu_fitness_tick", "gpu_edge_sorts", "gpu_simplified", "simplified",
-    *fuzz_wf.BATCH_FIELDS, "nodes", "edges", "stdout_sha256",
+    *fuzz_wf.BATCH_FIELDS, *fuzz_wf.GRID_FIELDS, "nodes", "edges", "stdout_sha256",
 )
 
 
@@ -37,9 +37,8 @@ def run(args, trial, record, rep, build, directory):
         env = {k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")}
     else:
         binary = args.gpu / str(trial.n) / "slim_gpu" if args.gpu.is_dir() else args.gpu
-        env = wf_loop.environment(trace_batches=args.diagnostics)
+        env = wf_loop.environment(trace_batches=args.diagnostics, tree_timing=args.diagnostics)
         if args.diagnostics:
-            env["SLIM_GPU_TREE_TIMING"] = "1"
             env["SLIM_GPU_TRACE_FALLBACK"] = "1"
     cmd = ["taskset", "-c", str(args.cpu), binary, *trial.arguments(record)]
     print(f"N={trial.n} seed={trial.case.seed} trees={int(record)} rep={rep} {build}", flush=True)

@@ -30,10 +30,21 @@ void wfReadRecords(int nodes,int edges,WFRecordedNode *nodeRows,WFEdge *edgeRows
                    int generations,HaploIndex *lastSources);
 
 #ifndef __CUDACC__
+// Use explicit pedigree IDs for an imported cohort. Every cohort born
+// in a recorded window receives consecutive IDs in SLiM order.
+struct WFPedigrees {
+    std::vector<int64_t> ids;
+    int64_t first = 0;
+    void consecutive(int64_t pid) {
+        ids.clear();
+        first = pid;
+    }
+    int64_t operator[](int i) const { return ids.empty() ? first+i : ids[i]; }
+};
 struct WFRecords {
     int nodes = 0, edges = 0, generations = 0;
-    int64_t pid = 0, previous = 0;
-    std::vector<int64_t> basePids;
+    int64_t pid = 0;
+    WFPedigrees parents;
     void *current = nullptr;
     std::function<void()> restore;
     bool active() const { return bool(restore); }

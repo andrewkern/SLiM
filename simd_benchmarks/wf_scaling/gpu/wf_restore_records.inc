@@ -39,8 +39,7 @@ if (rc<0) handle_error("restore WF edges",rc);
 if (latest) {
     auto **live = static_cast<Individual **>(saved.current);
     auto pid = [&](int j) {
-        int parent = sources[j]>>1;
-        return saved.generations==1 ? saved.basePids[parent] : saved.previous+parent;
+        return saved.parents[sources[j]>>1];
     };
     for (int j=0;j<width/2;++j) {
         auto *ind = live[j];

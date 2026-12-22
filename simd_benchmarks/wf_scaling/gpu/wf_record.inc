@@ -85,7 +85,7 @@ auto tryRecords = [&]() -> bool {
     compactWindow(generations,true,win.first,fresh.data(),int(fresh.size()),retained,nullptr);
     for (int j=win.firstMutation;j<count;++j) mapped[j].node = fresh[j-win.firstMutation];
     WFRecordInput input{win.first,recorded.active() ? recorded.edges : int(seedEdges.size()),win.end,
-        generations,win.rows.data(),win.bases.data(),int(win.extra.size()),win.extra.data(),
+        generations,win.rows.data(),win.bases.empty() ? nullptr : win.bases.data(),int(win.extra.size()),win.extra.data(),
         recorded.active() ? nullptr : seedNodes.data(),seedEdges.data()};
     if (!wfRecordSimplify(input,retained,count,mapped.data(),count ? siteOrder.data() : nullptr,
                           newNodes,newEdges)) {
@@ -102,8 +102,8 @@ auto tryRecords = [&]() -> bool {
     recorded.edges = newEdges;
     recorded.generations = generations;
     recorded.pid = win.rows.back().pid;
-    if (generations==1) recorded.basePids = win.basePids;
-    else recorded.previous = win.rows[generations-2].pid;
+    if (generations==1) recorded.parents = win.basePids;
+    else recorded.parents.consecutive(win.rows[generations-2].pid);
     recorded.current = win.current;
     recorded.restore = [this]() {
 #include "wf_restore_records.inc"

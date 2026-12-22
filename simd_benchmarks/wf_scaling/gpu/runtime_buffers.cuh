@@ -24,3 +24,40 @@ struct GPUBufferLayout {
 inline size_t gpuGrowth(size_t previous, size_t required) {
     return required <= previous ? previous : std::max(required, previous+previous/2);
 }
+
+template<class T> struct GPUTransfer {
+    T *host = nullptr, *device = nullptr;
+    size_t capacity = 0;
+    ~GPUTransfer() { cudaFree(device); cudaFreeHost(host); }
+    void reserve(size_t size) {
+        if (size<=capacity) return;
+        cudaFree(device);
+        cudaFreeHost(host);
+        capacity = std::max(size,capacity ? 2*capacity : (sizeof(T)>128 ? 1 : 1024));
+        check(cudaMalloc(&device,capacity*sizeof(T)));
+        check(cudaMallocHost(&host,capacity*sizeof(T)));
+    }
+    void receive(size_t size) {
+        if (size) check(cudaMemcpyAsync(host,device,size*sizeof(T),cudaMemcpyDeviceToHost));
+    }
+};
+
+template<class T> struct GPUArray {
+    T *data = nullptr;
+    int capacity = 0;
+    ~GPUArray() { cudaFree(data); }
+    void reserve(int n,int keep=0) {
+        if (n<=capacity) return;
+        T *next;
+        capacity = n+n/4;
+        check(cudaMalloc(&next,capacity*sizeof(T)));
+        if (keep) check(cudaMemcpyAsync(next,data,keep*sizeof(T),cudaMemcpyDeviceToDevice));
+        cudaFree(data);
+        data = next;
+    }
+    void upload(const T *host,int n) {
+        if (!n) return;
+        reserve(n);
+        check(cudaMemcpy(data,host,n*sizeof(T),cudaMemcpyHostToDevice));
+    }
+};

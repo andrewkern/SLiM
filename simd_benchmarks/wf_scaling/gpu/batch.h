@@ -322,12 +322,16 @@ struct TreeWindow {
     // Extra intervals use a relative strand in parent and a virtual
     // node offset in child. They are ordered by child, then coordinate.
     std::vector<WFEdge> extra;
+    // A resident simplification leaves the last cohort in order. Empty
+    // bases mean that its nodes are the block just before the window.
     std::vector<int> bases;
-    std::vector<int64_t> basePids;
+    WFPedigrees basePids;
     void *current = nullptr;
     int first = 0, firstMutation = 0, edgeCount = 0, end = 0;
     int base() const { return first + (int(rows.size())-1)*wfHaplosomes(); }
-    int parent(int i) const { return rows.size()==1 ? bases[i] : base()-wfHaplosomes()+2*i; }
+    int parent(int i) const {
+        return rows.size()==1 && !bases.empty() ? bases[i] : base()-wfHaplosomes()+2*i;
+    }
     std::function<void(bool)> write;
     void flush(bool simplify=false) {
         wfPool().publish();

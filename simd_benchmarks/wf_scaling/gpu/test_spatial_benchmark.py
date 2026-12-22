@@ -1,5 +1,6 @@
 """Check the nonWF benchmark and both plotted series without a GPU."""
 import csv
+from itertools import permutations
 from pathlib import Path
 from statistics import mean
 import tempfile
@@ -13,7 +14,30 @@ import matplotlib
 matplotlib.use("Agg")
 
 import spatial_benchmark as bench
+import compare_gpu_timings as timings
 import wf_stock_speedup_plot as chart
+
+
+class BuildTimings(unittest.TestCase):
+    def test_reject_silent_cpu_fallback(self):
+        trial = bench.trial_for_size(bench.MODEL.read_text(), 100, 41, 140)
+        with patch.object(timings.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+            with self.assertRaisesRegex(ValueError, "initial CUDA"):
+                timings.measure(0, Path("gpu"), trial, False, False)
+
+    def test_rotate_and_reverse(self):
+        builds = ["specific", "runtime", "tuned"]
+        seeds = [41, 42]
+        for record in (False, True):
+            orders = [timings.order(builds, seed, repeat, record, seeds, 3)
+                      for repeat in range(1, 4) for seed in seeds]
+            self.assertCountEqual(orders, permutations(builds))
+        for group in (builds, builds[1:]):
+            reverse = tuple(reversed(group))
+            self.assertEqual(timings.order(group, 41, 1, False, seeds, 1), tuple(group))
+            self.assertEqual(timings.order(group, 42, 1, False, seeds, 1), reverse)
+            self.assertEqual(timings.order(group, 41, 1, True, seeds, 1), reverse)
+            self.assertEqual(timings.order(group, 41, 2, False, seeds, 2), reverse)
 
 
 class SpatialScaling(unittest.TestCase):
@@ -46,6 +70,11 @@ class SpatialScaling(unittest.TestCase):
                 bench.pair(args, trial, False, 1, Path("."))
             stock.stdout = gpu.stdout = "".join(f"CANDIDATES {t} {t+99}\n" for t in range(1, 141))
             gpu.stderr += "".join(f"\nFITNESS_BATCH {t} {t+99} 100" for t in range(1, 141))
+            with self.assertRaisesRegex(ValueError, "density grid"):
+                bench.pair(args, trial, False, 1, Path("."))
+            gpu.stderr += "\nSPATIAL_GRID counts 100"
+            for t in range(2, 141):
+                gpu.stderr += f"\nSPATIAL_GRID nearest {(t+100)//2}\nSPATIAL_GRID counts {t+99}"
             report = bench.pair(args, trial, False, 1, Path("."))
             self.assertEqual(tuple(report), bench.DIAGNOSTIC_FIELDS)
             self.assertNotIn("gpu_s", report)
@@ -53,6 +82,8 @@ class SpatialScaling(unittest.TestCase):
             self.assertEqual(report["partial_batches"], 139)
             self.assertEqual(report["max_candidates"], 239)
             self.assertEqual(report["max_active"], 100)
+            self.assertEqual(report["gpu_mate_grids"], 139)
+            self.assertEqual(report["gpu_density_grids"], 140)
             gpu.stderr = gpu.stderr.replace("BATCH 2 101 100", "BATCH 2 101 111")
             with self.assertRaisesRegex(ValueError, "111 of 101"):
                 bench.pair(args, trial, False, 1, Path("."))
@@ -62,6 +93,17 @@ class SpatialScaling(unittest.TestCase):
             gpu.stdout = "different"
             with self.assertRaisesRegex(ValueError, "line 1"):
                 bench.pair(args, trial, False, 1, Path("."))
+
+    def test_spatial_grid_coverage(self):
+        check = bench.fuzz_wf.grid_coverage
+        trace = "SPATIAL_GRID counts 9\nSPATIAL_GRID nearest 4\nSPATIAL_GRID counts 7\n"
+        sizes = [(1, 9), (2, 7)]
+        self.assertFalse(check(sizes, trace))
+        self.assertFalse(check(sizes + [(3, 1)], trace))
+        self.assertIn("mate grid", check(sizes, trace.replace("nearest 4", "nearest 3")))
+        self.assertIn("mate grid", check(sizes, trace.replace("nearest 4", "nearest 8")))
+        self.assertIn("density grid", check(sizes, trace.replace("counts 7", "counts 6")))
+        self.assertIn("extra", check(sizes, trace + trace))
 
     def test_repetition_and_seed_weighting(self):
         # Two GPU runs for the first seed must still carry half the weight.

@@ -8,16 +8,18 @@ from typing import NamedTuple
 BASE_FLAGS = ("", "_PERSIST", "_TALLY", "_FILTER", "_MAP", "_PARENTS", "_TOKENS",
               "_EDITS", "_FLAT", "_RESIDENT_EDITS", "_STRIPED", "_DIRECT", "_PACKED",
               "_WIDE", "_OVERLAP")
-LOOP_FLAGS = ("_LOOP", "_TREES", "_PRUNE", "_COMPACT", "_SIMPLIFY", "_WINDOW")
+LOOP_FLAGS = ("_LOOP", "_TREES", "_PRUNE", "_COMPACT", "_SIMPLIFY", "_WINDOW", "_SPATIAL")
 
 
-def environment(*, check=False, check_trees=False, depth=None, trace_batches=False):
+def environment(*, check=False, check_trees=False, depth=None, trace_batches=False, tree_timing=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")}
     env.update({"SLIM_GPU" + flag: "1" for flag in BASE_FLAGS + LOOP_FLAGS})
     if check:
         env["SLIM_GPU_CHECK_LOOP"] = "1"
     if trace_batches:
         env["SLIM_GPU_TRACE_BATCHES"] = "1"
+    if tree_timing:
+        env["SLIM_GPU_TREE_TIMING"] = "1"
     if check_trees:
         env["SLIM_GPU_CHECK_TREES"] = "1"
     if depth is not None:
@@ -56,10 +58,12 @@ if __name__ == "__main__":
     parser.add_argument("--check-trees", action="store_true", help="compare each simplification with tskit")
     parser.add_argument("--trace-batches", action="store_true",
                         help="report cohort sizes and the number of phenotypes recalculated on CUDA")
+    parser.add_argument("--tree-timing", action="store_true",
+                        help="write generation and tree stage times to standard error")
     parser.add_argument("--loop-depth", type=int, choices=range(1, 11))
     parser.add_argument("binary", help="path to the slim_gpu executable")
     parser.add_argument("args", nargs=argparse.REMAINDER, help="options and script passed directly to SLiM")
     args = parser.parse_args()
     os.execvpe(args.binary, [args.binary, *args.args],
                environment(check=args.check_loop, check_trees=args.check_trees, depth=args.loop_depth,
-                           trace_batches=args.trace_batches))
+                           trace_batches=args.trace_batches, tree_timing=args.tree_timing))

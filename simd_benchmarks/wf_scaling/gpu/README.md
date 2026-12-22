@@ -5,7 +5,8 @@ at any supported population size. The SLiM model determines the size of each
 deme and can change it during a run. The [resident WF loop](WF_LOOP.md)
 accelerates eligible periods between size changes. Other eligible fitness
 batches, including the nonWF models below, use each call's actual counts.
-See the [runtime-size checks](../results/gpu_runtime/README.md) and
+See the [profiles and paired timings](../results/gpu_runtime_tuning/README.md),
+[runtime-size checks](../results/gpu_runtime/README.md) and
 [earlier WF measurements](../results/gpu_wf_sparse/README.md).
 
 Use [the comparison harness](WF_EQUIVALENCE.md) after changes to the GPU
@@ -16,7 +17,9 @@ The [full results](../results/gpu_wf_fuzz/README.md) also cover
 and leaving and re-entering the resident loop. The separate `--suite nonwf`
 checks [overlapping generations](nonwf_overlap.slim) and a
 [2D spatial habitat](nonwf_spatial.slim) with local mating and dispersal.
-The [speedup figure and spatial timings](../results/gpu_spatial/README.md)
+The [periodic neighbor grid](WF_LOOP.md#periodic-2d-interactions) accelerates
+mate choice and local density in that model. The
+[earlier speedup figure and spatial timings](../results/gpu_spatial/README.md)
 compare both WF and 2D nonWF simulations with stock SLiM at 100 to 100,000
 diploids, with tree recording off and on.
 

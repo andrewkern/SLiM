@@ -29,28 +29,11 @@ struct Arena {
     }
 };
 
-template<class T> struct Transfer {
-    T *host = nullptr, *device = nullptr;
-    size_t capacity = 0;
-    ~Transfer() { cudaFree(device); cudaFreeHost(host); }
-    void reserve(size_t size) {
-        if (size<=capacity) return;
-        cudaFree(device);
-        cudaFreeHost(host);
-        capacity = std::max(size,capacity ? 2*capacity : (sizeof(T)>128 ? 1 : 1024));
-        check(cudaMalloc(&device,capacity*sizeof(T)));
-        check(cudaMallocHost(&host,capacity*sizeof(T)));
-    }
-    void receive(size_t size) {
-        if (size) check(cudaMemcpyAsync(host,device,size*sizeof(T),cudaMemcpyDeviceToHost));
-    }
-};
-
 struct Registry {
     int *size, *ids, *holes, *donors;
 };
-// Captured graphs refer to this descriptor array at a fixed address.
-// Arena compaction, registry growth and bank swaps change only descriptors.
+// Captured graphs refer to the descriptors at the start of the input
+// buffer. Arena compaction and bank swaps change only the descriptors.
 struct Step {
     Arena arena;
     Entry *entries;
@@ -58,7 +41,7 @@ struct Step {
     const WFNew *added;
     const WFEdit *edits;
     const int *cuts;
-    int n, spanCount, newCount, editCount, high, step;
+    int spanCount, newCount, editCount, high, step;
     WFStack *stacks;
     WFRun *parents;
     WFRun *children;
@@ -77,6 +60,37 @@ struct Graph {
     int spans = 0, added = 0, edits = 0, high = 0;
     ~Graph() { if (exec) cudaGraphExecDestroy(exec); }
 };
+// One pinned buffer per pending graph. The descriptors come first, then
+// all of the variable-length event arrays in generation order. Offsets
+// remain valid when either end of the transfer grows during staging.
+struct Request {
+    unsigned char *host = nullptr;
+    size_t bytes = 0, capacity = 0;
+    ~Request() { cudaFreeHost(host); }
+    void reserve(size_t size) {
+        if (size<=capacity) return;
+        unsigned char *grown;
+        capacity = std::max(size_t(16384),2*size);
+        check(cudaMallocHost(&grown,capacity));
+        if (bytes) std::memcpy(grown,host,bytes);
+        std::memset(grown+bytes,0,capacity-bytes);
+        cudaFreeHost(host);
+        host = grown;
+    }
+    void begin(int depth) {
+        bytes = 0;
+        reserve(depth*sizeof(Step));
+        bytes = depth*sizeof(Step);
+    }
+    template<class T> size_t stage(const T *src,int count) {
+        if (!count) return 0;
+        size_t offset = (bytes+alignof(T)-1) & ~(alignof(T)-1);
+        reserve(offset+count*sizeof(T));
+        std::memcpy(host+offset,src,count*sizeof(T));
+        bytes = offset+count*sizeof(T);
+        return offset;
+    }
+};
 struct Storage {
     Arena arena, spare;
     // Active dimensions are exact. Capacity can cover many cohorts.
@@ -91,19 +105,18 @@ struct Storage {
     Registry registry{};
     wf_alias::Tables sampler;
     struct Command {
-        Transfer<unsigned char> input, output;
-        Transfer<WFProof> proof;
-        size_t stackBytes, replies;
-        template<class T> T *stage(size_t &offset,const T *src,int count) {
-            if (!count) return nullptr;
-            auto *target = reinterpret_cast<T *>(input.device+offset);
-            std::memcpy(input.host+offset,src,count*sizeof(T));
-            offset += count*sizeof(T);
-            return target;
-        }
+        Request input;
+        GPUTransfer<unsigned char> output;
+        GPUTransfer<WFProof> proof;
+        size_t stackBytes, replies, spans, edits, added, cuts;
     } queue[wfDepth];
-    Transfer<int> counts, fates;
-    Transfer<Step> descriptors;
+    GPUTransfer<int> counts, fates;
+    Step descriptors[wfDepth];
+    unsigned char *input = nullptr;
+    size_t inputCapacity = 0;
+    template<class T> const T *address(size_t offset) const {
+        return offset ? reinterpret_cast<T *>(input+offset) : nullptr;
+    }
     Graph graphs[wfDepth+1];
     cudaStream_t capture, registryStream;
     cudaEvent_t branch, join;
@@ -115,11 +128,10 @@ struct Storage {
         reserved = totals.host->used;
         maxLength = totals.host->longest;
     }
-    Transfer<WFTotals> totals;
+    GPUTransfer<WFTotals> totals;
     Storage() {
         check(cudaMalloc(&registry.size,sizeof(int)));
         totals.reserve(1);
-        descriptors.reserve(wfDepth);
         check(cudaStreamCreateWithFlags(&capture,cudaStreamNonBlocking));
         check(cudaStreamCreateWithFlags(&registryStream,cudaStreamNonBlocking));
         check(cudaEventCreateWithFlags(&branch,cudaEventDisableTiming));
@@ -139,16 +151,20 @@ struct Storage {
         cudaFree(registry.ids);
         cudaFree(registry.size);
         cudaFree(weights);
+        cudaFree(input);
     }
-    void resize(int count) {
-        if (count==n) return;
-        // The captured grid, sampler constants and some pointers belong
-        // to the previous shape, even when the allocation need not grow.
+    void invalidateGraphs() {
         for (auto &g : graphs) {
             if (g.exec) check(cudaGraphExecDestroy(g.exec));
             g.exec = nullptr;
             g.spans = g.added = g.edits = g.high = 0;
         }
+    }
+    void resize(int count) {
+        if (count==n) return;
+        // The captured grid, sampler constants and some pointers belong
+        // to the previous shape, even when the allocation need not grow.
+        invalidateGraphs();
         n = count;
         if (size_t(n)<=allocated) return;
         allocated = gpuGrowth(allocated,n);
@@ -237,7 +253,7 @@ __global__ void forward(WFRun *runs,int haplosomes,const int *addresses,int fixe
 __constant__ ParentSeed powers[32];
 #include "wf_timeline.cuh"
 __global__ void select(const Step *op,const wf_alias::Table *table,
-                       const wf_alias::Work *work,WFTotals *totals,const double *weights) {
+                       const wf_alias::Work *work,WFTotals *totals,const double *weights,int n) {
     int index = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     int lane = threadIdx.x%32;
     int pair;
@@ -245,7 +261,7 @@ __global__ void select(const Step *op,const wf_alias::Table *table,
     ParentSeed seed;
     if (op->timeline.powers) {
         pair = 32*index+lane;
-        if (pair>=op->n) return;
+        if (pair>=n) return;
         fromTimeline(op,2*pair,seed,bits);
     } else {
         if (index>=op->spanCount) return;
@@ -265,13 +281,13 @@ __global__ void select(const Step *op,const wf_alias::Table *table,
         p.weight = weights[pair];
         p.threshold = table->threshold[pair];
         p.alias = table->alias[pair];
-        p.n = op->n;
+        p.n = n;
     }
 #pragma unroll
     for (int h=0;h<2;++h) {
         int j = 2*pair+h;
         double u = replayUniform(seed,h);
-        int c = int(u*op->n);
+        int c = int(u*n);
         int src = 2*(u<table->threshold[c] ? c : table->alias[c])+int((bits>>h)&1);
         op->sources[j] = src;
         op->children[j] = op->parents[src];
@@ -292,9 +308,9 @@ __global__ void update(const Step *op) {
 
 // Selection and edits have finished consuming the parent map. Reuse it
 // as a dense list of distinct runs so shared runs are visited only once.
-__global__ void histogram(Step *op) {
+__global__ void histogram(Step *op,int haplosomes) {
     int j = blockIdx.x*blockDim.x+threadIdx.x;
-    if (j>=2*op->n) return;
+    if (j>=haplosomes) return;
     WFRun r = op->children[j];
     if (r.full && !atomicAdd(op->arena.copies+r.start,1))
         op->parents[atomicAdd(&op->distinct,1)] = r;
@@ -314,10 +330,10 @@ __global__ void tallyAlleles(const Step *op) {
     }
 }
 #include "wf_registry.cuh"
-__global__ void evaluate(const Step *op,double *weights,const WFTotals *retry=nullptr) {
+__global__ void evaluate(const Step *op,double *weights,int n,const WFTotals *retry=nullptr) {
     if (retry && !retry->selectedFixed) return;
     int i = blockIdx.x*blockDim.x+threadIdx.x;
-    if (i>=op->n) return;
+    if (i>=n) return;
     const auto *runs = op->children;
     WFRun a = runs[2*i], b = runs[2*i+1];
     Pair p{{a.start,b.start},{a.start+a.selected,b.start+b.selected}};
@@ -374,7 +390,7 @@ bool wfFits(int editCount,int newCount,int entries) {
     return s.required(editCount,newCount)<=s.arena.capacity && entries<=s.capacity;
 }
 
-// The default stream orders all kernels across generations. Each slot
+// The default stream orders all kernels across generations. Each graph
 // owns its host staging memory until the single group synchronization.
 void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *spans,int spanCount,
                const WFEdit *edits,int editCount,const int *cuts,int cutCount,
@@ -403,17 +419,13 @@ void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *span
     s.high = entries;
     s.reserved = s.required(editCount,newCount);
     s.maxLength = (cutCount ? 2 : 1)*s.maxLength+maxNew;
-    // Keep one pinned request and one reply per slot. Put the aligned
-    // spans first. All remaining records consist of 32-bit fields.
-    static_assert(alignof(WFNew)==4 && alignof(WFEdit)==4 && alignof(WFStack)==4,"event alignment");
-    q.input.reserve(spanCount*sizeof(WFSpan)+editCount*sizeof(WFEdit)+
-                    newCount*sizeof(WFNew)+cutCount*sizeof(int));
-    size_t sent = 0;
-    auto *sourceSpans = q.stage(sent,spans,spanCount);
-    auto *changes = q.stage(sent,edits,editCount);
-    auto *events = q.stage(sent,added,newCount);
-    auto *breaks = q.stage(sent,cuts,cutCount);
-    if (sent) check(cudaMemcpyAsync(q.input.device,q.input.host,sent,cudaMemcpyHostToDevice));
+    const int depth = graphDepth(s.n);
+    auto &request = s.queue[s.dispatched].input;
+    if (slot==s.dispatched) request.begin(depth);
+    q.spans = request.stage(spans,spanCount);
+    q.edits = request.stage(edits,editCount);
+    q.added = request.stage(added,newCount);
+    q.cuts = request.stage(cuts,cutCount);
     if (timeline.powers) spanCount = (s.n+31)/32;
     q.stackBytes = states ? newCount*sizeof(WFStack) : 0;
     q.replies = q.stackBytes+((entries+31)/32)*sizeof(uint32_t);
@@ -430,12 +442,12 @@ void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *span
         windowCuts = w.d.cut+generation*haplosomes;
     }
     if (audit) q.proof.reserve(s.n);
-    s.descriptors.host[slot] = {s.arena,s.entries,sourceSpans,events,changes,breaks,
-        s.n,spanCount,newCount,editCount,entries,slot+1,stacks,
+    s.descriptors[slot] = {s.arena,s.entries,nullptr,nullptr,nullptr,nullptr,
+        spanCount,newCount,editCount,entries,slot+1,stacks,
         s.current,s.next,sources,windowCuts,s.counts.device+extraCounters,s.fates.device,audit ? q.proof.device : nullptr,
         s.registry,removed,0,entries<=stripeLimit && s.totals.host->longest>=64,timeline,s.shifts};
     std::swap(s.current,s.next);
-    if (slot+1-s.dispatched==graphDepth(s.n)) dispatch(s,slot+1);
+    if (slot+1-s.dispatched==depth) dispatch(s,slot+1);
 }
 
 const int *wfFinish(int length,WFTotals &status) {
@@ -443,7 +455,7 @@ const int *wfFinish(int length,WFTotals &status) {
     wf_loop::dispatch(s,length);
     for (int i=0;i<length;++i) {
         s.queue[i].output.receive(s.queue[i].replies);
-        if (s.descriptors.host[i].proof) s.queue[i].proof.receive(s.n);
+        if (s.descriptors[i].proof) s.queue[i].proof.receive(s.n);
     }
     s.totals.receive(1);
     check(cudaStreamSynchronize(0));

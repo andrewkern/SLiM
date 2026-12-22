@@ -1,5 +1,4 @@
 #include "batch.h"
-#include "runtime_buffers.cuh"
 #include <cuda_runtime.h>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +11,8 @@ static void check(cudaError_t status) {
         std::exit(1);
     }
 }
+
+#include "runtime_buffers.cuh"
 
 #ifdef SLIM_GPU_TIMING
 // The existing synchronous result copy completes both events before report().
@@ -668,3 +669,4 @@ void readGametes(int count, int ids) {
 #include "wf_loop.cuh"
 #include "wf_records.cuh"
 #include "wf_tracked.cuh"
+#include "spatial.cuh"
