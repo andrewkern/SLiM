@@ -16,17 +16,20 @@ __device__ bool wfStoreSegments(WFWork w,int p,int &tail,int &size,Segment seg) 
     int lane = threadIdx.x%32;
     int k = !lane ? atomicAdd(w.sizes+1,size) : 0;
     k = __shfl_sync(0xffffffffu,k,0);
-    if (k>w.capacity-size) {
+    if (k>w.segmentCapacity-size) {
         if (!lane) atomicExch(w.sizes+2,1);
         return false;
     }
     if (!lane) {
-        if (tail<0) w.nodes[p].head = k;
+        if (tail<0) {
+            w.nodes[p].head = k;
+            w.nodes[p].stop = -size;
+        }
         else w.segments[tail].next = k;
         tail = k+size-1;
     }
     if (lane<size) {
-        seg.next = lane+1<size ? k+lane+1 : -1;
+        seg.next = lane-size;
         w.segments[k+lane] = seg;
     }
     __syncwarp();
@@ -47,58 +50,85 @@ __device__ bool wfStoreEdges(WFWork w,WFEdge *buffer,int &size) {
     size = 0;
     return true;
 }
+// The outgoing edge range is dead once the parent sweep is finished.
+// A negative stop now records the size of the first contiguous chunk.
+// Recombinant descendants often only inherit its rightmost segments.
+__device__ int wfFirstOverlap(WFWork w,int p,int x) {
+    auto node=w.nodes[p];
+    int k=node.head;
+    if (k>=0 && x && node.stop<-1) {
+        int last=k-node.stop-1;
+        Segment end=w.segments[last];
+        if (end.right<=x) return end.next;
+        while (k<last) {
+            int mid=k+(last-k)/2;
+            if (w.segments[mid].right<=x) k=mid+1;
+            else last=mid;
+        }
+    }
+    return k;
+}
 struct WFChildCursor {
-    WFEdge edge;
-    Segment current;
-    bool sample;
-    int cursor;
+    Segment current{INT_MAX,INT_MAX,-1,-1};
+    int cursor=-1, right=0;
     __device__ void init(WFWork w,int index,int stop) {
-        edge = index<stop ? w.edges[index] : WFEdge{0,0,0,-1};
-        sample = edge.child>=0 && (w.flags[edge.child]&1);
-        cursor = edge.child>=0 && !sample ? w.nodes[edge.child].head : -1;
-        if (cursor>=0) current = w.segments[cursor];
+        if (index>=stop) return;
+        auto e=w.edges[index];
+        right=e.right;
+        if (w.flags[e.child]&1) {
+            current={e.left,e.right,e.child,-1};
+            return;
+        }
+        cursor=wfFirstOverlap(w,e.child,e.left);
+        while (cursor>=0) {
+            auto s=w.segments[cursor];
+            if (s.right>e.left) {
+                if (s.left<right) {
+                    current=s;
+                    current.left=max(s.left,e.left);
+                }
+                return;
+            }
+            cursor=s.successor(cursor);
+        }
     }
     __device__ int advance(WFWork w,int x,int &end) {
-        if (x<edge.left) { end = min(end,edge.left); return -1; }
-        if (x>=edge.right) return -1;
-        end = min(end,edge.right);
-        if (sample) return edge.child;
-        while (cursor>=0 && current.right<=x) {
-            cursor = current.next;
-            if (cursor>=0) current = w.segments[cursor];
+        // Gap boundaries with no surviving label on either side
+        // need not interrupt the other children in the warp.
+        if (x>=right) return -1;
+        if (x>=current.right) {
+            cursor=current.successor(cursor);
+            if (cursor<0) { right=0; return -1; }
+            current=w.segments[cursor];
         }
-        if (cursor<0) return -1;
-        if (x<current.left) { end = min(end,current.left); return -1; }
-        end = min(end,current.right);
-        return current.label;
+        if (current.left>=right) return -1;
+        bool active=x>=current.left;
+        end=min(end,active ? min(current.right,right) : current.left);
+        return active ? current.label : -1;
     }
 };
-// A single wide family can otherwise serialize a whole frontier. Give
-// each lane a second child cursor only for the larger families.
-template<int slots> __device__ void wfWarpSweep(WFWork w,int p,int length,WFNode node) {
+// One lane per child edge. In a window with complete coverage the
+// root decision is constant for each parent, so no incoming search is
+// needed in the interval loop.
+template<bool complete> __device__ void wfWarpSweep(WFWork w,int p,int length,WFNode node) {
     constexpr unsigned all = 0xffffffffu;
     int lane = threadIdx.x%32;
-    WFChildCursor children[slots];
-#pragma unroll
-    for (int k=0;k<slots;++k) children[k].init(w,node.first+lane+32*k,node.stop);
-    bool root = false;
-    int rootEnd = w.covered[p]==length ? length : 0, tail = -1, previous = -1;
+    WFChildCursor child;
+    child.init(w,node.first+lane,node.stop);
+    bool root = complete && node.incoming<0;
+    int rootEnd = complete || w.covered[p]==length ? length : 0, tail = -1, previous = -1;
     int flags = w.flags[p];
     int edgeCount = 0, segCount = 0, start = 0;
     Segment output{};
-    __shared__ WFEdge storage[4][64];
+    __shared__ WFEdge storage[wideThreads/32][64];
     WFEdge *buffer = storage[threadIdx.x/32];
     for (int x=0;x<length;) {
-        int end = length, count = 0, label[slots];
-        unsigned active[slots];
-#pragma unroll
-        for (int k=0;k<slots;++k) {
-            label[k] = children[k].advance(w,x,end);
-            active[k] = __ballot_sync(all,label[k]>=0);
-            count += __popc(active[k]);
-        }
+        int end=length;
+        int label=child.advance(w,x,end);
+        unsigned active=__ballot_sync(all,label>=0);
+        int count=__popc(active);
         bool unary = count==1 && !flags;
-        if (unary && x>=rootEnd) {
+        if (!complete && unary && x>=rootEnd) {
             root = true;
             rootEnd = length;
             if (!lane) {
@@ -111,23 +141,64 @@ template<int slots> __device__ void wfWarpSweep(WFWork w,int p,int length,WFNode
             root = __shfl_sync(all,int(root),0);
             rootEnd = __shfl_sync(all,rootEnd,0);
         }
-        end = wfMinimum(unary ? min(end,rootEnd) : end);
+        // When one long child is the only contributor, copy the whole
+        // contiguous prefix ending before any other child can enter.
+        // Keep its last segment open for the usual boundary merge.
+        if (complete && unary && !root &&
+            __any_sync(all,label>=0 && child.current.next<=-4)) {
+            int source=__ffs(active)-1;
+            int first=__shfl_sync(all,child.cursor,source);
+            int n=__shfl_sync(all,-child.current.next,source);
+            int limit=wfMinimum(lane==source ? child.right : end);
+            Segment s{};
+            if (lane<n) s=w.segments[first+lane];
+            int take=__popc(__ballot_sync(all,lane<n && s.right<=limit));
+            if (take>=3) {
+                int initial=__shfl_sync(all,s.label,0);
+                if (previous!=initial) {
+                    if (previous>=0) {
+                        if (lane==segCount) output={start,x,previous,-1};
+                        if (++segCount==32 && !wfStoreSegments(w,p,tail,segCount,output)) return;
+                    }
+                    start=x;
+                }
+                if (!lane) s.left=start;
+                int idx=(lane-segCount)&31;
+                Segment item{__shfl_sync(all,s.left,idx),__shfl_sync(all,s.right,idx),
+                             __shfl_sync(all,s.label,idx),-1};
+                if (lane>=segCount && idx<take-1) output=item;
+                segCount+=take-1;
+                if (segCount>=32) {
+                    int rest=segCount-32;
+                    segCount=32;
+                    if (!wfStoreSegments(w,p,tail,segCount,output)) return;
+                    segCount=rest;
+                    if (lane<rest) output=item;
+                }
+                int last=take-1;
+                start=__shfl_sync(all,s.left,last);
+                x=__shfl_sync(all,s.right,last);
+                previous=__shfl_sync(all,s.label,last);
+                int next=__shfl_sync(all,s.next,last);
+                if (lane==source) {
+                    child.cursor=first+last;
+                    child.current={start,x,previous,next};
+                }
+                continue;
+            }
+        }
+        end = wfMinimum(!complete && unary ? min(end,rootEnd) : end);
         int ancestor = -1;
         if (count && (!unary || root)) {
-#pragma unroll
-            for (int k=0;k<slots;++k) {
-                if (label[k]>=0) {
-                    int rank = __popc(active[k] & ((1u<<lane)-1));
-                    buffer[edgeCount+rank] = {x,unary ? -end : end,p,label[k]};
-                }
-                edgeCount += __popc(active[k]);
-                if (edgeCount>=32 && !wfStoreEdges(w,buffer,edgeCount)) return;
+            if (label>=0) {
+                int rank = __popc(active & ((1u<<lane)-1));
+                buffer[edgeCount+rank] = {x,unary ? -end : end,p,label};
             }
+            edgeCount += count;
+            if (edgeCount>=32 && !wfStoreEdges(w,buffer,edgeCount)) return;
             ancestor = p;
         } else if (unary) {
-#pragma unroll
-            for (int k=0;k<slots;++k)
-                if (active[k]) ancestor = __shfl_sync(all,label[k],__ffs(active[k])-1);
+            ancestor = __shfl_sync(all,label,__ffs(active)-1);
         }
         if (previous!=ancestor && !(flags&1)) {
             if (previous>=0) {
@@ -145,25 +216,4 @@ template<int slots> __device__ void wfWarpSweep(WFWork w,int p,int length,WFNode
     }
     if (segCount && !wfStoreSegments(w,p,tail,segCount,output)) return;
     if (edgeCount) wfStoreEdges(w,buffer,edgeCount);
-}
-
-__global__ void wfWarpAdvance(WFWork w,int n,int depth,int length) {
-    int count = w.counts[depth];
-    int *current = w.order+(depth&1)*n;
-    int *next = w.order+((depth+1)&1)*n;
-    for (int i=(blockIdx.x*blockDim.x+threadIdx.x)/32;i<count;i+=blockDim.x*gridDim.x/32) {
-        int p = current[i];
-        WFNode node = w.nodes[p];
-        int children = node.stop-node.first;
-        if (children<=32) wfWarpSweep<1>(w,p,length,node);
-        else if (children<=64) wfWarpSweep<2>(w,p,length,node);
-        else if (threadIdx.x%32==0) wfSweep(w,p,length);
-        if (threadIdx.x%32==0) {
-            for (int j=w.nodes[p].incoming;j>=0;j=w.next[j]) {
-                int parent = w.edges[j].parent;
-                if (atomicSub(w.pending+parent,1)==1)
-                    next[atomicAdd(w.counts+depth+1,1)] = parent;
-            }
-        }
-    }
 }

@@ -1,6 +1,8 @@
 // Classify all possible PCG64 positions before the length of each
 // rejection chain is known. Only potential events need serial ordering.
-#include "spatial_ziggurat.h"
+using wf_gaussian::ktab;
+using wf_gaussian::wtab;
+using wf_gaussian::ytab;
 // Most draws outside the inner rectangle either accept immediately,
 // or reject and land in the next rectangle. For these cases the only
 // floating-point result used from exp() is a decision. Leave a wide

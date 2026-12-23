@@ -252,7 +252,7 @@ void Subpopulation::GenerateChildrenToFitWF()
 		// We also have to make space for the pointers to the haplosomes and individuals
 #ifdef SLIM_GPU_RESIDENT
 		// Avoid copying the entire pointer vector at every step of growth.
-		if (generationLoop().demographic && size_t(new_individual_count) > child_individuals_.capacity())
+		if (generationLoop().canResize() && size_t(new_individual_count) > child_individuals_.capacity())
 			child_individuals_.reserve(std::max(size_t(new_individual_count), child_individuals_.capacity() * 5 / 4));
 		else
 #endif
@@ -344,7 +344,7 @@ void Subpopulation::GenerateChildrenToFitWF()
 			EIDOS_TERMINATION << "ERROR (Subpopulation::GenerateChildrenToFitWF): sex ratio of " << sex_ratio << " produced no males." << EidosTerminate();
 		
 #ifdef SLIM_GPU_RESIDENT
-		if (generationLoop().demographic)
+		if (generationLoop().canResize())
 			slim_gpu::resizeDeme(child_individuals_, old_individual_count, first_male_index, species_.Chromosomes()[0]);
 		else
 #endif

@@ -6,7 +6,7 @@ auto &pool = wfPool();
 auto key = [&](int id) -> slim_mutationid_t {
     return pool.reserved(id) ? pool.entries[id].key : block[id].mutation_id_;
 };
-const int baseNode = window.first+item.generation*wfHaplosomes();
+const int baseNode = window.first+window.start(item.generation);
 const double eventTime = window.rows[item.generation].time;
 auto include = [&](int id) {
     // A substitution from an earlier tick is already in the map.

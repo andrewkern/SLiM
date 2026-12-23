@@ -15,6 +15,7 @@ struct WFGeneration {
     int pop;
     uint8_t vacant[2];
 };
+int wfCompactCrossovers(int generations,int first,int end,const WFLayout &layout,int extras);
 struct WFRecordInput {
     int first, edges, end, generations;
     const WFGeneration *rows;
@@ -26,11 +27,15 @@ struct WFRecordInput {
     const WFLayout *layout;
     const WFRegion *regions;
     int regionCount;
+    bool unsorted;
 };
+void wfAppendSplit(const WFRecordInput &in,int links,int edges,int count,
+                   const WFRecordedNode *nodes,const WFEdge *tail);
 bool wfRecordSimplify(const WFRecordInput &input,int retained,int mutations,WFMutation *sites,
                       int *order,int &newNodes,int &newEdges);
-void wfReadRecords(int nodes,int edges,WFRecordedNode *nodeRows,WFEdge *edgeRows,
-                   int lastOffset,HaploIndex *lastSources);
+void wfReadRecords(int nodes,WFRecordedNode *nodeRows,int lastOffset,HaploIndex *lastSources);
+void wfReadEdges(int n,double *left,double *right,int *parent,int *child);
+bool wfIndexRecords(int nodes,int length,int edges,int *insert,int *remove);
 
 #ifndef __CUDACC__
 // Use explicit pedigree IDs for an imported cohort. Every cohort born
@@ -44,8 +49,35 @@ struct WFPedigrees {
     }
     int64_t operator[](int i) const { return ids.empty() ? first+i : ids[i]; }
 };
+// Late events can use the current individuals and their unsimplified
+// IDs while the parent links remain packed. Remembering a sample writes
+// the individual row immediately. Attach both nodes on materialization.
+struct WFLate {
+    bool requested = false, splitting = false;
+    std::vector<WFRecordedNode> nodes;
+    std::vector<WFEdge> edges;
+    int base = 0;
+    std::vector<std::pair<int,int>> links;
+    std::function<void(int)> remap;
+    bool active() const { return bool(remap); }
+    void link(int node,int individual) {
+        links.emplace_back(node-base,individual);
+    }
+    void publish(int *individuals,int first) {
+        if (first!=base) remap(first);
+        for (auto &link:links) {
+            int node=first+link.first;
+            individuals[node]=individuals[node+1]=link.second;
+        }
+        links.clear();
+        remap=nullptr;
+    }
+};
+inline WFLate &wfLate() { static WFLate late; return late; }
 struct WFRecords {
+    uint64_t exports = 0;  // Freshly simplified tables published during late().
     int nodes = 0, edges = 0, width = 0, lastOffset = 0;
+    bool unsorted = false;  // Packed window plus a newly split cohort.
     int64_t pid = 0;
     WFPedigrees parents;
     void *current = nullptr;
@@ -55,6 +87,7 @@ struct WFRecords {
         if (!restore) return;
         restore();
         restore = nullptr;
+        unsorted = false;
     }
 };
 inline WFRecords &wfRecords() { static WFRecords records; return records; }

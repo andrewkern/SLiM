@@ -14,5 +14,6 @@ if (spatial::trySimplify(*this)) {
 #endif
 generationLoop().drain();
 #include "gpu/trees/wf_record.inc"
-treeWindow().flush(true);
+// On fallback retain the exact virtual node IDs handed to late().
+treeWindow().flush(!wfLate().active());
 TreeClock treeClock("simplify");

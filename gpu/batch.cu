@@ -28,6 +28,11 @@ struct KernelTimer {
 };
 #endif
 
+// Both the spatial and WF samplers use the bundled GSL's exact tables.
+namespace wf_gaussian {
+#include "spatial_ziggurat.h"
+}
+
 // These kernels share device buffers and inline helpers in one CUDA translation unit.
 #include "gpu/fitness/fitness.cuh"
 #include "gpu/wf/parents.cuh"
@@ -37,8 +42,11 @@ struct KernelTimer {
 #include "gpu/trees/window.cuh"
 #include "gpu/wf/wf_alias.cuh"
 #include "gpu/wf/wf_events.cuh"
+#include "gpu/wf/wf_dense.cuh"
 #include "gpu/wf/wf_loop.cuh"
+#include "gpu/wf/dense_crossovers.cuh"
 #include "gpu/wf/deme_parents.cuh"
+#include "gpu/trees/wf_reach.cuh"
 #include "gpu/trees/wf_records.cuh"
 #include "gpu/trees/wf_tracked.cuh"
 #include "gpu/spatial/spatial.cuh"

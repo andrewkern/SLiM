@@ -9,6 +9,7 @@ CUDA initialization, simulation, final output and shutdown.
 
 ## Results
 
+* [Migrating populations, selection and whole human chromosome 21](results/gpu_migration/README.md)
 * [Separate-sex WF and sex-specific dispersal in 2D](results/gpu_sexes/README.md)
 * [Manual recipes and stdpopsim models](results/gpu_catalogs/README.md)
 * [Nonspatial WF and side-by-side figures](results/gpu_wf_current/README.md)

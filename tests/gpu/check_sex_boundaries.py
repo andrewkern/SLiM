@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gpu"))
 import wf_loop
@@ -46,15 +47,39 @@ def compare(stock, gpu, script, seed, *defines, audit=False):
 
 
 def main(stock, gpu, stress=False):
-    for seed, sex in ((42, "females"), (53, "males")):
+    # With complete immigration p1 contributes no parents at all.
+    # SLiM still validates both of its fitness totals at every update.
+    migrating_lethal = LETHAL + """
+1 early() {
+    sim.addSubpop("p2", 173);
+    p1.setMigrationRates(p2, 1.0);
+}
+"""
+    for script, size, seed, sex in ((LETHAL, 2, 42, "females"), (LETHAL, 2, 53, "males"),
+                                     (migrating_lethal, 175, 42, "males"),
+                                     (migrating_lethal, 175, 53, "females")):
         # End immediately, or allow multiple queued generations. The
         # first error must win even if the other pool subsequently fails.
         for tick in (2, 10):
-            a, b = compare(stock, gpu, LETHAL, seed, f"FINAL_TICK={tick}")
+            a, b = compare(stock, gpu, script, seed, f"FINAL_TICK={tick}")
             error = f"ERROR (Subpopulation::UpdateFitness): total fitness of {sex} is <= 0.0."
-            if (a.returncode != 1 or "WF_COHORT 2 2\n" not in b.stderr or
+            if (a.returncode != 1 or f"WF_COHORT 2 {size}\n" not in b.stderr or
                     any(re.findall(r"^ERROR .*", r.stderr, re.M) != [error] for r in (a, b))):
                 raise RuntimeError(f"Expected {error}\n{a.stderr}\n{b.stderr}")
+
+    # A terminal export may skip rebuilding the haplosomes. In particular
+    # it must still validate p1 even though no offspring draw from it.
+    with tempfile.TemporaryDirectory() as out:
+        terminal = migrating_lethal.replace(
+            "initializeSex();", "initializeSex();\n    initializeTreeSeq();").replace(
+            'if (LEVEL >= 3) catn("observe");',
+            f'sim.treeSeqOutput("{out}/terminal.trees"); sim.simulationFinished();')
+        for seed, sex in ((42, "males"), (53, "females")):
+            a, b = compare(stock, gpu, terminal, seed, "FINAL_TICK=2")
+            error = f"ERROR (Subpopulation::UpdateFitness): total fitness of {sex} is <= 0.0."
+            if (a.returncode != 1 or "WF_FINAL_WEIGHTS 175\n" not in b.stderr or
+                    any(re.findall(r"^ERROR .*", r.stderr, re.M) != [error] for r in (a, b))):
+                raise RuntimeError(f"Expected {error} at shutdown\n{a.stderr}\n{b.stderr}")
 
     # Single-sex nonWF cohorts can survive without any births. A zero
     # active count must leave the adult genotypes and random streams intact.
@@ -97,6 +122,23 @@ def main(stock, gpu, stress=False):
         if (a.returncode or wf_loop.report(b.stderr).verified_generations != 33 or
                 "WF_RESTORE 33 33 " not in b.stderr or "WF_DEMES 34 0 34 " not in b.stderr):
             raise RuntimeError(f"Missing multi-deme parent audit\n{b.stderr}")
+
+        # The same population sizes with forward mutations take the
+        # genetic path. Grow p7 and shrink p1, then verify the restored
+        # sex ranges, origin IDs, parent streams and per-deme frequencies.
+        genetic = migrating.replace("33 late()", "8 early() { p1.setSubpopulationSize(50003); "
+                                    "p7.setSubpopulationSize(100011); }\n33 late()").replace(
+            'catn(sim.mutations.id);', '''catn(sim.mutations.id);
+    catn(sim.mutations.subpopID);
+    catn(sim.mutationCounts(p7));
+    catn(c(p1.firstMaleIndex, p7.firstMaleIndex));''')
+        for neutral in ("T", "F"):
+            a, b = compare(stock, gpu, genetic, 41, "N=100000", "MALE_FRACTION=0.57",
+                           f"NEUTRAL={neutral}", "MU=2e-9", "RR=1.28e-9", "FINAL_TICK=34", audit=True)
+            expected = 33 if neutral == "T" else 32
+            if (a.returncode or wf_loop.report(b.stderr).verified_generations != expected or
+                    f"WF_DEMES {expected + 1} 1 {expected + 1} " not in b.stderr):
+                raise RuntimeError(f"Missing migration audit with NEUTRAL={neutral}\n{b.stderr}")
 
 
 if __name__ == "__main__":

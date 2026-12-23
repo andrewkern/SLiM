@@ -5,18 +5,20 @@ namespace slim_gpu {
 // The interpreter still executes every statement, with the original
 // rounding, console output and error handling. This check only identifies
 // events that cannot inspect or modify the deferred individual state.
-struct SizeEvent {
+struct DemeEvent {
     using Node = syntax::Node;
     using Token = syntax::Token;
     Community &community;
     std::vector<EidosGlobalStringID> locals;
-    explicit SizeEvent(Community &c) : community(c) {}
+    std::string splitSymbol;
+    explicit DemeEvent(Community &c) : community(c) {}
 
     static bool is(Node x,const char *name) {
         return x->token_->token_type_==Token::kTokenIdentifier && x->token_->token_string_==name;
     }
     bool deme(Node x) const {
         if (x->token_->token_type_!=Token::kTokenIdentifier) return false;
+        if (!splitSymbol.empty() && is(x,splitSymbol.c_str())) return true;
         for (auto &entry:community.AllSpecies()[0]->population_.subpops_)
             if (x->cached_stringID_==entry.second->SymbolTableEntry().first) return true;
         return false;
@@ -49,7 +51,15 @@ struct SizeEvent {
         }
     }
 
-    // Some generators print the event source before changing a size.
+    bool migrationArgument(Node x,bool sources) const {
+        auto scalar = [&](Node item) { return numeric(item) || (sources && deme(item)); };
+        if (scalar(x)) return true;
+        const auto &v = x->children_;
+        return x->token_->token_type_==Token::kTokenLParen && v.size()>1 && is(v[0],"c") &&
+               std::all_of(v.begin()+1,v.end(),scalar);
+    }
+
+    // Some generators print the event source before changing a parameter.
     // Check the actual helper definition. A function with the same name
     // could read individuals, draw random numbers or run arbitrary code.
     bool diagnostic(Node call) const {
@@ -70,26 +80,67 @@ struct SizeEvent {
             test=test->children_[0];
         return match.match(body[0],test);
     }
+    // Accept one late split followed by ordinary rate or size changes.
+    // Eidos resolves the IDs, validates the actual arguments and performs
+    // the sampling. This check must reject any access to the genotypes.
+    bool split(Node call) {
+        auto &loop=generationLoop();
+        if (!loop.structured || loop.uniform || !splitSymbol.empty() ||
+            community.CycleStage()!=SLiMCycleStage::kWFStage5ExecuteLateScripts ||
+            std::getenv("SLIM_GPU_HOST_SPLITS")) return false;
+        const auto &a=call->children_;
+        if (call->token_->token_type_!=Token::kTokenLParen || a.size()!=4) return false;
+        const auto &method=a[0]->children_;
+        if (a[0]->token_->token_type_!=Token::kTokenDot || method.size()!=2 ||
+            !is(method[0],"sim") || !is(method[1],"addSubpopSplit") ||
+            !numeric(a[2]) || !(numeric(a[3]) || deme(a[3]))) return false;
+        auto id=a[1]->token_->token_string_;
+        if (a[1]->token_->token_type_==Token::kTokenString && !id.empty() && id[0]=='p')
+            id.erase(0,1);
+        else if (a[1]->token_->token_type_!=Token::kTokenNumber) return false;
+        if (id.empty() || id.find_first_not_of("0123456789")!=std::string::npos) return false;
+        splitSymbol="p"+id;
+        return true;
+    }
     bool allows(const SLiMEidosBlock &block) {
         locals.clear();
-        bool resize=false;
+        bool change=false;
+        Node splitResult=nullptr;
         for (auto *x:block.compound_statement_node_->children_) {
             auto &a=x->children_;
             if (x->token_->token_type_==Token::kTokenAssign && a.size()==2 &&
                 a[0]->token_->token_type_==Token::kTokenIdentifier) {
                 auto id=a[0]->cached_stringID_;
-                if (id==gID_self || community.SymbolTable().SymbolDefinedAnywhere(id) || !numeric(a[1]))
-                    return false;
-                locals.push_back(id);
+                if (id==gID_self || community.SymbolTable().SymbolDefinedAnywhere(id)) return false;
+                if (numeric(a[1])) locals.push_back(id);
+                else if (split(a[1])) {
+                    splitResult=a[0];
+                    change=true;
+                } else return false;
                 continue;
             }
-            if (x->token_->token_type_!=Token::kTokenLParen || a.size()!=2) return false;
-            if (a[0]->token_->token_type_==Token::kTokenDot && a[0]->children_.size()==2 &&
-                is(a[0]->children_[1],"setSubpopulationSize") && deme(a[0]->children_[0]) && numeric(a[1]))
-                resize=true;
-            else if (!diagnostic(x)) return false;
+            if (splitResult && x->token_->token_type_==Token::kTokenAssign && a.size()==2 &&
+                a[0]->token_->token_type_==Token::kTokenDot && a[0]->children_.size()==2 &&
+                is(a[0]->children_[0],splitResult->token_->token_string_.c_str()) &&
+                is(a[0]->children_[1],"name") && a[1]->token_->token_type_==Token::kTokenString)
+                continue;
+            if (x->token_->token_type_!=Token::kTokenLParen || a.empty()) return false;
+            if (a.size()==4 && split(x)) {
+                change=true;
+                continue;
+            }
+            if (a.size()==2 && diagnostic(x)) continue;
+            const auto &method=a[0]->children_;
+            if (a[0]->token_->token_type_!=Token::kTokenDot || method.size()!=2 || !deme(method[0]))
+                return false;
+            if (a.size()==2 && is(method[1],"setSubpopulationSize") && numeric(a[1]))
+                change=true;
+            else if (a.size()==3 && is(method[1],"setMigrationRates") &&
+                     migrationArgument(a[1],true) && migrationArgument(a[2],false))
+                change=true;
+            else return false;
         }
-        return resize;
+        return change;
     }
 };
 }

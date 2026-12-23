@@ -45,14 +45,15 @@ install(FILES gpu/wf_loop.py gpu/spatial_replicates.py gpu/wf_example.slim
               tests/gpu/wf_sexual.slim tests/gpu/nonwf_sexual.slim
         DESTINATION share/slim/gpu)
 
-# The two checks compile the production device routines directly. They are
+# The checks compile the production device routines directly. They are
 # available on demand and do not need a second SLiM or the stock archive.
 add_executable(slim_gpu_check_alias EXCLUDE_FROM_ALL tests/gpu/check_wf_alias.cu)
 target_link_libraries(slim_gpu_check_alias PRIVATE gsl)
 add_executable(slim_gpu_check_spatial_format EXCLUDE_FROM_ALL tests/gpu/check_spatial_format.cu)
+add_executable(slim_gpu_check_product EXCLUDE_FROM_ALL tests/gpu/check_wf_product.cu)
 add_executable(slim_gpu_alias_probe EXCLUDE_FROM_ALL benchmarks/gpu/alias_probe.cu)
 target_link_libraries(slim_gpu_alias_probe PRIVATE gsl)
-foreach(target slim_cuda slim_gpu_check_alias slim_gpu_check_spatial_format slim_gpu_alias_probe)
+foreach(target slim_cuda slim_gpu_check_alias slim_gpu_check_spatial_format slim_gpu_check_product slim_gpu_alias_probe)
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/gpu")
     set_target_properties(${target} PROPERTIES CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED ON CUDA_EXTENSIONS OFF)
 endforeach()

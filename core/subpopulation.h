@@ -393,6 +393,9 @@ public:
 	
 	// WF only: this updates the WF model fitness buffers after UpdateFitness() has completed, preparing to draw parents according to relative fitness
 	void UpdateWFFitnessBuffers(void);
+#ifdef SLIM_USE_CUDA
+	void RestoreWFParentDraws(const double *weights, int n, int females);
+#endif
 	
 	// applying mutationEffect() and fitnessEffect() callbacks during trait/fitness calculation
 	slim_effect_t ApplyMutationEffectCallbacks(MutationIndex p_mutation, int p_homozygous, Trait *p_trait, slim_effect_t p_effect, const std::vector<SLiMEidosBlock*> &p_mutationEffect_callbacks, Individual *p_individual);

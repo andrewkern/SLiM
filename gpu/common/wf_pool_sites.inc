@@ -13,20 +13,32 @@ sites.resize(n);
 nodes.resize(n);
 zeros.resize(n+1,0);
 offsets.resize(n+1);
-alleles.resize(2*n);
-size_t rows = 0, used = 0;
+alleles.clear();
+alleles.reserve(2*n);
+size_t rows = 0, inherited = 0;
 for (const auto &row : cache.pending) {
-    auto &event = cache.entries[row.id];
-    if (liveOnly && event.state!=WFPool::Live) continue;
+    size_t first=inherited;
+    if (row.previous==WFPool::stacked)
+        inherited+=1+cache.inherited[first];
+    if (liveOnly && cache.slots[row.id]!=WFPool::Live) continue;
+    const auto &event = cache.entries[row.id];
     pos[rows] = event.position;
     times[rows] = when(row);
     sites[rows] = dest.sites.num_rows+rows;
     nodes[rows] = row.node;
-    alleles[used++] = event.key;
+    alleles.push_back(event.key);
     int id = row.previous;
-    if (id>=0) alleles[used++] = cache.reserved(id) ? cache.entries[id].key :
-                                                   mutation_block_->mutation_buffer_[id].mutation_id_;
-    offsets[++rows] = used*sizeof(slim_mutationid_t);
+    if (id>=0) alleles.push_back(cache.reserved(id) ? cache.entries[id].key :
+                                  mutation_block_->mutation_buffer_[id].mutation_id_);
+    if (id==WFPool::stacked)
+        alleles.insert(alleles.end(),cache.inherited.begin()+first+1,cache.inherited.begin()+inherited);
+    // WF publishes pending rows before changing the substitution map.
+    // Look up fixed alleles only for states surviving this simplification.
+    if (source && !source->treeseq_substitutions_map_.empty()) {
+        auto range=source->treeseq_substitutions_map_.equal_range(event.position);
+        for (auto it=range.first;it!=range.second;++it) alleles.push_back(it->second->mutation_id_);
+    }
+    offsets[++rows] = alleles.size()*sizeof(slim_mutationid_t);
 }
 if (rows) {
     int err = tsk_site_table_append_columns(&dest.sites,rows,pos.data(),"",zeros.data(),nullptr,nullptr);

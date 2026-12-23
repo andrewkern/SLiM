@@ -3,6 +3,7 @@
 // receive the finished view by value, so there is no pointer upload.
 #pragma once
 #include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -58,17 +59,21 @@ template<class T, bool pinned=true> struct GPUTransfer {
     }
 };
 
-template<class T> struct GPUArray {
+struct DeviceMemory {
+    template<class T> static cudaError_t allocate(T **p,size_t n) { return cudaMalloc(p,n); }
+    static void release(void *p) { cudaFree(p); }
+};
+template<class T,class Allocator=DeviceMemory> struct GPUArray {
     T *data = nullptr;
     int capacity = 0;
-    ~GPUArray() { cudaFree(data); }
+    ~GPUArray() { Allocator::release(data); }
     void reserve(int n,int keep=0) {
         if (n<=capacity) return;
         T *next;
-        capacity = n+n/4;
-        check(cudaMalloc(&next,capacity*sizeof(T)));
+        capacity = n+std::min(n/4,INT_MAX-n);
+        check(Allocator::allocate(&next,capacity*sizeof(T)));
         if (keep) check(cudaMemcpyAsync(next,data,keep*sizeof(T),cudaMemcpyDeviceToDevice));
-        cudaFree(data);
+        Allocator::release(data);
         data = next;
     }
     // For sparse arrays whose entire reserved prefix is copied on

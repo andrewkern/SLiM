@@ -248,6 +248,26 @@ class TreeTests(unittest.TestCase):
             b.write_bytes(b"different text")
             self.assertIn("Different file", recipes.compare_files(*files)[2])
 
+    def test_changed_edge_index_fails_even_for_identical_rows(self):
+        tskit = fuzz_wf.tskit
+        tc = tskit.TableCollection(4)
+        tc.nodes.add_row(flags=1)
+        tc.nodes.add_row(flags=1)
+        tc.nodes.add_row(time=1)
+        for child in (0, 1):
+            tc.edges.add_row(0, 4, 2, child)
+        tc.build_index()
+        index = tc.indexes
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.trees", Path(tmp) / "b.trees"
+            tc.dump(a)
+            for order in ("edge_insertion_order", "edge_removal_order"):
+                columns = index.asdict()
+                columns[order] = columns[order][::-1]
+                tc.indexes = tskit.TableCollectionIndexes(**columns)
+                tc.dump(b)
+                self.assertFalse(recipes.equivalent_trees(a, b))
+
     def test_reference_metadata_and_corrupt_files(self):
         tc = fuzz_wf.tskit.TableCollection(4)
         tc.nodes.add_row(flags=1, time=0)

@@ -1,5 +1,6 @@
 TreeClock writeTime("write");
 auto &win = treeWindow();
+win.fetchExtras();
 auto &t = treeseq_[0].tables_;
 auto &mut = t.mutations;
 const int width = wfHaplosomes();
@@ -63,6 +64,11 @@ err = tsk_edge_table_append_columns(&t.edges,k,l.data(),r.data(),parents.data(),
 if (err<0) handle_error("window edges",err);
 if (std::getenv("SLIM_GPU_TREE_TIMING"))
     std::cerr << "WINDOW_ROWS " << simplify << " " << win.nodeCount() << " " << count << std::endl;
+if (wfLate().active()) {
+    wfLate().publish(t.nodes.individual,win.first+count-width);
+    if (!generationLoop().active) inheritance().size=0;
+    return;
+}
 // Retained IDs follow input order. All current diploids are samples
 // and occupy the final contiguous block, including when scripts flush.
 auto **live = slim_gpu::liveIndividuals(population_,win.current);

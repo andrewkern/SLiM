@@ -379,7 +379,9 @@ Result evolve(const Demography &d,int slots,const int *registry,int registered,
     auto &step = *new (host.op) wf_loop::Step{};
     step.stacks = device.stacks;
     step.entries = s.effects.data;
+    // Parent and child runs share the append-only spatial arena.
     step.arena.raw = s.raw.data;
+    step.parentRaw = step.arena.raw;
     step.arena.selected = s.selected.data;
     step.sources = s.sources.data;
     step.parents = c.runs;
@@ -455,7 +457,7 @@ bool compactRuns(int size,int &used) {
     dst.raw = raw.data;
     dst.selected = selected.data;
     auto *runs = s.bank[s.current].runs.data;
-    wf_loop::collect<<<blocks(n),threads>>>(runs,n,src,dst,totals.data,nullptr,0);
+    wf_loop::collect<false><<<blocks(n),threads>>>(runs,n,src,dst,totals.data,nullptr,0,nullptr);
     wf_loop::forward<<<blocks(n),threads>>>(runs,n,index.data,0,0);
     WFTotals status;
     check(cudaMemcpy(&status,totals.data,sizeof(status),cudaMemcpyDeviceToHost));

@@ -1,5 +1,6 @@
 // Keep the registry in SLiM's swap/pop order on the GPU. The host needs
 // one bit per input slot, plus the step of fixation in groups that fix.
+template<bool sampled=false>
 __global__ void recordFates(const Step *op,WFTotals *totals,int haplosomes) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     int size = *op->registry.size+op->newCount;
@@ -8,7 +9,10 @@ __global__ void recordFates(const Step *op,WFTotals *totals,int haplosomes) {
         int id = op->registry.ids[i];
         int count = op->counts[id];
         op->counts[id] = 0;
-        if (op->striped) {
+        if (sampled) {
+            unsigned observed=op->registry.holes[id];
+            if (observed && observed<sampleSize) count=1;
+        } else if (op->striped) {
 #pragma unroll
             for (int k=1;k<stripes;++k) {
                 count += op->counts[id-k*stripeLimit];

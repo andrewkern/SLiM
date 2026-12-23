@@ -17,7 +17,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gpu"))
 
 import stock_cache
-from tree_compare import raw_tables
+from tree_compare import raw_tables, same_edge_indexes
 import wf_loop
 import wf_suites
 import sex_cases
@@ -267,7 +267,7 @@ def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
     if result["verified"] != (steps if mode == "audit" else 0):
         return "Incomplete resident audit"
     if trial.sex_path:
-        return sex_cases.wf_coverage(trial, result, stderr, record)
+        return sex_cases.wf_coverage(trial, result, stderr, record, mode)
     if trial.scenario in ("runtime", "fluctuating"):
         if trial.scenario == "fluctuating":
             # The last first() observation at tick 33 invalidates the
@@ -292,17 +292,33 @@ def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
         if starts != expected or steps != case.ticks - len(batches):
             return f"Expected resident cohorts {expected}, saw {starts} and {steps} resident steps"
     elif trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES:
-        # The archived per-N binaries skipped resized demes.
-        missed = {"mixed": 97, "four": 2 * 36}.get(trial.scenario, 0) if legacy else 0
-        expected = MULTI_DEMES.get(trial.scenario, 2) * case.ticks - missed
-        if steps or result["ordinary_gpu_fitness"] != expected:
-            return f"Expected {expected} CUDA fitness batches and no resident steps"
+        count = MULTI_DEMES.get(trial.scenario, 2)
+        if legacy:
+            # The archived per-N binaries skipped resized demes.
+            missed = {"mixed": 97, "four": 2 * 36}.get(trial.scenario, 0)
+            expected = count * case.ticks - missed
+            if steps or result["ordinary_gpu_fitness"] != expected:
+                return f"Expected {expected} CUDA fitness batches and no resident steps"
+        else:
+            # Tick one seeds the samplers. Observations hand off the live
+            # population, then the next reproduction can resume immediately.
+            totals = re.findall(r"^WF_DEMES (\d+) (\d+) (\d+) (\d+)$", stderr, re.M)
+            resized = {"mixed": 3, "four": 2}.get(trial.scenario, 0)
+            if steps != case.ticks - 1 or result["ordinary_gpu_fitness"] != count or len(totals) != 1:
+                return f"Expected {count} seed fitness batches and {case.ticks - 1} resident generations"
+            done, changes, migrating, births = map(int, totals[0])
+            if done not in (steps, steps + 1) or migrating != done or changes != resized or births < count * done:
+                return f"Incomplete migration or size changes {totals}"
     elif case.family == "split":
         # The five first() observations bracket the split and removal.
         samples = [int(x) for x in re.findall(r"^WF_LOOP (\d+) ", stderr, re.M)]
-        if (samples != [22, 22, 22, 22, 22 + case.ticks - 87] or result["entries"] != 2 or
-                result["ordinary_gpu_fitness"] != 127):
-            return f"Expected residency only before and after migration, saw {samples}"
+        if legacy:
+            if (samples != [22, 22, 22, 22, 22 + case.ticks - 87] or result["entries"] != 2 or
+                    result["ordinary_gpu_fitness"] != 127):
+                return f"Expected residency only before and after migration, saw {samples}"
+        elif (samples != [22, 47, 83, 83, case.ticks - 4] or result["ordinary_gpu_fitness"] != 5 or
+              not re.search(rf"^WF_DEMES 61 0 61 {122 * trial.n}$", stderr, re.M)):
+            return f"Expected 61 migrating generations between split and removal, saw {samples}"
     elif trial.scenario == "short":
         if steps != 156:
             return f"Expected 156 resident generations, saw {steps}"
@@ -318,13 +334,18 @@ def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
     return ""
 
 
+def intermediate_trees(case):
+    return ("middle.trees",) if case.family in ("deme_neutral_chr21", "deme_neutral_split_prefix") else ()
+
+
 def invoke(args, gpu, trial, record, mode, path):
     path.mkdir()
     case = trial.case
     stock = mode == "stock"
     audit = mode == "audit"
     env = ({k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")} if stock
-           else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth, tree_timing=trial.is_nonwf,
+           else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth,
+                                    tree_timing=trial.is_nonwf or case.family == "deme_neutral_deep",
                                     trace_batches=trial.is_nonwf or bool(trial.sex_path) or
                                     trial.scenario in ("runtime", "fluctuating")))
     if not stock and trial.is_nonwf:
@@ -334,14 +355,16 @@ def invoke(args, gpu, trial, record, mode, path):
         # cross-check. Replay every gamete and displacement in stock order.
         env["SLIM_GPU_HOST_SPATIAL_DRAWS"] = "1"
         env["SLIM_GPU_FLUSH_ON_EXIT"] = "1"
-    elif audit and (trial.is_nonwf or trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES):
-        # Compare every ordinary GPU phenotype to SLiM's CPU implementation.
+    elif audit and (trial.is_nonwf or (getattr(args, "legacy_builds", False) and
+                    (trial.scenario in ("two", "mixed") or trial.scenario in MULTI_DEMES))):
+        # Ordinary phenotype verification disables resident reproduction.
+        # Current WF builds use the resident scalar audit above instead.
         env["SLIM_GPU_VERIFY"] = "1"
     cmd = ["taskset", "-c", str(args.cpu), args.stock if stock else gpu, *trial.arguments(record)]
     script = trial.stock_script if stock else case.script
     try:
         run, _ = stock_cache.run(args, cmd, script, env, stock=stock, cwd=path, trees=record,
-                                 timeout=args.timeout, legacy=trial.archive,
+                                 timeout=args.timeout, legacy=trial.archive, extra_trees=intermediate_trees(case),
                                  complete=lambda proc: not issue(proc, trial))
     except subprocess.TimeoutExpired as exc:
         run = subprocess.CompletedProcess(cmd, None, (exc.stdout or b"").decode(errors="replace"),
@@ -385,6 +408,9 @@ def save_failure(path, root, trial, runs, row, detail):
         tree = path / mode / "final.trees"
         if tree.is_file():
             shutil.copyfile(tree, dest / f"{mode}.trees")
+        for name in intermediate_trees(case):
+            if (path / mode / name).is_file():
+                shutil.copyfile(path / mode / name, dest / f"{mode}.{name}")
     print(dest, row["result"], detail[:240], flush=True)
 
 
@@ -417,7 +443,8 @@ def compare(args, gpu, trial, record, directory):
         return
     if record:
         try:
-            expected = tables(directory / "stock/final.trees")
+            expected = {name: tables(directory / "stock" / name)
+                        for name in (*intermediate_trees(case), "final.trees")}
             if case.family == sex_cases.DISTANCE_PROBE:
                 # The full table comparison below requires every one of
                 # the same locations and parent links in the GPU result.
@@ -444,9 +471,14 @@ def compare(args, gpu, trial, record, directory):
                 failed, detail = "stdout", first_difference(ref.stdout, run.stdout)
             elif record:
                 try:
-                    actual = tables(directory / mode / "final.trees")
-                    if not expected.equals(actual, ignore_provenance=True):
-                        failed, detail = "trees", tree_difference(expected, actual)
+                    for name, reference in expected.items():
+                        actual = tables(directory / mode / name)
+                        if not reference.equals(actual, ignore_provenance=True):
+                            failed, detail = "trees", f"{name}: {tree_difference(reference, actual)}"
+                            break
+                        if not same_edge_indexes(reference, actual):
+                            failed, detail = "trees", f"{name}: edge indexes differ"
+                            break
                 except TREE_ERRORS as exc:
                     failed, detail = "invalid_trees", str(exc)
             if not failed:

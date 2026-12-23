@@ -69,6 +69,11 @@ The original unfiltered path supports up to 16. The highest mutation
 index must be below 2²⁰ at entry. A fitness batch stages at most two
 million new mutation indices. Unsupported batches use SLiM's CPU code.
 
+The [multi-deme WF loop](WF_LOOP.md#whole-chromosomes) can import
+the parental runs directly. Its dynamically sized registry and run
+banks have their own limits. In particular the ordinary batch's entry
+limit does not cap the number of live IDs in a resident generation.
+
 The [WF eligibility checks](WF_LOOP.md#what-remains-on-the-host) and
 [spatial eligibility checks](SPATIAL.md#what-can-stay-on-the-device)
 are more restrictive. Use `--trace-batches` and `--tree-timing` before
@@ -77,9 +82,10 @@ comparisons without tracing.
 
 The WF loop supports [separate parent pools](WF_LOOP.md#separate-sexes)
 for both fitness-weighted and neutral autosomal models. [Migration and
-growth](WF_LOOP.md#migration-and-growth) can also stay resident with
-uniform fitness and no forward mutations. The periodic
-nonWF loop supports [sex-specific offspring dispersal](SPATIAL.md#daughters-and-sons).
+growth](WF_LOOP.md#migration-and-growth) can stay resident with selection,
+forward mutation, recombination and tree recording. See the
+[migration and chromosome 21 comparisons](../benchmarks/gpu/results/gpu_migration/README.md).
+The periodic nonWF loop supports [sex-specific offspring dispersal](SPATIAL.md#daughters-and-sons).
 See the [paired checks and timings](../benchmarks/gpu/results/gpu_sexes/README.md).
 
 ## Check a change

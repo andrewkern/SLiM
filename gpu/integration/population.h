@@ -2,6 +2,7 @@
 #include "gpu/integration/state.h"
 #include "gpu/integration/resize.h"
 #include "gpu/common/resident_pool.h"
+#include "gpu/wf/deme_layout.h"
 #include <unordered_map>
 
 namespace slim_gpu {

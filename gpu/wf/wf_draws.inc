@@ -12,6 +12,10 @@ struct Scan {
     const WFPage *pages = nullptr;
     const WFJumps *devicePowers = nullptr;
     WFSingle pageModel{};
+    WFDenseMap map{};
+    const WFDenseDraw *dense=nullptr;
+    ParentSeed pageSeed{};
+    int at=0;
     int8_t ordinal[64][254];
     const WFWord *masks = nullptr;
     ParentSeed expected{};
@@ -62,7 +66,7 @@ struct Scan {
         // Extra draws depend on breakpoint multiplicity and the outcome
         // of stock rejection samplers. Test forward jumps with both words.
         auto seed = before.checkpoint();
-        for (int k=refill ? 5 : 7;k<32;++k) {
+        for (int k=refill ? 5 : 7;k<128;++k) {
             if (seed.low*uint64_t(step[k])==after.low &&
                 before.jump(step[k]).checkpoint().high==after.high) {
                 cursor += k;
@@ -76,6 +80,13 @@ struct Scan {
 static Scan scan;
 static const bool scanEnabled = !std::getenv("SLIM_GPU_HOST_SCAN");
 auto initial = PairEngine(rng).checkpoint();
+static const bool denseEnabled = !std::getenv("SLIM_GPU_NO_DENSE_DRAWS");
+const bool dense=denseEnabled && scanEnabled && structured && !loop.uniform && pool.active() &&
+    model.length[0]>0 && model.length[1]>0 && mutationRate+crossoverRate>=0.35 &&
+    mutationRate<=2. && crossoverRate<=2. && wfN()>=256;
+if (!dense || !loop.consecutive || initial.low!=scan.expected.low || initial.high!=scan.expected.high)
+    scan.dense=nullptr;
+auto **choicesDense=dense ? resolveTypes(scan.dense ? &scan.map.model : nullptr) : nullptr;
 if (!loop.consecutive || scan.tiles!=wfLookahead(wfN()) || initial.low!=scan.expected.low || initial.high!=scan.expected.high) {
     scan.tiles = wfLookahead(wfN());
     scan.masks = nullptr;
@@ -92,58 +103,80 @@ if (scanEnabled && sparse && mutationRate+crossoverRate<=0.03) {
     // is independent, so only the strand bits need to cross to CUDA.
     scan.pages = nullptr;
     scan.masks = nullptr;
-    for (int i=0;i<wfN();i+=32) {
-        WFSpan span{{},0,i,std::min(32,wfN()-i)};
-        for (int k=0;k<span.pairs;++k)
-            span.bits |= uint64_t(gametes(i+k,0))<<(2*k);
-        spans.push_back(span);
-    }
+    layout.intervals(species_,structured,[&](int start,int stop,const EidosRNG_64_bit &) {
+        for (int i=start;i<stop;i+=32) {
+            WFSpan span{{},0,i,std::min(32,stop-i)};
+            for (int k=0;k<span.pairs;++k)
+                span.bits |= uint64_t(gametes(i+k,0))<<(2*k);
+            spans.push_back(span);
+        }
+    });
+} else if (choicesDense) {
+    scan.pages=nullptr;
+    scan.masks=nullptr;
+#include "gpu/wf/wf_dense.inc"
+} else if (mutationRate+crossoverRate>=0.35) {
+    // More than half of offspring have an event on at least one
+    // haplosome. A full lookahead across the variable Poisson and DFE
+    // draws costs more than one exact PCG checkpoint per offspring.
+    scan.pages = nullptr;
+    scan.masks = nullptr;
+    layout.intervals(species_,structured,[&](int begin,int stop,const EidosRNG_64_bit &) {
+        for (int i=begin;i<stop;++i) {
+            PairEngine start(rng);
+            rng = start.jump(m*m);  // CUDA consumes both parent draws.
+            spans.push_back({start.checkpoint(),gametes(i,0),i,1});
+        }
+    });
 } else {
     scan.pages = nullptr;
-    for (int i=0;i<wfN();) {
-        int first = i;
-        WFSpan span{PairEngine(rng).checkpoint(),bits,first,0};
-        // The position of the sentinel gives the count of available strands.
-        int end = std::min(wfN(),i+(63-__builtin_clzll(bits))/2);
-        PairEngine start(rng);
-        if (scanEnabled) {
-            int count = std::min(end-i,scan.skip(span.seed,model));
-            i += count;
-            start = start.jump(scan.step[4*count]);
-            scan.cursor += 4*count;
-        }
-        if (!scanEnabled || audit) {
-            int expected = first;
-            PairEngine checkStart(rng);
-            while (expected<end) {
-                auto a = checkStart.jump(m*m*m);
-                auto b = checkStart.jump(four);
-                if (a.countDraw()>limit || b.countDraw()>limit) break;
-                checkStart = b;
-                ++expected;
+    layout.intervals(species_,structured,[&](int begin,int stop,const EidosRNG_64_bit &before) {
+        if (structured && !(before==rng)) scan.masks = nullptr;
+        for (int i=begin;i<stop;) {
+            int first = i;
+            WFSpan span{PairEngine(rng).checkpoint(),bits,first,0};
+            // The position of the sentinel gives the count of available strands.
+            int end = std::min(stop,i+(63-__builtin_clzll(bits))/2);
+            PairEngine start(rng);
+            if (scanEnabled) {
+                int count = std::min(end-i,scan.skip(span.seed,model));
+                i += count;
+                start = start.jump(scan.step[4*count]);
+                scan.cursor += 4*count;
             }
-            if (scanEnabled && (expected!=i || !(checkStart==start))) std::abort();
-            i = expected;
-            start = checkStart;
-        }
-        int shift = (i-first)*2;
-        bits >>= shift;
-        rng = start;
-        if (i<wfN()) {
-            bool refill = i==end;
-            unsigned single = !refill && scanEnabled ? scan.single() : 0;
-            if (single) {
-#include "gpu/wf/wf_single.inc"
-            } else {
-                rng = start.jump(m*m);
-                uint64_t strands = gametes(i,0);
-                span.bits = (span.bits & ((uint64_t(1)<<shift)-1)) | (strands<<shift);
+            if (!scanEnabled || audit) {
+                int expected = first;
+                PairEngine checkStart(rng);
+                while (expected<end) {
+                    auto a = checkStart.jump(m*m*m);
+                    auto b = checkStart.jump(four);
+                    if (a.countDraw()>limit || b.countDraw()>limit) break;
+                    checkStart = b;
+                    ++expected;
+                }
+                if (scanEnabled && (expected!=i || !(checkStart==start))) std::abort();
+                i = expected;
+                start = checkStart;
             }
-            ++i;
-            if (scanEnabled) scan.account(start,PairEngine(rng).checkpoint(),refill);
+            int shift = (i-first)*2;
+            bits >>= shift;
+            rng = start;
+            if (i<stop) {
+                bool refill = i==end;
+                unsigned single = !refill && scanEnabled ? scan.single() : 0;
+                if (single) {
+    #include "gpu/wf/wf_single.inc"
+                } else {
+                    rng = start.jump(m*m);
+                    uint64_t strands = gametes(i,0);
+                    span.bits = (span.bits & ((uint64_t(1)<<shift)-1)) | (strands<<shift);
+                }
+                ++i;
+                if (scanEnabled) scan.account(start,PairEngine(rng).checkpoint(),refill);
+            }
+            span.pairs = i-first;
+            spans.push_back(span);
         }
-        span.pairs = i-first;
-        spans.push_back(span);
-    }
+    });
 }
 scan.expected = PairEngine(rng).checkpoint();

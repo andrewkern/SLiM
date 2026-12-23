@@ -3,7 +3,9 @@
 auto tryRecords = [&]() -> bool {
     auto &win = treeWindow();
     auto &recorded = wfRecords();
-    if (!generationLoop().active || win.rows.empty() || !remembered_nodes_.empty() ||
+    auto &late=wfLate();
+    if ((!generationLoop().active && !late.active()) || win.rows.empty() ||
+        (!remembered_nodes_.empty() && !late.active()) ||
         running_coalescence_checks_ || chromosomes_.size()!=1 ||
         std::getenv("SLIM_GPU_HOST_RECORDS") || std::getenv("SLIM_GPU_HOST_SCHEDULE") ||
         std::getenv("SLIM_GPU_STOCK_SITES")) return false;
@@ -11,8 +13,8 @@ auto tryRecords = [&]() -> bool {
     auto &tables = treeseq_[0].tables_;
     auto &mutations = tables.mutations;
     auto &sites = tables.sites;
-    if (tables.individuals.num_rows || tables.edges.metadata_length || sites.metadata_length ||
-        sites.ancestral_state_length || mutations.metadata_length || mutations.num_rows>(1u<<24) ||
+    if ((tables.individuals.num_rows && !late.active()) || tables.edges.metadata_length || sites.metadata_length ||
+        sites.ancestral_state_length || mutations.metadata_length || mutations.num_rows>wfTreeLimit ||
         haplosome_metadata_size_!=sizeof(HaplosomeMetadataRec)) return false;
 
     // Monotone birth times let us order tied mutations by input node ID.
@@ -25,8 +27,8 @@ auto tryRecords = [&]() -> bool {
     if (!recorded.active()) {
         auto &node = tables.nodes;
         auto &edge = tables.edges;
-        if (node.num_rows!=(tsk_size_t)win.first || node.num_rows>(1u<<24) ||
-            edge.num_rows>(1u<<24) || !node.num_rows) return false;
+        if (node.num_rows!=(tsk_size_t)win.first || node.num_rows>wfTreeLimit ||
+            edge.num_rows>wfTreeLimit || !node.num_rows) return false;
         seedNodes.resize(node.num_rows);
         seedEdges.resize(edge.num_rows);
         for (int j=0;j<win.first;++j) {
@@ -46,7 +48,7 @@ auto tryRecords = [&]() -> bool {
     static std::vector<WFMutation> mapped;
     static std::vector<int> siteOrder, fresh;
     auto &pool = wfPool();
-    if (mutations.num_rows+pool.pending.size()>(1u<<24)) return false;
+    if (mutations.num_rows+pool.pending.size()>wfTreeLimit) return false;
     int count = int(mutations.num_rows);
     if (win.firstMutation<0 || win.firstMutation>count) return false;
     int nodeLimit = win.base()+wfHaplosomes();
@@ -74,7 +76,7 @@ auto tryRecords = [&]() -> bool {
     // simplification has no sampled descendant at its coordinate.
     for (const auto &row : pool.pending) {
         auto &event = pool.entries[row.id];
-        if (event.state!=WFPool::Live) continue;
+        if (pool.slots[row.id]!=WFPool::Live) continue;
         fresh.push_back(row.node);
         mapped.push_back({row.node,event.position});
     }
@@ -83,11 +85,15 @@ auto tryRecords = [&]() -> bool {
     int retained, newNodes, newEdges;
     int generations = int(win.rows.size());
     const auto *layout = win.layout.initial ? &win.layout : nullptr;
-    compactWindow(generations,true,win.first,fresh.data(),int(fresh.size()),retained,nullptr,layout);
+    if (win.deviceExtras && layout && !count && !std::getenv("SLIM_GPU_NO_REACH"))
+        retained=wfCompactCrossovers(generations,win.first,win.end,*layout,win.deviceExtras);
+    else
+        compactWindow(generations,true,win.first,fresh.data(),int(fresh.size()),retained,nullptr,layout);
     for (int j=win.firstMutation;j<count;++j) mapped[j].node = fresh[j-win.firstMutation];
     WFRecordInput input{win.first,recorded.active() ? recorded.edges : int(seedEdges.size()),win.end,
-        generations,win.rows.data(),win.bases.empty() ? nullptr : win.bases.data(),int(win.extra.size()),win.extra.data(),
-        recorded.active() ? nullptr : seedNodes.data(),seedEdges.data(),layout,win.regions.data(),int(win.regions.size())};
+        generations,win.rows.data(),win.bases.empty() ? nullptr : win.bases.data(),
+        win.deviceExtras ? win.deviceExtras : int(win.extra.size()),win.deviceExtras ? nullptr : win.extra.data(),
+        recorded.active() ? nullptr : seedNodes.data(),seedEdges.data(),layout,win.regions.data(),int(win.regions.size()),recorded.unsorted};
     if (!wfRecordSimplify(input,retained,count,mapped.data(),count ? siteOrder.data() : nullptr,
                           newNodes,newEdges)) {
         if (check) tsk_table_collection_free(&reference);
@@ -99,6 +105,7 @@ auto tryRecords = [&]() -> bool {
         const double *nodeTimes = nullptr;
 #include "gpu/trees/wf_emit_sites.inc"
     }
+    recorded.unsorted = false;
     recorded.nodes = newNodes;
     recorded.edges = newEdges;
     recorded.width = wfHaplosomes();
@@ -112,6 +119,16 @@ auto tryRecords = [&]() -> bool {
     };
     int windowNodes = win.nodeCount();
     win.clear();
+    if (late.active()) {
+        // All remembered individuals were added during this late()
+        // phase and are already part of the sampled final cohort.
+        int first=newNodes-recorded.width;
+        for (auto &id:remembered_nodes_) id=first+(id-late.base);
+        recorded.flush();
+        late.publish(tables.nodes.individual,first);
+        ++recorded.exports;
+        if (!generationLoop().active) inheritance().size=0;
+    }
     if (check) {
         recorded.restore();
         if (!tsk_table_collection_equals(&reference,&tables,0))

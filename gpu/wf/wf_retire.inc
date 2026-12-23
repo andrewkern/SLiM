@@ -7,6 +7,8 @@ auto &chrom = *species_.Chromosomes()[0];
 auto &window = treeWindow();
 WFTotals status;
 group.fates = wfFinish(group.pending,status);
+if (status.invalid==1)
+    EIDOS_TERMINATION << "ERROR (Subpopulation::UpdateFitness): total fitness of all individuals is <= 0.0." << EidosTerminate(nullptr);
 if (status.invalid==2)
     EIDOS_TERMINATION << "ERROR (Subpopulation::UpdateFitness): total fitness of males is <= 0.0." << EidosTerminate(nullptr);
 if (status.invalid==3)
@@ -23,9 +25,20 @@ group.serial += status.serial;
 group.launches += status.launches;
 group.longestGraph = std::max(group.longestGraph,status.longestGraph);
 group.fixed += status.fixed;
-// Substitution handling needs a complete Mutation, including the original
-// origin tick. Restore the group before replaying any step with a fixation.
-if (status.fixed) wfPool().finish();
+// Stock substitution handling needs complete Mutation objects. For an
+// isolated, recorded generation, all other removals are tracked losses
+// and cannot free a mutation slot. Only materialize the fixed alleles.
+bool pooledFix=status.fixed && wfPool().active() && group.pending==1 &&
+               group.queue[0].states && group.structured && !std::getenv("SLIM_GPU_RESTORE_FIXATIONS");
+if (pooledFix) {
+    auto &cache=wfPool();
+    cache.publish();
+    for (int id:cache.unused) mutation_block_->DisposeMutationToBlock(id);
+    cache.unused.clear();
+} else if (status.fixed && wfPool().active()) {
+    wfPool().finish();
+    group.renewPool=true;
+}
 for (int i=0;i<group.pending;++i) {
     const auto &item = group.queue[i];
     if (!item.verify.empty()) {
@@ -39,21 +52,31 @@ for (int i=0;i<group.pending;++i) {
         const auto *stacks = wfStacks(i);
         auto deferSites = [&]() {
             auto &cache = wfPool();
-            if (!cache.active() || !chrom.treeseq_substitutions_map_.empty()) return false;
+            if (!cache.active() || status.fixed) return false;
             auto &rows = cache.pending;
-            auto start = rows.size();
-            int base = window.first+item.generation*wfHaplosomes();
-            int singles = 0;
+            static std::vector<int> previous;
+            int base = window.first+window.start(item.generation);
+            int singles = 0, deep = 0;
             for (size_t k=0;k<added.size();++k) {
-                if (stacks[k].depth>1) {
-                    rows.resize(start);
-                    return false;
+                const auto &stack=stacks[k];
+                int prior=stack.previous;
+                if (stack.depth==1) ++singles;
+                if (stack.depth>1) {
+                    // The source arena is immutable only until this
+                    // cohort retires. Keep the original reverse order.
+                    ++deep;
+                    prior=WFPool::stacked;
+                    previous.resize(stack.depth);
+                    wfReadIDs(stack.offset,stack.depth,previous.data());
+                    cache.inherited.push_back(stack.depth);
+                    for (auto it=previous.rbegin();it!=previous.rend();++it)
+                        cache.inherited.push_back(cache.reserved(*it) ? cache.entries[*it].key :
+                            mutation_block_->mutation_buffer_[*it].mutation_id_);
                 }
-                singles += stacks[k].depth;
-                rows.push_back({added[k].id,base+added[k].child,stacks[k].previous});
+                rows.push_back({added[k].id,base+added[k].child,prior});
             }
             if (std::getenv("SLIM_GPU_TREE_TIMING"))
-                std::cerr << "STATE_ROWS " << added.size() << " " << singles << " 0 0" << std::endl;
+                std::cerr << "STATE_ROWS " << added.size() << " " << singles << " " << deep << " 0" << std::endl;
             return true;
         };
         if (!deferSites()) {
@@ -64,7 +87,21 @@ for (int i=0;i<group.pending;++i) {
     group.removed = wfRemoved(i);
     if (wfPool().active()) {
         resident_pool::registerBirths(added);
-        resident_pool::retire(chrom,mutation_block_,group.removed,item.states);
+        std::vector<int> fixed;
+        resident_pool::retire(chrom,mutation_block_,group.removed,item.states,pooledFix ? &fixed : nullptr);
+        if (pooledFix) {
+            if (int(fixed.size())!=status.fixed)
+                EIDOS_TERMINATION << "GPU WF fixation count mismatch." << EidosTerminate();
+            // With every entry removed, stock swap/pop visits slot zero
+            // followed by the tail in reverse order. Preserve the order
+            // in which the full registry would produce substitutions.
+            std::reverse(fixed.begin()+1,fixed.end());
+            auto &toFix=chrom.MutationRegistryRun();
+            toFix.emplace_back_bulk(fixed.data(),int(fixed.size()));
+            group.removed=nullptr;
+            RemoveAllFixedMutations();
+            if (toFix.size()) EIDOS_TERMINATION << "GPU WF fixation replay failed." << EidosTerminate();
+        }
     } else {
         for (const auto &m : added)
             chrom.MutationRegistryAdd_PARALLEL(mutation_block_->mutation_buffer_+m.id,true);

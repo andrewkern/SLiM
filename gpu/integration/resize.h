@@ -2,9 +2,9 @@
 #include "gpu/integration/state.h"
 
 namespace slim_gpu {
-// Only the neutral demographic loop can reach here. The old cohort is
+// Both resident loops own the current haplosomes. The old cohort is
 // already ordered by sex and both sexes have two non-null autosomes.
-// The recorder owns the ancestry and restore() rebuilds the empty runs.
+// The recorder owns the ancestry and restore() rebuilds the runs.
 // Keep the same SLiM objects and allocation order, touching just the
 // individuals that moved across the sex boundary and the new suffix.
 inline void resizeDeme(std::vector<Individual *> &children, int oldCount, int females, Chromosome *chr) {
@@ -22,9 +22,9 @@ inline void resizeDeme(std::vector<Individual *> &children, int oldCount, int fe
     }
 }
 
-// SLiM may experiment with different mutation-run counts even on a
-// chromosome with mutation rate zero. Its split/join code needs real
-// runs, but neither the parents' pedigree nor the tree tables.
+// SLiM's split/join code needs valid run pointers and updates both
+// haplosome buffers. A resident cohort owns the actual mutation lists
+// on the device, independent of these host partition boundaries.
 inline void shareEmptyMutationRuns(Population &population, Chromosome *chr) {
     auto *empty = population.subpops_.begin()->second->parent_individuals_[0]->haplosomes_[0];
     for (int k = 0; k < chr->mutrun_count_; ++k) {
@@ -39,7 +39,7 @@ inline void shareEmptyMutationRuns(Population &population, Chromosome *chr) {
 }
 
 inline void beforeMutationRunResize(Population &population, Chromosome *chr) {
-    if (generationLoop().demographic)
+    if (generationLoop().canResize())
         shareEmptyMutationRuns(population, chr);
     else
         restoreWF();

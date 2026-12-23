@@ -87,11 +87,42 @@ class Plans(unittest.TestCase):
         self.assertTrue(all("initializeSex();" in t.case.script for t in trials))
         self.assertEqual({t.sex_path for t in trials if not t.is_nonwf},
                          {"weighted", "uniform", "adaptive", "resume", "fallback", "observed",
-                          "demes", "growth", "isolated", "isolated_growth", "deme_resume"})
+                          "demes", "growth", "isolated", "isolated_growth", "deme_resume",
+                          "selected_demes", "selected_split", "selected_growth"})
         self.assertEqual({t.sex_path for t in trials if t.is_nonwf},
                          {"sparse", "dense", "ordered", "fallback"})
         self.assertTrue(all(t.records(None) == (False, True) for t in trials))
         self.assertTrue(all(t.modes("both") == ("fast", "audit") for t in trials))
+        families = {t.case.family: t.case for t in trials}
+        self.assertEqual(runner.intermediate_trees(families["deme_neutral_chr21"]), ("middle.trees",))
+        self.assertEqual(families["deme_neutral_odd_split"].seed, 81424)
+        self.assertIn("46709982", families["deme_selected_chr21"].script)
+        self.assertIn("deme_selected_fixations", families)
+        self.assertIn("deme_selected_long_runs", families)
+        self.assertIn("deme_selected_first_neutral", families)
+        self.assertIn("deme_selected_sparse_steps", families)
+        self.assertIn("46709982", families["deme_neutral_deep"].script)
+        growth = families["deme_selected_queued_growth"]
+        self.assertIn("Interval=256", growth.script)
+        self.assertIn("setSubpopulationSize(community.tick + 101)", growth.script)
+        export = next(t for t in trials if t.case.family == "deme_selected_export")
+        reader = next(t for t in trials if t.case.family == "deme_selected_export_read")
+        self.assertIn("size(sim.mutations)", reader.case.script)
+        steps = export.case.ticks - 1
+        done = steps + 96
+        probe = dict(steps=steps, verified=0)
+        trace = (f"WF_RESTORE {steps + 1} {steps} 105 0\nWF_LOOP {steps} 1\n"
+                 f"WF_SEX {done} 0\nWF_DEMES {done} 0 {done} 40000\n")
+        exported = trace + f"WF_SAMPLE_EXPORT {done + 2}\n"
+        self.assertTrue(runner.coverage(export, "fast", True, probe, exported))
+        traced = exported + "WF_FINAL_WEIGHTS 205\n"
+        self.assertFalse(runner.coverage(export, "fast", True, probe, traced))
+        self.assertTrue(runner.coverage(export, "fast", True, probe, trace))
+        self.assertTrue(runner.coverage(reader, "fast", True, probe, traced))
+        self.assertFalse(runner.coverage(reader, "fast", True, probe, trace))
+        prefix = families["deme_neutral_split_prefix"]
+        self.assertEqual(runner.intermediate_trees(prefix), ("middle.trees",))
+        self.assertIn('treeSeqOutput("middle.trees", simplify=F)', prefix.script)
         t = next(t for t in trials if t.sex_path == "uniform")
         trace = f"WF_RESTORE {t.case.ticks+1} {t.case.ticks} 63 1\nWF_SEX 0 {t.case.ticks+1}\n"
         result = dict(steps=t.case.ticks, verified=t.case.ticks)
@@ -104,6 +135,10 @@ class Plans(unittest.TestCase):
         result["resident_simplified"] = growing.case.ticks // 11
         growth_trace = trace + f"WF_DEMES {done} 65 {done} 60000\n"
         self.assertFalse(runner.coverage(growing, "audit", True, result, growth_trace))
+        extra = dict(result, resident_simplified=result["resident_simplified"] + 1)
+        tail = "WF_LOOP 103 1\nWF_RECORDS 10 3000 4000\n"
+        self.assertFalse(runner.coverage(growing, "audit", True, extra, growth_trace + tail))
+        self.assertTrue(runner.coverage(growing, "audit", True, result, growth_trace + tail))
         self.assertTrue(runner.coverage(growing, "audit", True, result, trace))
         self.assertTrue(runner.coverage(growing, "audit", True, dict(result, resident_simplified=0), growth_trace))
         self.assertTrue(runner.coverage(growing, "audit", True, result, growth_trace.replace(" 65 ", " 0 ")))
@@ -327,12 +362,16 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(self.result(change, True), result)
 
     def test_unexpected_fallback_and_incomplete_audits(self):
-        for history, expected in (("two", 280), ("mixed", 280), ("three", 420), ("four", 560), ("five", 700)):
+        for history, count, resized in (("two", 2, 0), ("mixed", 2, 3), ("three", 3, 0),
+                                        ("four", 4, 2), ("five", 5, 0)):
             trial = randomized(history, 1000, 7301, 0)
-            counts = dict(steps=0, verified=0, ordinary_gpu_fitness=expected)
-            self.assertFalse(runner.coverage(trial, "audit", False, counts, ""))
-            counts["ordinary_gpu_fitness"] -= 1
-            self.assertTrue(runner.coverage(trial, "audit", False, counts, ""))
+            counts = dict(steps=139, verified=139, ordinary_gpu_fitness=count)
+            trace = f"WF_DEMES 140 {resized} 140 280000\n"
+            self.assertFalse(runner.coverage(trial, "audit", False, counts, trace))
+            for bad in ("", trace * 2, trace.replace("140 280000", "139 280000")):
+                self.assertTrue(runner.coverage(trial, "audit", False, counts, bad))
+            for change in (dict(steps=138, verified=138), dict(verified=138), dict(ordinary_gpu_fitness=count+1)):
+                self.assertTrue(runner.coverage(trial, "audit", False, dict(counts, **change), trace))
         for history, expected in (("mixed", 183), ("four", 488)):
             trial = randomized(history, 1000, 7301, 0)
             counts = dict(steps=0, verified=0, ordinary_gpu_fitness=expected)
@@ -341,9 +380,13 @@ class Comparison(unittest.TestCase):
         split = randomized("split", 1000, 7301, 0)
         counts = dict(steps=75, entries=2, verified=75, ordinary_gpu_fitness=127)
         report = "WF_LOOP 22 1\n" * 4 + "WF_LOOP 75 2\n"
+        self.assertFalse(runner.coverage(split, "audit", False, counts, report, legacy=True))
+        self.assertTrue(runner.coverage(split, "audit", False, counts, report))
+        counts = dict(steps=136, entries=5, verified=136, ordinary_gpu_fitness=5)
+        report = "".join(f"WF_LOOP {t} 1\n" for t in (22, 47, 83, 83, 136)) + "WF_DEMES 61 0 61 122000\n"
         self.assertFalse(runner.coverage(split, "audit", False, counts, report))
         self.assertTrue(runner.coverage(split, "audit", False, counts, report.replace("22", "23")))
-        counts["verified"] = 74
+        counts["verified"] = 135
         self.assertTrue(runner.coverage(split, "audit", False, counts, report))
 
     def test_deme_observations(self):

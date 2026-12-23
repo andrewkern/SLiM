@@ -4,24 +4,33 @@
 namespace wf_records {
 
 struct Storage {
-    GPUArray<WFRecordedNode> nodes, output;
-    GPUArray<WFEdge> edges, extra;
-    GPUArray<WFGeneration> rows;
-    GPUArray<WFRegion> regions;
-    GPUArray<int> bases, size, index;
+    // When the seed consists exclusively of founders, every non-founder
+    // inherits from parents over its entire chromosome. Simplifying with
+    // KEEP_INPUT_ROOTS preserves this over all surviving spans. Imported
+    // ancestry may instead have partial roots, so retain the general sweep.
+    bool complete = false;
+    TreeArray<WFRecordedNode> nodes, output;
+    TreeArray<WFEdge> edges, extra, reduced;
+    // The unsimplified table remains authoritative at host boundaries.
+    // Its prefix before a late split has a smaller equivalent edge set
+    // for the next simplify-only traversal.
+    int prefix=0, tail=0, reducedEdges=0;
+    TreeArray<WFGeneration> rows;
+    TreeArray<WFRegion> regions;
+    TreeArray<int> bases, size, index;
     void *scratch = nullptr;
     size_t bytes = 0;
-    ~Storage() { cudaFree(scratch); }
+    ~Storage() { treeRelease(scratch); }
     void reserve(int n,int old) {
         nodes.reserve(n,old);
         output.reserve(n);
         size.reserve(1);
         if (n>index.capacity) {
             index.reserve(n);
-            cudaFree(scratch);
+            treeRelease(scratch);
             scratch = nullptr;
             check(cub::DeviceScan::InclusiveSum(scratch,bytes,index.data,index.data,index.capacity));
-            check(cudaMalloc(&scratch,bytes));
+            check(treeAllocate(&scratch,bytes));
         }
     }
 };
@@ -55,7 +64,7 @@ __global__ void parentRanks(WindowDevice d,EdgeColumns in,int *order,uint64_t *k
     int p = in.parent[i];
     int age = p<first ? generations : generations-1-windowGeneration(layout,generations,d.out[p-first].id,d.width);
     order[i] = i;
-    keys[i] = (uint64_t(age)<<24) | unsigned(p);
+    keys[i] = (uint64_t(age)<<wfTreeBits) | unsigned(p);
 }
 // Output order is immaterial before the full stable parent/time/child/left
 // sort. Distinct edges of a child have nonoverlapping intervals.
@@ -98,7 +107,9 @@ __global__ void intervals(WindowDevice d,int first,const int *bases,const WFEdge
     if (i>=n) return;
     WFEdge e = extras[i];
     int child = d.index[e.child]-1;
+    if (child<0 || (e.child && d.index[e.child-1]==child+1)) return;
     WindowLink link = d.out[child];
+    if (link.cut!=-2) return;
     int parent = resolve(e.parent ? link.other : link.parent,bases,first,d.width);
     put(out,atomicAdd(size,1),e.left,e.right,parent,first+child);
 }
@@ -132,46 +143,66 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
     auto &s = storage();
     auto &sort = edgeWorkspace();
     int n = in.first+retained;
-    int64_t bound = int64_t(in.edges)+2*int64_t(retained)+in.extras;
-    if (n>(1<<24) || bound>(1<<24) || mutations>(1<<24)) return false;
+    bool reduced=in.unsorted && s.reducedEdges && !mutations;
+    int history=reduced ? s.prefix+s.reducedEdges+(in.edges-s.tail) : in.edges;
+    int64_t bound = int64_t(history)+2*int64_t(retained)+in.extras;
+    if (std::getenv("SLIM_GPU_TREE_TIMING"))
+        std::fprintf(stderr,"TREE_ROWS records %d %lld %d\n",n,(long long)bound,mutations);
+    if (!treeSimplifyFits(n,bound,mutations,true)) return false;
     int maxEdges = int(bound);
     s.reserve(n,in.initialNodes ? 0 : in.first);
     if (in.initialNodes) {
+        s.complete = true;
+        if (in.edges) {
+            std::vector<int64_t> coverage(in.first);
+            for (int j=0;j<in.edges;++j) {
+                auto e=in.initialEdges[j];
+                coverage[e.child]+=e.right-e.left;
+            }
+            for (int64_t span:coverage)
+                if (span && span!=in.end) { s.complete=false; break; }
+        }
         s.nodes.upload(in.initialNodes,in.first);
         s.edges.upload(in.initialEdges,in.edges);
-        if (in.bases) s.bases.upload(in.bases,parents/2);
     }
+    if (in.bases) s.bases.upload(in.bases,parents/2);
     if (in.regionCount) s.regions.upload(in.regions,in.regionCount);
     s.rows.upload(in.rows,in.generations);
-    s.extra.upload(in.extra,in.extras);
+    if (in.extra) s.extra.upload(in.extra,in.extras);
     sort.reserve(std::max(n,maxEdges));
-    auto *bases = in.initialNodes && in.bases ? s.bases.data : nullptr;
-    int seedCount = in.initialNodes ? in.edges : 0;
+    auto *bases = in.bases ? s.bases.data : nullptr;
+    int seedCount = (in.initialNodes || in.unsorted) ? history : 0;
     s.size.upload(&seedCount,1);
-    if (seedCount) previousEdges<<<(seedCount+255)/256,256>>>(sort.in,s.edges.data,seedCount,0);
+    if (reduced) {
+        if (s.prefix) previousEdges<<<(s.prefix+255)/256,256>>>(sort.in,s.edges.data,s.prefix,0);
+        previousEdges<<<(s.reducedEdges+255)/256,256>>>(sort.in,s.reduced.data,s.reducedEdges,s.prefix);
+        int tail=in.edges-s.tail;
+        if (tail) previousEdges<<<(tail+255)/256,256>>>(sort.in,s.edges.data+s.tail,tail,s.prefix+s.reducedEdges);
+    } else if (seedCount) previousEdges<<<(seedCount+255)/256,256>>>(sort.in,s.edges.data,seedCount,0);
     append<<<(n+255)/256,256>>>(d,in.first,retained,in.end,s.rows.data,bases,s.nodes.data,
                                 sort.times,sort.in,s.size.data,layout,in.generations,s.regions.data,in.regionCount);
     if (in.extras) {
         auto original = d;
         original.width = parents;
-        intervals<<<(in.extras+255)/256,256>>>(original,in.first,bases,s.extra.data,in.extras,sort.in,s.size.data);
+        const auto *extra = in.extra ? s.extra.data : wf_crossovers::storage().extra.data;
+        intervals<<<(in.extras+255)/256,256>>>(original,in.first,bases,extra,in.extras,sort.in,s.size.data);
     }
     check(cudaGetLastError());
     int count;
     check(cudaMemcpy(&count,s.size.data,sizeof(int),cudaMemcpyDeviceToHost));
-    if (in.initialNodes) {
+    if (in.initialNodes || in.unsorted) {
         sortDeviceEdges(sort,count);
     } else {
-        static_assert(windowGenerations<64,"increase the cohort radix range");
+        static_assert(packedGenerations<512,"increase the cohort radix range");
         parentRanks<<<(count+255)/256,256>>>(d,sort.in,sort.a,sort.keys,count,in.first,in.generations,layout);
         size_t scratch = sort.bytes;
         check(cub::DeviceRadixSort::SortPairs(sort.scratch,scratch,sort.keys,sort.sorted,
-                                              sort.a,sort.b,count,0,30));
+                                              sort.a,sort.b,count,0,wfTreeBits+(in.generations<64 ? 6 : 9)));
         gatherEdges<<<(count+255)/256,256>>>(sort.in,sort.out,sort.b,count);
         if (in.edges) previousEdges<<<(in.edges+255)/256,256>>>(sort.out,s.edges.data,in.edges,count);
         count += in.edges;
     }
-    if (!simplifyWF(n,in.end,nullptr,count,nullptr,newEdges,mutations,sites,order,true,cohort)) return false;
+    if (!simplifyWF(n,in.end,nullptr,count,nullptr,newEdges,mutations,sites,order,true,cohort,nullptr,nullptr,s.complete)) return false;
 
     // Stock SLiM keeps every sample and every simplified edge endpoint,
     // preserving original node order. Only now can old edges be recycled.
@@ -191,11 +222,73 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
     return true;
 }
 
-void wfReadRecords(int nodes,int edges,WFRecordedNode *nodeRows,WFEdge *edgeRows,
-                   int lastOffset,HaploIndex *lastSources) {
+#include "gpu/trees/wf_split.cuh"
+
+namespace wf_records {
+// The output writer requires tskit's integrity checks and, within a
+// parent time tie, increasing parent IDs for stable endpoint sorting.
+// Check these on the device while producing the insertion keys.
+__global__ void indexKeys(int n,int length,int count,const WFRecordedNode *nodes,const WFEdge *edges,
+                          int *order,uint64_t *keys,int *invalid,bool reverse) {
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=count) return;
+    int j=reverse ? count-1-i : i;
+    WFEdge e=edges[j];
+    int p=e.parent;
+    order[i]=j;
+    keys[i]=reverse ? e.right : e.left;
+    if (reverse) return;
+    if (unsigned(p)>=unsigned(n) || unsigned(e.child)>=unsigned(n) ||
+        e.left<0 || e.right>length || e.left>=e.right || !(nodes[p].time>nodes[e.child].time)) {
+        atomicExch(invalid,1);
+        return;
+    }
+    if (!j) return;
+    WFEdge prev=edges[j-1];
+    int q=prev.parent;
+    if (unsigned(q)>=unsigned(n) || nodes[q].time>nodes[p].time ||
+        (nodes[q].time==nodes[p].time && q>p) ||
+        (q==p && (prev.child>e.child || (prev.child==e.child && prev.left>=e.left))))
+        atomicExch(invalid,1);
+}
+}
+
+bool wfIndexRecords(int nodes,int length,int edges,int *insert,int *remove) {
+    auto &s=wf_records::storage();
+    auto &w=edgeWorkspace();
+    w.reserve(edges);
+    int bits=32-__builtin_clz(unsigned(length));
+    check(cudaMemsetAsync(s.size.data,0,sizeof(int)));
+    for (int side=0;side<2;++side) {
+        wf_records::indexKeys<<<(edges+255)/256,256>>>(nodes,length,edges,s.nodes.data,s.edges.data,
+            w.a,w.keys,s.size.data,side);
+        check(cudaGetLastError());
+        size_t bytes=w.bytes;
+        check(cub::DeviceRadixSort::SortPairs(w.scratch,bytes,w.keys,w.sorted,w.a,w.b,edges,0,bits));
+        check(cudaMemcpy(side ? remove : insert,w.b,edges*sizeof(int),cudaMemcpyDeviceToHost));
+    }
+    int invalid;
+    check(cudaMemcpy(&invalid,s.size.data,sizeof(int),cudaMemcpyDeviceToHost));
+    return !invalid;
+}
+
+// Convert edges directly into tskit's final columns. The recorder
+// may hold an unsimplified prefix larger than the current workspace.
+void wfReadEdges(int n,double *left,double *right,int *parent,int *child) {
+    auto &w=edgeWorkspace();
+    if (!w.capacity) w.reserve(std::min(n,1<<20));
+    for (int i=0;i<n;i+=w.capacity) {
+        int size=std::min(w.capacity,n-i);
+        wf_records::previousEdges<<<(size+255)/256,256>>>(w.in,wf_records::storage().edges.data+i,size,0);
+        check(cudaGetLastError());
+        EdgeColumns host{parent+i,child+i,left+i,right+i};
+        host.copy(w.in,size,cudaMemcpyDeviceToHost);
+    }
+}
+
+void wfReadRecords(int nodes,WFRecordedNode *nodeRows,int lastOffset,HaploIndex *lastSources) {
     auto &s = wf_records::storage();
-    check(cudaMemcpy(nodeRows,s.nodes.data,nodes*sizeof(WFRecordedNode),cudaMemcpyDeviceToHost));
-    check(cudaMemcpy(edgeRows,s.edges.data,edges*sizeof(WFEdge),cudaMemcpyDeviceToHost));
+    if (nodes) check(cudaMemcpy(nodeRows,s.nodes.data,nodes*sizeof(WFRecordedNode),cudaMemcpyDeviceToHost));
     auto &window = windowStorage().d;
     if (lastSources) check(cudaMemcpy(lastSources,window.src+lastOffset,
                                       window.width*sizeof(HaploIndex),cudaMemcpyDeviceToHost));

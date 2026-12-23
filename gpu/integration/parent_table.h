@@ -30,3 +30,21 @@ inline bool packParentTable(gsl_ran_discrete_t *lookup_parent_,
 }
 
 } // namespace slim_gpu
+
+// A WF split in late() samples the new individuals with the lookup
+// tables used for reproduction, before the next fitness update. Rebuild
+// those samplers without publishing any fitness on the new individuals.
+void Subpopulation::RestoreWFParentDraws(const double *weights,int n,int females) {
+    auto replace = [](gsl_ran_discrete_t *&table,const double *w,int size) {
+        if (table) gsl_ran_discrete_free(table);
+        table = gsl_ran_discrete_preproc(size,w);
+    };
+    if (females) {
+        replace(lookup_female_parent_,weights,females);
+        replace(lookup_male_parent_,weights+females,n-females);
+    } else {
+        replace(lookup_parent_,weights,n);
+        parentState().table = lookup_parent_;
+        parentState().packed = false;
+    }
+}

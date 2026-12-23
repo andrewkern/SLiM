@@ -62,7 +62,7 @@ by the Python API. All catalog plans support `--list` without installation.
 | `--suite full` | 2,866 + 80 padded | 24 sizes | The WF matrix, including `demes`, three more histories at N = 10,000, 5,000-tick runs and short chromosomes |
 | `--suite nonwf` | 24 | 1,000 | Two nonspatial models and a 2D spatial model, two seeds each, both recording settings and GPU modes |
 | `--suite spatial` | 112 | 127–1,025 | 28 periodic nonWF models, both recording settings, fast and audit |
-| `--suite sex` | 120 | 2–65,537 | 17 separate-sex WF models and 13 periodic nonWF models, both recording settings, fast and audit |
+| `--suite sex` | 292 | 2–65,537 | 60 separate-sex WF models and 13 periodic nonWF models, both recording settings, fast and audit |
 
 The fast set covers strong selection, hotspots, mutation stacking,
 high crossover rates, forced fixation, fitness scaling, changing maps,
@@ -78,10 +78,11 @@ active CUDA paths. `--record on`, `--record off` and `--record both`
 override the plan. For example, `--fast --mode audit --record both`
 runs 24 comparisons. `--record off` and plan inspection work without tskit.
 
-With multiple demes the resident generation loop pauses. Ordinary CUDA fitness
-processes each eligible deme at its own size. The split case checks both
-exit and re-entry. With recording enabled the runner compares the encoded
-tskit tables, including metadata and row order. It ignores provenance and
+The migrating WF models require one initial fitness batch per deme and
+resident reproduction through changes in migration rates and deme sizes.
+The split case checks residency before the split, during 61 generations
+of migration and after removal. With recording enabled the runner compares the encoded
+tskit tables, including metadata, row order and edge indexes. It ignores provenance and
 file UUIDs. The output comparison covers the population dumps, mutation
 registry and counts, cached fitness and future random draws emitted by
 each model. The original benchmark emits counts, fitness and RNG probes.
@@ -115,7 +116,16 @@ each census. A match on the wrong execution path fails the test.
   the 32-generation window boundary. The tests require uninterrupted
   execution through eligible size changes and handoffs at live
   observations, including a logging helper that reads individuals.
-  A migrating model with forward mutations must use ordinary reproduction.
+* Migrating populations with forward mutations cover uniform and weighted
+  sampling, complete source replacement, mixed table sizes, mutation
+  stacks, and growth with an unchanged total population size. The
+  selected split cases check the weights used to choose founders during
+  `late()`. Probes include per-deme fitness and mutation counts, the
+  mutation source population, sex boundaries and migrant flags. Full-length
+  chromosome cases stress dense crossover sampling, long fitness merges
+  and queued ancestry. The suite checks the transition to a filtered
+  list after a neutral birth, interrupted batches, splits, and terminal
+  sample export with and without a live mutation read.
 * Spatial cases cover either sex dispersing farther, equal scales,
   zero displacement, tied mates, different mating and density radii,
   callback order and changing positions on the host. Testing the
@@ -129,14 +139,17 @@ each census. A match on the wrong execution path fails the test.
 
 [check_sex_boundaries.py](check_sex_boundaries.py) checks the error
 stock raises when either sex loses all fitness on the last WF tick or
-inside a batch. It also tests single-sex nonWF populations with zero
-births. Run it with the same two executable paths. CTest includes it
+inside a batch, including a deme that contributes no parents. The last
+tick can include a terminal tree sequence export. It also tests
+single-sex nonWF populations with zero births. Run it with the same two executable paths. CTest includes it
 when both test options are enabled in a release build with resident loops.
 Add `--stress` to audit six neutral generations with singleton parent
 pools and a large case at 1,000,001 diploids. The large case omits the
 full population dump and checks each parent choice and both RNG streams.
 The stress check also tests ordered parent rejections over a 32-generation
-window of migrating demes with 100,000 and 7,013 individuals.
+window of migrating demes with 100,000 and 7,013 individuals. With forward
+mutations it checks uniform and weighted draws as the first deme shrinks
+to 50,003 and the second grows to 100,011.
 
 ## Testing runtime sizes
 
@@ -206,8 +219,8 @@ The `three` scenario reverses migration along a line of three demes.
 `four` halves two deme sizes for 36 ticks and then restores them.
 `five` connects four demes through a hub and sends an extra migration
 pulse from p5 into p2. Each starts with N diploids **per deme**.
-The runner checks the size of each deme at four snapshots and the total
-number of ordinary CUDA fitness batches. The migrant columns sum the
+The runner checks the size of each deme at four snapshots, the initial
+fitness batches and resident migration and resize counts. The migrant columns sum the
 observations at those snapshots. `pulse_migrants_p2` counts all migrants
 in p2 at tick 86, including those from the hub.
 
@@ -370,6 +383,10 @@ add a distinct case or generator version for new behavior.
 
 The optional GPU CTest group checks the GSL parent sampler at four
 population sizes and the spatial output formatter at three precisions.
+The [diploid product check](check_wf_product.cu) compares the tiled
+merge with the scalar device merge bit for bit, including stacked ties,
+empty runs and incomplete warps. It also checks the sampled allele tally
+against known losses, fixations and polymorphisms.
 With both options below it also checks separate-sex boundaries and
 error handling against the serial build.
 Configure on a machine with the CUDA toolkit and run CTest with a GPU.
@@ -378,7 +395,8 @@ The device tests share a CTest resource lock.
 ```sh
 cmake -S . -B build/gpu -DBUILD_SLIM_GPU=ON -DTEST_SLIM_GPU=ON -DTEST_WF_EQUIVALENCE=ON \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=80
-cmake --build build/gpu --target slim slim_gpu slim_gpu_check_alias slim_gpu_check_spatial_format -j 12
+cmake --build build/gpu --target slim slim_gpu slim_gpu_check_alias \
+    slim_gpu_check_spatial_format slim_gpu_check_product -j 12
 ctest --test-dir build/gpu -L gpu --output-on-failure
 ```
 

@@ -48,6 +48,9 @@
 #endif
 #ifdef SLIM_USE_CUDA
 #include "gpu/integration/population.h"
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/integration/split.h"
+#endif
 #endif
 
 
@@ -263,6 +266,10 @@ Subpopulation *Population::AddSubpopulationSplit(slim_objectid_t p_subpop_id, Su
 	if (child_generation_valid_)
 		EIDOS_TERMINATION << "ERROR (Population::AddSubpopulationSplit): (internal error) called with child generation active!." << EidosTerminate();
 	
+#ifdef SLIM_GPU_RESIDENT
+	slim_gpu::CohortSplit cohort(*this, p_source_subpop, p_subpop_id, p_subpop_size);
+#endif
+
 	// make and add the new subpopulation; note that we tell Subpopulation::Subpopulation() not to record tree-seq information
 	Subpopulation *new_subpop = nullptr;
  
@@ -308,6 +315,9 @@ Subpopulation *Population::AddSubpopulationSplit(slim_objectid_t p_subpop_id, Su
 		// their parents, but at least that only happens once per tick in a predictable fashion.
 		species_.AboutToSplitSubpop();
 	}
+#ifdef SLIM_GPU_RESIDENT
+	const bool packed_split = recording_tree_sequence && slim_gpu::beginSplit(p_subpop_size);
+#endif
 	
 	Eidos_RNG_State *rng_state = EIDOS_STATE_RNG(omp_get_thread_num());
 	
@@ -339,6 +349,9 @@ Subpopulation *Population::AddSubpopulationSplit(slim_objectid_t p_subpop_id, Su
 		if (recording_tree_sequence)
 			species_.SetCurrentNewIndividual(subpop.parent_individuals_[parent_index]);
 		
+#ifdef SLIM_GPU_RESIDENT
+		cohort.sample(migrant_index);
+#endif
 		Haplosome **source_individual_haplosomes = p_source_subpop.parent_individuals_[migrant_index]->haplosomes_;
 		Haplosome **dest_individual_haplosomes = subpop.parent_individuals_[parent_index]->haplosomes_;
 		int haplosome_count_per_individual = species_.HaplosomeCountPerIndividual();
@@ -353,6 +366,15 @@ Subpopulation *Population::AddSubpopulationSplit(slim_objectid_t p_subpop_id, Su
 			// TREE SEQUENCE RECORDING
 			if (recording_tree_sequence)
 			{
+#ifdef SLIM_GPU_RESIDENT
+				if (packed_split)
+				{
+					int parent = p_source_subpop.parent_individuals_[migrant_index]->TskitNodeIdBase();
+					int child = subpop.parent_individuals_[parent_index]->TskitNodeIdBase();
+					wfLate().edges.push_back({0, treeWindow().end, parent + haplosome_index, child + haplosome_index});
+					continue;
+				}
+#endif
 				if (source_haplosome->IsNull())
 					species_.RecordNewHaplosome_NULL(dest_haplosome);
 				else
@@ -360,6 +382,10 @@ Subpopulation *Population::AddSubpopulationSplit(slim_objectid_t p_subpop_id, Su
 			}
 		}
 	}
+#ifdef SLIM_GPU_RESIDENT
+	if (packed_split) slim_gpu::endSplit();
+	cohort.finish(subpop);
+#endif
 	
 	// cached mutation counts/frequencies are no longer accurate; mark the cache as invalid
 	InvalidateMutationReferencesCache();
@@ -383,7 +409,7 @@ void Population::SetSize(Subpopulation &p_subpop, slim_popsize_t p_subpop_size)
 	{
 #ifdef SLIM_GPU_RESIDENT
 		// The pending parent and node offsets still include this population.
-		if (generationLoop().demographic) slim_gpu::restoreWF();
+		if (generationLoop().canResize()) slim_gpu::restoreWF();
 #endif
 		slim_objectid_t subpop_id = p_subpop.subpopulation_id_;
 		
@@ -6879,6 +6905,10 @@ void Population::RecalculateFitness(slim_tick_t p_tick, bool p_force_trait_recal
 	if (generationLoop().active)
 	{
 		species_.all_trait_values_NAN_ = false;
+		// A new split starts with a unit override until its first
+		// fitness stage. Its device weights now have the real values.
+		if (generationLoop().appended)
+			subpops_.rbegin()->second->individual_cached_fitness_OVERRIDE_ = false;
 		generationLoop().fitnessReady = true;
 		++generationLoop().tables;
 		return;
@@ -9185,7 +9215,7 @@ void Population::RemoveAllFixedMutations(void)
 #endif
 			MutationIndex mutation_index = registry[registry_index];
 #ifdef SLIM_USE_CUDA
-			slim_refcount_t reference_count = generationLoop().retiring ? generationLoop().reference(mutation_index) : refcount_block_ptr[mutation_index];
+			slim_refcount_t reference_count = generationLoop().retiring ? generationLoop().reference(mutation_index, total_haplosome_count) : refcount_block_ptr[mutation_index];
 #else
 			slim_refcount_t reference_count = *(refcount_block_ptr + mutation_index);
 #endif

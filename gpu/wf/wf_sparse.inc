@@ -30,10 +30,10 @@ auto consumed = [&](PairEngine before) {
     return k;
 };
 MutationType **choices = pool.active() ? resolveTypes(scan.pages ? &scan.pageModel : nullptr) : nullptr;
-int extra = 0, last = -1;
+int extra = 0, last = -1, endDraw = 0;
 auto accept = [&](int raw,unsigned single,int choice) {
     int v = raw-extra;
-    if (v<=last || v>=regular) return;
+    if (v<=last || v>=endDraw) return;
     int j;
     if (loop.uniform) {
         // Each 64-draw period is 63 counts and one strand refill.
@@ -94,28 +94,42 @@ if (!scan.pages || scan.cursor>=width) {
 }
 timeline = {initial,bits,remaining,scan.devicePowers};
 int page = scan.cursor/wfPageSize;
-while (page*wfPageSize-scan.cursor<regular+extra) {
-    if (page==wfPages) {
-        scan.cursor -= width;
-        scan.pages = wfEventPages(wfPages,at(-scan.cursor).checkpoint(),at(width-scan.cursor).checkpoint(),
-                                  model,scan.jumps,scan.devicePowers);
-        page = 0;
+layout.intervals(species_,structured,[&](int begin,int stop,const EidosRNG_64_bit &before) {
+    // A multinomial consumes a variable number of PCG64 draws. Treat
+    // those as a shift just before the first parental draw in the group.
+    // A page straddling this boundary must be reconsidered in its new
+    // phase, ignoring candidate slots in the preceding interval.
+    last = endDraw-1;
+    if (structured && !(before==rng)) {
+        extra += consumed(PairEngine(before));
+        changes.push_back({2*begin-1,-1,0,0,0,extra});
     }
-    auto &chunk = scan.pages[page];
-    int base = page*wfPageSize-scan.cursor;
-    if (chunk.count>WFPage::capacity) {
-        int first = std::max(0,base);
-        auto replay = at(first);
-        for (int q=first;q<base+wfPageSize;++q)
-            if ((replay()>>11)>limit) accept(q,0,0);
-    } else {
-        for (int k=0;k<chunk.count;++k) {
-            auto &event = chunk.events[k];
-            accept(base+event.offset,event.position,event.type);
+    endDraw = (loop.uniform ? 2 : 4)*stop+(2*stop+62-remaining)/63;
+    while (page*wfPageSize-scan.cursor<endDraw+extra) {
+        if (page==wfPages) {
+            scan.cursor -= width;
+            scan.pages = wfEventPages(wfPages,at(-scan.cursor).checkpoint(),at(width-scan.cursor).checkpoint(),
+                                      model,scan.jumps,scan.devicePowers);
+            page = 0;
         }
+        auto &chunk = scan.pages[page];
+        int base = page*wfPageSize-scan.cursor;
+        if (chunk.count>WFPage::capacity) {
+            int first = std::max(0,base);
+            auto replay = at(first);
+            for (int q=first;q<base+wfPageSize;++q)
+                if ((replay()>>11)>limit) accept(q,0,0);
+        } else {
+            for (int k=0;k<chunk.count;++k) {
+                auto &event = chunk.events[k];
+                accept(base+event.offset,event.position,event.type);
+            }
+        }
+        if (base+wfPageSize>endDraw+extra) break;
+        ++page;
     }
-    ++page;
-}
+    if (stop<wfN()) rng = at(endDraw+extra);
+});
 scan.cursor += regular+extra;
 // Leave the exact stock bit-buffer and PCG state available at every
 // script boundary, including when the final refill split a pair.

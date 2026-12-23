@@ -36,14 +36,19 @@ static_assert(sizeof(WFProof)==40, "Unexpected WF audit row padding");
 struct WFTotals {
     int used, longest, serial, invalid, fixed, selectedFixed, launches, longestGraph;
     uint64_t parentDraws;
+    int mixed;
 };
-// Neutral cohorts have no ordinary fitness batch to seed the device.
-struct WFNeutralSeed {
+// A cohort without a preceding CUDA fitness batch imports the live
+// runs directly. A negative selected count denotes -1-owner on import.
+struct WFHostSeed {
     uint64_t seed;
     const WFRun *runs;
     const int *raw;
     const Entry *entries;
     bool empty;
+};
+struct WFDeme {
+    int id, start, n, females;
 };
 // A contiguous group of children sharing a source population. Parent
 // offsets are in diploids, relative to the preceding packed generation.
@@ -51,23 +56,37 @@ struct WFNeutralSeed {
 struct WFParentGroup {
     int end, base[2];
     uint32_t scale[2], limit[2];
+    int source;
+};
+struct WFResize {
+    const WFDeme *rows;
+    int count, children;
+};
+struct WFGroups {
+    const WFParentGroup *rows;
+    int count;
 };
 uint64_t wfDemeParents(uint64_t seed,int count,int lastWidth,const WFParentGroup *groups,int groupCount,
                        const uint64_t *bits,int words,int remaining,const WindowCut *cuts,int cutCount,
                        bool recording,HaploIndex *audit);
 void wfStart(int n, int females, int map, int used, int longest, int entries, const ParentSeed *powers,
-             const int *registry, int registered, const double *initialFitness,const WFNeutralSeed *neutral);
+             const int *registry, int registered, const double *initialFitness,const WFHostSeed *host,
+             const WFDeme *demes=nullptr,int demeCount=0);
 bool wfFits(int editCount, int newCount, int entries);
-void wfEnqueue(int slot, int generation, bool states, bool audit, const WFSpan *spans, int spanCount,
+void wfEnqueue(int slot, int windowOffset, bool states, bool audit, const WFSpan *spans, int spanCount,
                const WFEdit *edits, int editCount, const int *cuts, int cutCount,
-               const WFNew *added, int newCount, int maxNew, int entries, WFTimeline timeline);
+               const WFNew *added, int newCount, int maxNew, int entries, WFTimeline timeline,
+               WFGroups groups={},WFResize resize={});
 const int *wfFinish(int length, WFTotals &status);
 const uint32_t *wfRemoved(int slot);
 bool wfCheckRegistry(const int *registry,int size);
 const WFStack *wfStacks(int slot);
 int wfCompact();
-void wfDownload(WFRun *map, int *raw, double *fitness);
+void wfDownload(WFRun *map, int *raw, double *fitness,int parentCount=0);
 void wfReadIDs(int offset, int count, int *ids);
+void wfBoundaries(int end,int *offsets);
+void wfReadWeights(double *weights,int n,bool prior);
+void wfAppendDeme(const int *sources,const WFDeme *layout,int count);
 const WFProof *wfProof(int slot);
 
 #ifndef __CUDACC__
@@ -96,8 +115,12 @@ struct WFLoop {
         bool states;
         std::vector<WFNew> added;
         std::vector<WFSpan> verify;
+        std::vector<WFParentGroup> groups;
+        std::vector<WFDeme> demes;
     } queue[wfDepth];
     bool active = false, allowed = false, fitnessReady = false, demographic = false;
+    bool structured = false, renewPool = false, appended = false, terminalExport = false;
+    bool canResize() const { return demographic || structured; }
     int demeSteps = 0, resizeSteps = 0, migrantSteps = 0;
     uint64_t demeBirths = 0;
     int females = 0;  // zero for hermaphrodites, otherwise the first male index
@@ -113,12 +136,13 @@ struct WFLoop {
     const int *fates = nullptr;
     const uint32_t *removed = nullptr;
     int retiring = 0, tick = 0;
-    int reference(int id) const {
+    int reference(int id,int haplosomes) const {
         if (!fates) return 0; // Only losses are visited when there are no fixations.
         int last = fates[id];
-        return last<0 ? (-last<=retiring ? wfHaplosomes() : 1) : int(last>=retiring);
+        return last<0 ? (-last<=retiring ? haplosomes : 1) : int(last>=retiring);
     }
-    std::function<void()> retire, restore;
+    std::function<void()> retire;
+    std::function<void(bool)> restore;
     void drain() {
         if (!pending) return;
         retire();
@@ -126,13 +150,17 @@ struct WFLoop {
         if (pending>maxDepth) maxDepth = pending;
         pending = 0;
     }
-    void flush() {
+    void flush(bool exiting=false) {
         if (!active) return;
         drain();
         active = false;
-        restore();
-        demographic = false;
-        retire = restore = nullptr;
+        // After a terminal sample the batch executable still needs the
+        // stock fitness checks. No later event can read the haplosomes.
+        restore(exiting && terminalExport && structured && !uniform && fitnessReady &&
+                !std::getenv("SLIM_GPU_FLUSH_ON_EXIT"));
+        demographic = structured = appended = terminalExport = false;
+        retire = nullptr;
+        restore = nullptr;
         inheritance().invalidate();
         tallyArena().reset();
     }
@@ -144,10 +172,10 @@ struct WFLoop {
                      (unsigned long long)spans,tally,parents,launches,longestGraph);
     }
     void finishWF() {
-        if (!weightedSexSteps && !uniformSexSteps) return;
+        if (!weightedSexSteps && !uniformSexSteps && !demeSteps) return;
         // Selection validates the preceding generation. Without another
         // draw, let SLiM check the final two fitness totals at handoff.
-        if (active && (demographic || (females && !uniform && fitnessReady))) flush();
+        if (active && (demographic || structured || (females && !uniform && fitnessReady))) flush(true);
         else drain();
         // Many generated models have first() only at startup. Report
         // actual completed generations even when output is in late().
@@ -181,6 +209,41 @@ struct WFSingle {
     int types, alias[maxTypes];
     double threshold[maxTypes];
 };
+// Speculative outcomes at each possible draw offset, before the
+// parent/strand schedule and variable-length GSL calls are known.
+struct WFDenseMap {
+    static constexpr int width=1<<19, maxCount=12;
+    WFSingle model;
+    double cdf[2][maxCount];
+    struct Gamma {
+        double d, c, scale, power;
+    } gamma[WFSingle::maxTypes];
+};
+struct WFDenseDraw {
+    int position[2];
+    uint8_t breaks, mutations, type, consumed;
+    uint32_t reserved;  // Keep the whole DMA row initialized.
+    double factor;
+};
+const WFDenseDraw *wfDensePage(ParentSeed first,ParentSeed next,const WFDenseMap &map,const WFJumps &jumps);
+
+// In a dense, single-interval recombination map a gamete consumes
+// either one count draw or a count, a Poisson draw and two variates per
+// crossover. Split at strand refills and every intervening GSL call.
+struct WFCrossoverModel {
+    static constexpr int maxCuts = 16;
+    uint64_t limit, scale;
+    int length;
+    double cdf[maxCuts+1];
+};
+struct WFCrossoverSpan {
+    ParentSeed seed;
+    int first, count;
+};
+const uint16_t *wfCrossoverSteps(int draws,ParentSeed seed,ParentSeed next,const WFCrossoverModel &model,
+                                 const WFJumps &powers);
+int wfCrossoverCuts(const WFCrossoverModel &model,const WFCrossoverSpan *spans,int count,
+                    int children,int &extra,const WindowCut *expected,int checks,bool audit);
 struct WFWord {
     uint32_t events, position[2];
 };

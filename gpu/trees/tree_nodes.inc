@@ -41,3 +41,15 @@ if (request.children) {
     request.edges = &treeseq_[0].tables_.edges;
     return;
 }
+#ifdef SLIM_GPU_RESIDENT
+if (wfLate().splitting) {
+    auto &nodes=wfLate().nodes;
+    auto &win=treeWindow();
+    p_individual->SetTskitNodeIdBase(win.first+win.nodeCount()+int(nodes.size()));
+    int pop=p_individual->subpopulation_->subpopulation_id_;
+    auto id=2*p_individual->PedigreeID();
+    nodes.push_back({time,id,pop,metadata1->is_vacant_[0]});
+    nodes.push_back({time,id+1,pop,metadata2->is_vacant_[0]});
+    return;
+}
+#endif

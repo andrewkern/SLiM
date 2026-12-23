@@ -8,7 +8,7 @@ does not include these headers.
 | SLiM source | Entry point and responsibility |
 | --- | --- |
 | [main.cpp](../../core/main.cpp) | `main` handles the optional [spatial replicate stream](../spatial/spatial_replicates.h). |
-| [community.cpp](../../core/community.cpp) | `_RunOneTickWF` [restores deferred state](state.h) before scripts that can see it. [Size-only events](../wf/size_events.h) can run during demographic batches. `_RunOneTickNonWF` asks a [spatial tick](community.h) to handle stages 1 through 5. |
+| [community.cpp](../../core/community.cpp) | `_RunOneTickWF` [restores deferred state](state.h) before scripts that can see it. [Size and migration events](../wf/deme_events.h) can run during demographic batches. `_RunOneTickNonWF` asks a [spatial tick](community.h) to handle stages 1 through 5. |
 | [population.cpp](../../core/population.cpp) | [Resident WF entry](../wf/resident.inc) handles a complete cohort before the per-sex loop. [Parent draws](../wf/parents.inc), `HaplosomeCrossed` and the [tally hooks](population.h) handle ordinary generation paths. |
 | [individual.cpp](../../core/individual.cpp) | `DemandPhenotype_SUBPOP` dispatches the [diploid merge](../fitness/hook.inc) after SLiM determines which values are stale. |
 | [subpopulation.cpp](../../core/subpopulation.cpp) | `UpdateFitness` and `UpdateWFFitnessBuffers` consume [device fitness](../fitness/direct.inc) and [prepare the parent table](parent_table.h). `ReproduceSubpopulation` can batch [spatial reproduction](../spatial/spatial_reproduce.inc). |
@@ -24,6 +24,13 @@ does not include these headers.
   map. A transition to ordinary reproduction also restores flat run lists.
   [Resize helpers](resize.h) update the changing sex boundary and new
   individuals and supply empty runs when SLiM changes its subdivision.
+  The [deme layout](../wf/deme_layout.h) tracks parental ranges separately
+  from the new generation. A split in `late()` needs the
+  [previous generation's parent tables](parent_table.h). For recognized
+  [splits](split.h) Eidos performs the sampling and CUDA appends the
+  selected runs. A [terminal sample export](../wf/sample_export.h)
+  can publish the last cohort without rebuilding unobserved haplosomes.
+  The final weight checks still run at shutdown.
 * **Spatial nonWF** — [The schedule](../spatial/spatial_schedule.h)
   checks the active callbacks and events. Supported read-only late events
   can [observe the cohort](../spatial/spatial_observe.h) directly. When

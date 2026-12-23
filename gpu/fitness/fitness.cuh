@@ -1,5 +1,17 @@
 // Keep order within each list, including equal-position stacks. Output
 // intervals reuse the full list offsets, so different warps never overlap.
+__device__ int filterRange(const Entry *entries,const int *raw,int *selected,Range r,int lane) {
+    int count = 0;
+    for (int j=0; j<r.length; j+=32) {
+        int id = j+lane < r.length ? raw[r.start+j+lane] : -1;
+        bool keep = id >= 0 && entries[id].id >= 0;
+        unsigned mask = __ballot_sync(0xffffffffu, keep);
+        if (keep) selected[r.start+count+__popc(mask & ((1u << lane)-1))] = id;
+        count += __popc(mask);
+    }
+    return count;
+}
+
 __global__ void selectIDs(Batch data, const int *raw, int *selected, int n, int patchCount) {
     int i = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
     int lane = threadIdx.x % 32;
@@ -9,14 +21,7 @@ __global__ void selectIDs(Batch data, const int *raw, int *selected, int n, int 
     }
     if (i >= n) return;
     Range r = data.ranges[i];
-    int count = 0;
-    for (int j=0; j<r.length; j+=32) {
-        int id = j+lane < r.length ? raw[r.start+j+lane] : -1;
-        bool keep = id >= 0 && data.entries[id].id >= 0;
-        unsigned mask = __ballot_sync(0xffffffffu, keep);
-        if (keep) selected[r.start+count+__popc(mask & ((1u << lane)-1))] = id;
-        count += __popc(mask);
-    }
+    int count=filterRange(data.entries,raw,selected,r,lane);
     if (!lane) {
         data.freshLength[i] = r.length;
         data.ranges[i].length = count;
@@ -62,7 +67,7 @@ __device__ __forceinline__ double diploidProduct(const Entry *entries, const int
     return w;
 }
 
-template<bool filtered, bool mapped=false, bool tokens=false>
+template<bool filtered, bool mapped=false, bool tokens=false, bool indexed=true>
 __global__ void fitness(Batch data, int n, int runs, const int *list, double *out, int map, bool direct=false) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
@@ -72,7 +77,7 @@ __global__ void fitness(Batch data, int n, int runs, const int *list, double *ou
         if (filtered) {
             for (int side=0; side<2; ++side) {
                 int j = 2*i+side;
-                unsigned slot = data.slots[j];
+                unsigned slot = indexed ? data.slots[j] : j;
                 Range range;
                 if (mapped) {
                     range = slot & freshBit ? data.ranges[slot & (freshBit-1)] : data.maps[1-map][slot];
@@ -89,6 +94,43 @@ __global__ void fitness(Batch data, int n, int runs, const int *list, double *ou
         w = diploidProduct(data.entries,list,p,w);
     }
     out[i] = w;
+}
+
+// Allocate a separate, transient snapshot. This must never invalidate
+// an existing inheritance map, even when the batch declines.
+bool snapshotFitness(int n,double *values,int entries,const Entry *table,const Range *ranges,int used,const int *ids) {
+    Batch view{};
+    int *raw, *selected;
+    double *out;
+    auto prepare=[&](void *memory) {
+        GPUBufferLayout layout(memory);
+        layout.take(view.initial,n);
+        layout.take(view.entries,entries);
+        layout.take(view.ranges,2*n);
+        layout.take(view.freshLength,2*n);
+        layout.take(raw,used);
+        layout.take(selected,used);
+        layout.take(out,n);
+        return layout.bytes;
+    };
+    size_t bytes=prepare(nullptr);
+    void *memory=nullptr;
+    cudaError_t status=cudaMalloc(&memory,bytes);
+    if (status==cudaErrorMemoryAllocation) {
+        cudaGetLastError();
+        return false;
+    }
+    check(status);
+    prepare(memory);
+    check(cudaMemcpy(view.initial,values,n*sizeof(double),cudaMemcpyHostToDevice));
+    if (entries) check(cudaMemcpy(view.entries,table,entries*sizeof(Entry),cudaMemcpyHostToDevice));
+    check(cudaMemcpy(view.ranges,ranges,2*n*sizeof(Range),cudaMemcpyHostToDevice));
+    check(cudaMemcpy(raw,ids,used*sizeof(int),cudaMemcpyHostToDevice));
+    selectIDs<<<(2*n+7)/8,256>>>(view,raw,selected,2*n,0);
+    fitness<true,false,false,false><<<(n+127)/128,128>>>(view,n,1,selected,out,-1);
+    check(cudaMemcpy(values,out,n*sizeof(double),cudaMemcpyDeviceToHost));
+    check(cudaFree(memory));
+    return true;
 }
 
 namespace {

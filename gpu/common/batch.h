@@ -29,6 +29,7 @@ struct Batch {
 Batch *getBatch(int n=0, int pairs=0);
 const double *runBatch(int n, int runs, int entries, int ids, int offset, int filteredRuns, int map, bool tokens, int patchCount, bool direct, bool async=false);
 const double *finishFitness();
+bool snapshotFitness(int n,double *values,int entries,const Entry *table,const Range *ranges,int used,const int *ids);
 void verifyMap(int n, int map, const Range *ranges);
 
 struct WeightedRun { int start, length, copies; };
@@ -122,8 +123,8 @@ struct FlatGeneration {
 };
 inline FlatGeneration &flatGeneration() { static FlatGeneration view; return view; }
 struct Inheritance {
-    // Owned by one eligible WF deme until its deferred state is flushed.
-    // NonWF fitness batches and independent demes never set this width.
+    // Width of the entire eligible WF cohort in haplosomes. Ordinary
+    // per-deme fitness batches and nonWF never set this width.
     int size = 0;
     std::vector<HaploIndex> sources, changed;
     int recorded = 0, patches = 0, tick = -1, longest = 0;
@@ -271,15 +272,23 @@ inline bool flatEnabled() {
     return enabled;
 }
 #endif
+// Six bits distinguish birth cohorts in the radix key for a WF window.
+// Large tables also need a device memory check before allocating scratch.
+constexpr int wfTreeBits = 26;
+constexpr int wfTreeLimit = 1 << wfTreeBits;
+bool treeSortFits(uint64_t nodes,uint64_t edges);
+void indexSortedEdges(int n, const double *left, const double *right, int *insert, int *remove);
+bool treeSimplifyFits(uint64_t nodes,uint64_t edges,uint64_t mutations,bool records=false);
 void sortTreeEdges(int n, int nodes, int *parent, int *child, double *left, double *right, const double *time, bool resident = false);
 
 // One autosome, integer coordinates. CUDA computes the marginal ancestry
 // labels, coalescences and mutation-node assignments in input node IDs.
 struct WFEdge { int left, right, parent, child; };
 struct WFMutation { int node, position; };
+void wfReadExtraEdges(WFEdge *out,int n);
 bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edges,
                 int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident, int cohort=0,
-                const uint8_t *deviceFlags=nullptr, const WFEdge *deviceEdges=nullptr);
+                const uint8_t *deviceFlags=nullptr, const WFEdge *deviceEdges=nullptr, bool complete=false);
 
 #ifndef __CUDACC__
 #include <chrono>
@@ -306,13 +315,18 @@ struct TreeClock {
 // A deferred WF generation has one source per haplosome. Negative cuts
 // denote full inheritance (-1) or explicit multi-event edges (-2).
 constexpr int windowGenerations = 32;
+// Variable-width cohorts need storage only for the links actually
+// submitted. Keep a full adaptive simplification interval resident
+// where possible, with a separate bound on the packed link count.
+constexpr int packedGenerations = 256;
+constexpr int packedLinkLimit = 24 << 20;
 struct WindowLink { int id, parent, other, cut; };
 struct WindowCut { int child, position; };
 // Dynamic windows pack cohorts back to back. starts[g] is the first
 // haplosome of generation g, with a sentinel after the last generation.
 // A zero initial width selects the existing fixed-width representation.
 struct WFLayout {
-    int initial, starts[windowGenerations+1];
+    int initial, starts[packedGenerations+1];
 };
 struct WFRegion { int first, population; };
 void storeWindow(int width, int generation, const WindowCut *cuts, int count);
@@ -321,6 +335,7 @@ const WindowLink *compactWindow(int generations, bool simplify, int first,
 
 #ifndef __CUDACC__
 #include <functional>
+#include <algorithm>
 #endif
 #include "gpu/trees/wf_records.h"
 #ifndef __CUDACC__
@@ -335,6 +350,13 @@ struct TreeWindow {
     // Extra intervals use a relative strand in parent and a virtual
     // node offset in child. They are ordered by child, then coordinate.
     std::vector<WFEdge> extra;
+    int deviceExtras = 0;
+    void fetchExtras() {
+        if (!deviceExtras) return;
+        extra.resize(deviceExtras);
+        wfReadExtraEdges(extra.data(),deviceExtras);
+        deviceExtras = 0;
+    }
     // A resident simplification leaves the last cohort in order. Empty
     // bases mean that its nodes are the block just before the window.
     std::vector<int> bases;
@@ -345,7 +367,18 @@ struct TreeWindow {
     int start(int generation) const {
         return layout.initial ? layout.starts[generation] : generation*wfHaplosomes();
     }
+    double timeForNode(int id) const {
+        int offset=id-first;
+        if (!layout.initial) return rows.at(offset/wfHaplosomes()).time;
+        auto *starts=layout.starts;
+        int generation=int(std::upper_bound(starts,starts+rows.size()+1,offset)-starts)-1;
+        return rows.at(generation).time;
+    }
     int nodeCount() const { return start(int(rows.size())); }
+    bool full(int width) const {
+        if (!layout.initial) return rows.size()>=windowGenerations;
+        return rows.size()>=packedGenerations || nodeCount()>packedLinkLimit-width;
+    }
     int base() const { return first + nodeCount()-wfHaplosomes(); }
     int initialWidth() const { return layout.initial ? layout.initial : wfHaplosomes(); }
     int parent(int i) const {
@@ -365,6 +398,7 @@ struct TreeWindow {
         regions.clear();
         layout.initial = 0;
         extra.clear();
+        deviceExtras = 0;
         edgeCount = 0;
         current = nullptr;
         write = nullptr;

@@ -35,6 +35,12 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
         }
         const int runs = active[0]->haplosomes_[0]->mutrun_count_;
         const bool filter = filterEnabled();
+        auto *block = species->SpeciesMutationBlock();
+        if (filter && !directBatch && !flatGeneration().runs && loopRequested() &&
+            (runs>1 || block->last_used_index_>=Batch::maxIDs) &&
+            species->community_.CycleStage()==SLiMCycleStage::kWFStage6CalculateFitness) {
+#include "gpu/fitness/snapshot.inc"
+        }
         if (filter && runs != 1) return false;
         if (runs < 1 || runs > Batch::maxRuns) return false;
         static constexpr unsigned slots = 1u << 15;
@@ -73,7 +79,6 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
         }
 #endif
         Batch *batch = getBatch(activeCount, filter ? 0 : activeCount*runs);
-        auto *block = species->SpeciesMutationBlock();
         auto count = species->IndependentDominanceCacheCount();
         // The registry is complete at the WF fitness stage in this benchmark.
         // Refresh it once per generation, including changed effects and reused IDs.

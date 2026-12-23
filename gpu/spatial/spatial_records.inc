@@ -227,7 +227,7 @@ bool simplify(Species &sp) {
     // stack-only interval without remembered individuals or fixations.
     for (const auto &row : cache.pending) {
         auto &event = cache.entries[row.id];
-        if (event.state==WFPool::Live) mapped.push_back({row.node,event.position});
+        if (cache.slots[row.id]==WFPool::Live) mapped.push_back({row.node,event.position});
     }
     count = int(mapped.size());
     siteOrder.resize(count);

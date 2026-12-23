@@ -9,9 +9,18 @@ while (true) {
     if (index>=size) break;
     int id = live[index];
     live[index] = live[--size];
+    if (fixed && generationLoop().fates[id]<0) {
+        auto &slot=cache.entries[id];
+        if (cache.reserved(id)) {
+            materialize(slot,mutation_block_,chrom,id,slot.origin);
+            cache.slots[id]=WFPool::Empty;
+        }
+        fixed->push_back(id);
+        continue;
+    }
     if (states) chrom.muts_tracked_by_treeseq_.push_back(id);
-    if (cache.entries[id].type) {
-        if (states) cache.entries[id].state = WFPool::Tracked;
+    if (cache.reserved(id)) {
+        if (states) cache.slots[id] = WFPool::Tracked;
         else cache.recycle(id);
     } else {
         auto *mutation = mutation_block_->mutation_buffer_+id;

@@ -1,0 +1,51 @@
+// Diploid autosomes with separate sexes. Observe both random streams,
+// the female/male boundary, fitness and all inherited haplosomes.
+initialize() {
+    if (!exists("N")) defineConstant("N", 1000);
+    if (!exists("RECORD")) defineConstant("RECORD", F);
+    if (!exists("FINAL_TICK")) defineConstant("FINAL_TICK", 104);
+    if (!exists("NEUTRAL")) defineConstant("NEUTRAL", F);
+    if (!exists("MALE_FRACTION")) defineConstant("MALE_FRACTION", 0.5);
+    if (!exists("MU")) defineConstant("MU", 1e-8);
+    if (!exists("RR")) defineConstant("RR", 1e-8);
+    if (!exists("LEVEL")) defineConstant("LEVEL", 0);
+    initializeSLiMModelType("WF");
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    initializeSex();
+    if (RECORD) initializeTreeSeq(simplificationInterval=32);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    if (NEUTRAL)
+        initializeMutationType("m2", 0.5, "f", 0.0);
+    else
+        initializeMutationType("m2", 0.35, "g", -0.02, 0.25);
+    initializeGenomicElementType("g1", c(m1, m2), c(0.7, 0.3));
+    initializeGenomicElement(g1, 0, 99999);
+    initializeMutationRate(MU);
+    initializeRecombinationRate(RR);
+}
+
+
+1 early() {
+    sim.addSubpop("p7", asInteger(N*0.4), sexRatio=0.36);
+    sim.addSubpop("p2", asInteger(N*0.35), sexRatio=0.58);
+    sim.addSubpop("p5", asInteger(N*0.25), sexRatio=0.48);
+    p7.setMigrationRates(c(p2,p5),c(0.05,0.02));
+    p2.setMigrationRates(p7,0.11);
+    p5.setMigrationRates(c(p2,p7),c(0.02,0.04));
+}
+FINAL_TICK first() {
+    for(p in sim.subpopulations) {
+        catn(c(p.id,p.individualCount,p.firstMaleIndex,sum(p.individuals.migrant)));
+        catn(format("%.17g",sum(p.cachedFitness(NULL))));
+        catn(sim.mutationCounts(p));
+    }
+    catn(sim.mutations.id);
+    catn(sim.mutations.subpopID);
+    catn(sim.substitutions.id);
+    catn(sim.substitutions.fixationTick);
+    catn(format("%.17g",runif(64)));
+    catn(rdunif(64,max=1000003));
+    if(RECORD) sim.treeSeqOutput("final.trees");
+    catn("COMPLETE");
+    sim.simulationFinished();
+}

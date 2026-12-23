@@ -14,7 +14,7 @@ struct PossibleRejection {
 // single-generation rejection buffer. Select every candidate in parallel
 // and preserve draw order. The serial pass then visits only candidates.
 void demeCandidates(UniformDraws draws,const uint64_t *jump,int count,uint32_t limit) {
-    static GPUArray<unsigned char> scratch;
+    static TreeArray<unsigned char> scratch;
     uniformCandidates<false><<<(count+255)/256,256>>>(draws,jump,count);
     auto indices = thrust::make_counting_iterator(0);
     PossibleRejection predicate{draws.raw,limit};
@@ -40,11 +40,13 @@ uint64_t wfDemeParents(uint64_t seed,int count,int lastWidth,const WFParentGroup
                        const uint64_t *bits,int words,int remaining,const WindowCut *cuts,int cutCount,
                        bool recording,HaploIndex *audit) {
     using namespace wf_loop;
-    static UniformStorage rng;
-    static GPUArray<WFParentGroup> sources;
-    static GPUArray<uint64_t> strands;
-    static GPUArray<WindowCut> patch;
-    static GPUArray<WFTotals> totals;
+    // The demographic path uses stream 0 throughout. Grow these
+    // buffers from the same stream-ordered pool as its tree window.
+    static UniformStorage<TreeMemory> rng;
+    static TreeArray<WFParentGroup> sources;
+    static TreeArray<uint64_t> strands;
+    static TreeArray<WindowCut> patch;
+    static TreeArray<WFTotals> totals;
     rng.reset(count/2,seed);
     uint32_t limit = UINT32_MAX;
     for (int i=0;i<groupCount;++i)

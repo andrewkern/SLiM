@@ -3154,6 +3154,9 @@ void Species::_CleanAllReferencesToSpecies(EidosInterpreter *p_interpreter)
 
 slim_tick_t Species::InitializePopulationFromFile(const std::string &p_file_string, EidosInterpreter *p_interpreter, SUBPOP_REMAP_HASH &p_subpop_remap)
 {
+#ifdef SLIM_GPU_RESIDENT
+	slim_gpu::materializeHistory();
+#endif
 	SLiMFileFormat file_format = FormatOfPopulationFile(p_file_string);
 	
 	if (file_format == SLiMFileFormat::kFileNotFound)
@@ -5898,7 +5901,7 @@ void Species::WF_GenerateOffspring(void)
 #if defined(SLIM_GPU_RESIDENT) && !DEBUG && !defined(SLIM_GPU_TIMING)
 	if (no_active_callbacks && loopRequested() && SexEnabled() && slim_gpu::demes().advance(*this))
 		return;
-	if (generationLoop().demographic) slim_gpu::restoreWF();
+	if (generationLoop().demographic || wfRecords().unsorted) slim_gpu::restoreWF();
 #endif
 	if (no_active_callbacks)
 	{
@@ -8896,6 +8899,9 @@ void Species::AllocateTreeSequenceTables(void)
 
 void Species::SetCurrentNewIndividual(__attribute__((unused))Individual *p_individual)
 {
+#ifdef SLIM_GPU_RESIDENT
+	if (!wfLate().splitting && !treeRequest().children) slim_gpu::materializeHistory();
+#endif
 #if DEBUG
 	if (!recording_tree_)
 		EIDOS_TERMINATION << "ERROR (Species::SetCurrentNewIndividual): (internal error) tree sequence recording method called with recording off." << EidosTerminate();
@@ -9181,6 +9187,9 @@ void Species::RecordNewHaplosome_NULL(Haplosome *p_new_haplosome)
 
 void Species::RecordNewDerivedState(const Haplosome *p_haplosome, slim_position_t p_position, const std::vector<Mutation *> &p_derived_mutations)
 {
+#ifdef SLIM_GPU_RESIDENT
+	slim_gpu::materializeHistory();
+#endif
 #if DEBUG
 	if (!recording_mutations_)
 		EIDOS_TERMINATION << "ERROR (Species::RecordNewDerivedState): (internal error) tree sequence mutation recording method called with recording off." << EidosTerminate();
@@ -9305,6 +9314,10 @@ void Species::CheckAutoSimplification(void)
 			// for the decision below, it seems to me that that overcounting is unimportant, and simpler to code.
 			uint64_t old_table_size = 0;
 #ifdef SLIM_USE_CUDA
+#ifdef SLIM_GPU_RESIDENT
+			// A dense demographic batch counts its unique cuts on the GPU.
+			if (generationLoop().demographic) slim_gpu::demes().submit();
+#endif
 			old_table_size += slim_gpu::pendingRows();
 #endif
 			uint64_t new_table_size = 0;
@@ -9623,6 +9636,9 @@ void Species::DerivedStatesToMetadata(tsk_table_collection_t *p_tables)
 
 void Species::AddIndividualsToTable(Individual * const *p_individual, size_t p_num_individuals, tsk_table_collection_t *p_tables, INDIVIDUALS_HASH *p_individuals_hash, tsk_flags_t p_flags)
 {
+#ifdef SLIM_GPU_RESIDENT
+	if (wfRecords().unsorted && !wfLate().active()) slim_gpu::materializeHistory();
+#endif
 	// We use currently use this function in two ways, depending on p_flags:
 	//  1. (SLIM_TSK_INDIVIDUAL_REMEMBERED) for individuals to be permanently
 	//      remembered, or
@@ -9693,9 +9709,16 @@ void Species::AddIndividualsToTable(Individual * const *p_individual, size_t p_n
 			// Update node table to have the individual's tskit id in its individual column
 			tsk_id_t tsk_node_id_base = ind->TskitNodeIdBase();
 			
-			assert(tsk_node_id_base + 1 < (tsk_id_t) p_tables->nodes.num_rows);		// base and base+1 must both be in range
-			p_tables->nodes.individual[tsk_node_id_base] = tsk_individual;
-			p_tables->nodes.individual[tsk_node_id_base + 1] = tsk_individual;
+#ifdef SLIM_GPU_RESIDENT
+			if (wfLate().active())
+				wfLate().link(tsk_node_id_base, tsk_individual);
+			else
+#endif
+			{
+				assert(tsk_node_id_base + 1 < (tsk_id_t) p_tables->nodes.num_rows);
+				p_tables->nodes.individual[tsk_node_id_base] = tsk_individual;
+				p_tables->nodes.individual[tsk_node_id_base + 1] = tsk_individual;
+			}
 
 			// Update remembered nodes; there are just two entries, base and base+1, for all haplosomes
 			if (p_flags & SLIM_TSK_INDIVIDUAL_REMEMBERED)
@@ -11428,6 +11451,8 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 {
 #ifdef SLIM_GPU_RESIDENT
 	TreeClock outputClock("tree_output");
+	const auto last_gpu_export = wfRecords().exports;
+	if (!p_simplify) slim_gpu::materializeHistory();
 #endif
 	int ret = 0;
 	bool is_multichrom = (chromosomes_.size() > 1);
@@ -11495,7 +11520,12 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 		// to keep low.  Anyhow, maybe this is unimportant since it is only overhead at save time, and is
 		// probably not a hotspot.
 		tsk_table_collection_t output_tables;
+#ifdef SLIM_GPU_RESIDENT
+		slim_gpu::WFOutputEdges gpu_edges;
+		ret = gpu_edges.copy(chromosome_tables, output_tables, p_simplify && (model_type_ == SLiMModelType::kModelTypeWF));
+#else
 		ret = tsk_table_collection_copy(&chromosome_tables, &output_tables, 0);
+#endif
 		if (ret < 0) handle_error("tsk_table_collection_copy", ret);
 		
 		// We can unshare the shared tables in the original table collection immediately, zeroing them out.
@@ -11521,9 +11551,14 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 #ifdef SLIM_GPU_RESIDENT
 		const bool deviceOutput = p_simplify && spatial::exportTree(*this, output_tables);
 		if (!deviceOutput)
-#endif
+			ret = slim_gpu::buildTreeIndex(output_tables, wfRecords().exports != last_gpu_export);
+#else
 		ret = tsk_table_collection_build_index(&output_tables, 0);
+#endif
 		if (ret < 0) handle_error("tsk_table_collection_build_index", ret);
+#ifdef SLIM_GPU_RESIDENT
+		if (output_tables.mutations.num_rows)
+#endif
 		ret = tsk_table_collection_compute_mutation_parents(&output_tables, TSK_NO_CHECK_INTEGRITY);
 		if (ret < 0) handle_error("tsk_table_collection_compute_mutation_parents", ret);
 		
@@ -11598,6 +11633,11 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 		WriteProvenanceTable(&output_tables, /* p_use_newlines */ true, p_include_model, chromosome->Index());
 		
 		// Add top-level metadata and metadata schema
+#ifdef SLIM_GPU_RESIDENT
+		// A resident sample export needs the surviving mutation objects
+		// here, after simplification has discarded unobserved states.
+		if (generationLoop().active) wfPool().finish();
+#endif
 		WriteTreeSequenceMetadata(&output_tables, p_metadata_dict, chromosome->Index());
 		
 		// Set the simulation time unit, in case that is useful to someone.  This is set up in initializeTreeSeq().
@@ -11638,6 +11678,9 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 		}
 		
 		// Done with our tables copy
+#ifdef SLIM_GPU_RESIDENT
+		gpu_edges.detach(output_tables);
+#endif
 		ret = tsk_table_collection_free(&output_tables);
 		if (ret < 0) handle_error("tsk_table_collection_free", ret);
 	}

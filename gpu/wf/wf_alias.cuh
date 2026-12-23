@@ -87,9 +87,27 @@ struct Tables {
     }
 };
 
+// A single source passes its parameters by value. For multiple
+// sources, blockIdx.y selects the table and each row of the grid
+// independently performs the same ordered reductions and stack operations.
+struct Setup {
+    Table *table;
+    Work *work;
+    int start;
+    Dimensions pop;
+};
+__device__ inline const Setup &source(const Setup &direct) { return direct; }
+__device__ inline const Setup &source(const Setup *rows) { return rows[blockIdx.y]; }
+
 // GSL sums the raw fitness in index order. A parallel estimate is used
 // ONLY to guess a floating-point exponent for each tile, never as a sum.
-__global__ void estimate(const double *weights, Work *w,int N) {
+template<class Input>
+__global__ void estimate(const double *weights, Input batch) {
+    const auto &row = source(batch);
+    if (int(blockIdx.x)>=row.pop.blocks) return;
+    Work *w = row.work;
+    int N = row.pop.n;
+    weights += row.start;
     using Reduce = cub::BlockReduce<double,tile>;
     __shared__ typename Reduce::TempStorage storage;
     int i = blockIdx.x*tile+threadIdx.x;
@@ -98,8 +116,11 @@ __global__ void estimate(const double *weights, Work *w,int N) {
 }
 __device__ int exponent(double x) { return __double2hiint(x)>>20; }
 // Continue in strips if there are more tiles than lanes in a block.
-template<int group>
-__global__ void predict(Work *w,int blocks) {
+template<int group,class Input>
+__global__ void predict(Input batch) {
+    const auto &row = source(batch);
+    Work *w = row.work;
+    int blocks = row.pop.blocks;
     using Scan = cub::BlockScan<double,group>;
     __shared__ typename Scan::TempStorage storage;
     double carry = 0.;
@@ -121,7 +142,13 @@ __global__ void predict(Work *w,int blocks) {
 // While the running sum stays in one binade, each addition rounds its
 // addend to a fixed grid. At a tie the displacement from an odd starting
 // significand is the other neighbor. Compose these functions in order.
-__global__ void increments(const double *weights, Work *w,int N) {
+template<class Input>
+__global__ void increments(const double *weights, Input batch) {
+    const auto &row = source(batch);
+    if (int(blockIdx.x)>=row.pop.blocks) return;
+    Work *w = row.work;
+    int N = row.pop.n;
+    weights += row.start;
     int i = blockIdx.x*tile+threadIdx.x;
     int e = w->exponent[blockIdx.x];
     double scale = e>52 && e<2047 ? __hiloint2double((2098-e)<<20,0) : 0.;
@@ -216,8 +243,12 @@ __device__ void totalStrip(const double *weights, Work *w, int base, int blocks,
     w->total = sum;
 }
 
-template<int group>
-__global__ void __launch_bounds__(group) orderedTotal(const double *weights, Work *w,Dimensions pop) {
+template<int group,class Input>
+__global__ void __launch_bounds__(group) orderedTotal(const double *weights, Input batch) {
+    const auto &row = source(batch);
+    Work *w = row.work;
+    const auto &pop = row.pop;
+    weights += row.start;
     for (int base=0;base<pop.blocks;base+=group) {
         totalStrip<group>(weights+base*tile,w,base,min(group,pop.blocks-base),pop.n-base*tile);
         __syncthreads();
@@ -228,7 +259,13 @@ __global__ void __launch_bounds__(group) orderedTotal(const double *weights, Wor
 // below is in stack-pop order. All donor values and all deficits must be
 // multiples of ulp(mean), with donor values below twice its binade base.
 // Then every residual and subsequent subtraction is exactly representable.
-__global__ void classify(const double *weights, Work *w,Dimensions pop) {
+template<class Input>
+__global__ void classify(const double *weights, Input batch) {
+    const auto &row = source(batch);
+    if (int(blockIdx.x)>=row.pop.blocks) return;
+    Work *w = row.work;
+    const auto &pop = row.pop;
+    weights += row.start;
     int k = blockIdx.x*tile+threadIdx.x;
     int i = pop.n-1-k;
     double p = i>=0 ? __ddiv_rn(weights[i],w->total) : pop.mean;
@@ -247,8 +284,11 @@ __global__ void classify(const double *weights, Work *w,Dimensions pop) {
     }
     if (threadIdx.x==tile-1) w->offsets[blockIdx.x] = sum;
 }
-template<int group>
-__global__ void offsets(Work *w,int blocks) {
+template<int group,class Input>
+__global__ void offsets(Input batch) {
+    const auto &row = source(batch);
+    Work *w = row.work;
+    int blocks = row.pop.blocks;
     using Scan = cub::BlockScan<Prefix,group>;
     __shared__ typename Scan::TempStorage storage;
     Prefix carry{};
@@ -263,7 +303,11 @@ __global__ void offsets(Work *w,int blocks) {
     }
     if (!threadIdx.x) w->lowCount = carry.lows;
 }
-__global__ void scatter(Work *w,Dimensions pop) {
+template<class Input>
+__global__ void scatter(Input batch) {
+    const auto &row = source(batch);
+    Work *w = row.work;
+    const auto &pop = row.pop;
     int k = blockIdx.x*tile+threadIdx.x;
     if (k>=pop.n) return;
     int i = pop.n-1-k;
@@ -299,7 +343,12 @@ __device__ void setColumn(Table *t, int N, int i, int alias, double prob) {
 // A small column takes its alias from the first donor after the previous
 // demand. An insufficient donor becomes the new small on top of the
 // stack. Its deficit is the unmatched part of that same demand.
-__global__ void pairs(const Work *w,Table *t,Dimensions pop) {
+template<class Input>
+__global__ void pairs(Input batch) {
+    const auto &row = source(batch);
+    Work *w = row.work;
+    Table *t = row.table;
+    const auto &pop = row.pop;
     int k = blockIdx.x*tile+threadIdx.x;
     if (k>=pop.n || w->serial) return;
     int ns = w->lowCount, nb = pop.n-ns;
@@ -332,71 +381,113 @@ __global__ void pairs(const Work *w,Table *t,Dimensions pop) {
 // Unusually dispersed weights and scan overflow need GSL's serial
 // subtractions. Stage both stacks and write the completed columns in
 // parallel. Only the sequence of decisions runs on a single thread.
-__global__ void serialPairs(Work *w,Table *t,Dimensions pop) {
+template<class Input>
+__global__ void serialPairs(Input batch) {
+    const auto &row = source(batch);
+    Work *w = row.work;
+    Table *t = row.table;
+    const auto &pop = row.pop;
     if (!w->serial && w->fractional>=0) repair(w,t,pop);
     if (!w->serial) return;
-    struct Item { int index; double p; };
-    struct Action { int index, alias; double p; };
-    __shared__ Item small[tile], big[tile];
-    __shared__ Action result[tile];
-    __shared__ int nextSmall, nextBig, produced;
+    // Stage two contiguous pieces of the GSL stacks. A donor whose
+    // remainder is small replaces the current small slot. If either
+    // tile runs out, at most one such residual crosses to the next tile.
+    constexpr int chunk = 512, right = chunk+1;
+    __shared__ int index[2*right], alias[2*right];
+    __shared__ double p[2*right];
+    __shared__ int usedSmall, usedBig;
     int lane = threadIdx.x, ns = w->lowCount, nb = pop.n-ns;
     int i = 0, j = 0;
-    Item s{-1,0.}, b{-1,0.};
-    for (int done=0;done<pop.n;) {
-        if (i+lane<ns) {
-            int index = w->small[i+lane].index;
-            small[lane] = {index,w->probability[index]};
+    int carry = -1, id = -1;
+    double value = 0.;
+    while (i<ns && j<nb) {
+        int lows = min(chunk,ns-i), highs = min(chunk,nb-j);
+        for (int k=lane;k<lows;k+=tile) {
+            int col = w->small[i+k].index;
+            index[k] = col;
+            p[k] = w->probability[col];
+            alias[k] = -1;
         }
-        if (j+lane<nb) {
-            int index = w->big[j+lane].index;
-            big[lane] = {index,w->probability[index]};
+        for (int k=lane;k<highs;k+=tile) {
+            int col = w->big[j+k].index;
+            index[right+k] = col;
+            p[right+k] = w->probability[col];
+            alias[right+k] = -1;
         }
         __syncthreads();
         if (!lane) {
-            int a = 0, d = 0, count = 0;
-            // An exact balance emits two columns. Reserve the last slot.
-            while (count<tile-1 && done+count<pop.n) {
-                if (s.index<0 && i+a<ns) s = small[a++];
-                if (b.index<0 && j+d<nb) b = big[d++];
-                if (s.index<0) {
-                    result[count++] = {b.index,b.index,1.};
-                    b.index = -1;
-                } else if (b.index<0) {
-                    result[count++] = {s.index,s.index,1.};
-                    s.index = -1;
-                } else {
-                    result[count++] = {s.index,b.index,__dmul_rn(pop.n,s.p)};
-                    b.p -= pop.mean-s.p;
-                    s.index = -1;
-                    if (!(b.p>pop.mean)) {
-                        if (b.p<pop.mean) s = b;
-                        else result[count++] = {b.index,b.index,1.};
-                        b.index = -1;
-                    }
-                }
+            // Pad the speculative reads at either end of the tile.
+            p[lows] = p[right+highs] = 0.;
+            if (carry>=0) {
+                index[carry] = id;
+                p[carry] = value;
+                carry = -1;
             }
-            nextSmall = i+a;
-            nextBig = j+d;
-            produced = count;
+            int a = 0, b = right, x = 0;
+            double px = p[0], py = p[right];
+#pragma unroll 4
+            while (a<lows && b<right+highs) {
+                double leftNext = p[a+1], rightNext = p[b+1];
+                double q = __dsub_rn(py,__dsub_rn(pop.mean,px));
+                alias[x] = b;
+                p[x] = px;
+                bool low = q<pop.mean, high = q>pop.mean;
+                if (!low && !high) alias[b] = b;
+                a += !low;
+                x = low ? b : a;
+                b += !high;
+                px = low ? q : leftNext;
+                py = high ? q : rightNext;
+            }
+            if (a<lows) {
+                if (j+highs==nb) {
+                    // This last small may itself be a former donor.
+                    alias[x] = x;
+                    ++a;
+                } else {
+                    carry = 0;
+                    id = index[x];
+                    value = px;
+                }
+            } else if (b<right+highs) {
+                carry = right;
+                id = index[b];
+                value = py;
+            }
+            usedSmall = a;
+            usedBig = b-right;
         }
         __syncthreads();
-        i = nextSmall;
-        j = nextBig;
-        done += produced;
-        if (lane<produced) {
-            Action x = result[lane];
-            setColumn(t,pop.n,x.index,x.alias,x.p);
+        for (int k=lane;k<lows+highs;k+=tile) {
+            int slot = k<lows ? k : right+k-lows;
+            int dest = alias[slot];
+            if (dest>=0)
+                setColumn(t,pop.n,index[slot],index[dest],dest==slot ? 1. : __dmul_rn(pop.n,p[slot]));
         }
-        // The next iteration overwrites only the input stacks before
-        // its first barrier. All result readers finish by that barrier.
+        i += usedSmall;
+        j += usedBig;
+        __syncthreads();
+    }
+    // GSL leaves columns on an exhausted stack's opposite side certain.
+    for (int k=i+lane;k<ns;k+=tile) {
+        int col = w->small[k].index;
+        setColumn(t,pop.n,col,col,1.);
+    }
+    for (int k=j+lane;k<nb;k+=tile) {
+        int col = w->big[k].index;
+        setColumn(t,pop.n,col,col,1.);
     }
 }
 
 // Both stacks fit in one block. Fill from opposite ends in pop order.
 // Only the ordered sum and the dependent decisions need a single lane.
-template<int width>
-__global__ void __launch_bounds__(width) smallTable(const double *weights, Work *w, Table *t,Dimensions pop) {
+template<int width,class Input>
+__global__ void __launch_bounds__(width) smallTable(const double *weights, Input batch) {
+    const auto &row = source(batch);
+    Work *w = row.work;
+    Table *t = row.table;
+    const auto &pop = row.pop;
+    weights += row.start;
     using Scan = cub::BlockScan<int,width>;
     __shared__ typename Scan::TempStorage storage;
     __shared__ double stack[width];
@@ -453,30 +544,36 @@ __global__ void __launch_bounds__(width) smallTable(const double *weights, Work 
         setColumn(t,pop.n,i,index[alias[slot]],alias[slot]==slot ? 1. : __dmul_rn(pop.n,mass[slot]));
 }
 
-template<int group>
-inline void prepareTiles(const double *weights,Work *w,Table *t,Dimensions pop,cudaStream_t stream) {
-    estimate<<<pop.blocks,tile,0,stream>>>(weights,w,pop.n);
-    predict<group><<<1,group,0,stream>>>(w,pop.blocks);
-    increments<<<pop.blocks,tile,0,stream>>>(weights,w,pop.n);
-    orderedTotal<group><<<1,group,0,stream>>>(weights,w,pop);
-    classify<<<pop.blocks,tile,0,stream>>>(weights,w,pop);
-    offsets<group><<<1,group,0,stream>>>(w,pop.blocks);
-    scatter<<<pop.blocks,tile,0,stream>>>(w,pop);
-    serialPairs<<<1,tile,0,stream>>>(w,t,pop);
-    pairs<<<pop.blocks,tile,0,stream>>>(w,t,pop);
+template<int group,class Input>
+inline void prepareTiles(const double *weights,Input input,dim3 tiles,dim3 rows,cudaStream_t stream) {
+    estimate<<<tiles,tile,0,stream>>>(weights,input);
+    predict<group><<<rows,group,0,stream>>>(input);
+    increments<<<tiles,tile,0,stream>>>(weights,input);
+    orderedTotal<group><<<rows,group,0,stream>>>(weights,input);
+    classify<<<tiles,tile,0,stream>>>(weights,input);
+    offsets<group><<<rows,group,0,stream>>>(input);
+    scatter<<<tiles,tile,0,stream>>>(input);
+    serialPairs<<<rows,tile,0,stream>>>(input);
+    pairs<<<tiles,tile,0,stream>>>(input);
 }
 
 // Specialize just the CUDA block width, never the population size.
-inline void prepare(const double *weights,Work *w,Table *t,int n,cudaStream_t stream=nullptr) {
-    Dimensions pop(n);
-    if (n<=128) smallTable<128><<<1,128,0,stream>>>(weights,w,t,pop);
-    else if (n<=256) smallTable<256><<<1,256,0,stream>>>(weights,w,t,pop);
-    else if (n<=512) smallTable<512><<<1,512,0,stream>>>(weights,w,t,pop);
-    else if (n<=1024) smallTable<1024><<<1,1024,0,stream>>>(weights,w,t,pop);
-    else if (pop.blocks<=128) prepareTiles<128>(weights,w,t,pop,stream);
-    else if (pop.blocks<=256) prepareTiles<256>(weights,w,t,pop,stream);
-    else if (pop.blocks<=512) prepareTiles<512>(weights,w,t,pop,stream);
-    else prepareTiles<1024>(weights,w,t,pop,stream);
+template<class Input>
+inline void prepareRows(const double *weights,Input input,int largest,int count,cudaStream_t stream) {
+    int blocks = (largest+tile-1)/tile;
+    dim3 rows(1,count), tiles(blocks,count);
+    if (largest<=128) smallTable<128><<<rows,128,0,stream>>>(weights,input);
+    else if (largest<=256) smallTable<256><<<rows,256,0,stream>>>(weights,input);
+    else if (largest<=512) smallTable<512><<<rows,512,0,stream>>>(weights,input);
+    else if (largest<=1024) smallTable<1024><<<rows,1024,0,stream>>>(weights,input);
+    else if (blocks<=128) prepareTiles<128>(weights,input,tiles,rows,stream);
+    else if (blocks<=256) prepareTiles<256>(weights,input,tiles,rows,stream);
+    else if (blocks<=512) prepareTiles<512>(weights,input,tiles,rows,stream);
+    else prepareTiles<1024>(weights,input,tiles,rows,stream);
     check(cudaGetLastError());
+}
+
+inline void prepare(const double *weights,Work *w,Table *t,int n,cudaStream_t stream=nullptr) {
+    prepareRows(weights,Setup{t,w,0,Dimensions(n)},n,1,stream);
 }
 }

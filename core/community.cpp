@@ -2726,7 +2726,7 @@ bool Community::_RunOneTickWF(void)
 #ifdef SLIM_USE_CUDA
 		if (!first_blocks.empty()
 #ifdef SLIM_GPU_RESIDENT
-			&& !(generationLoop().demographic && slim_gpu::deferredWFEvents(*this, first_blocks))
+			&& !(generationLoop().canResize() && slim_gpu::deferredWFEvents(*this, first_blocks))
 #endif
 			)
 		{
@@ -2770,7 +2770,7 @@ bool Community::_RunOneTickWF(void)
 		std::vector<SLiMEidosBlock*> early_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventEarly, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
 #ifdef SLIM_GPU_RESIDENT
-		if (!early_blocks.empty() && !(generationLoop().demographic && slim_gpu::deferredWFEvents(*this, early_blocks)))
+		if (!early_blocks.empty() && !(generationLoop().canResize() && slim_gpu::deferredWFEvents(*this, early_blocks)))
 			slim_gpu::restoreWF();
 #elif defined(SLIM_USE_CUDA)
 		if (!early_blocks.empty()) slim_gpu::restoreWF();
@@ -2954,12 +2954,16 @@ bool Community::_RunOneTickWF(void)
 		std::vector<SLiMEidosBlock*> late_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventLate, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
 #ifdef SLIM_GPU_RESIDENT
-		if (!late_blocks.empty() && !slim_gpu::deferredWFEvents(*this, late_blocks)) slim_gpu::restoreWF();
+		if (!late_blocks.empty() && !slim_gpu::deferredWFEvents(*this, late_blocks) &&
+			!slim_gpu::stageSampleExport(*this, late_blocks)) slim_gpu::restoreForLate();
 #elif defined(SLIM_USE_CUDA)
 		if (!late_blocks.empty()) slim_gpu::restoreWF();
 #endif
 		for (SLiMEidosBlock *script_block : late_blocks)
 			ExecuteEidosEvent(script_block);
+#ifdef SLIM_GPU_RESIDENT
+		slim_gpu::publishLateTrees();
+#endif
 		
 		// the stage is done, so deregister script blocks as requested
 		DeregisterScheduledScriptBlocks();

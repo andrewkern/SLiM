@@ -59,9 +59,13 @@ __global__ void uniformCandidates(UniformDraws u,const uint64_t *jump,int count)
         if (slot<UniformState::capacity) u.state->rare[slot] = j;
     }
 }
-template<bool segmented>
+template<bool segmented,bool grouped=false>
 __global__ void uniformResolve(UniformDraws u,const uint64_t *jump,int count,WFTotals *totals,
-                               const WFParentGroup *groups,int groupCount) {
+                               const WFParentGroup *groups,int groupCount,const WFGroups *assignment=nullptr) {
+    if (grouped) {
+        groups = assignment->rows;
+        groupCount = assignment->count;
+    }
     auto &s = *u.state;
     int candidates = s.candidates;
     s.candidates = 0;
@@ -80,7 +84,7 @@ __global__ void uniformResolve(UniformDraws u,const uint64_t *jump,int count,WFT
     for (int i=0;i<(scan ? count : candidates);++i) {
         int j = segmented ? u.rejected[i] : (scan ? i : s.rare[i]);
         int slot = j-skipped;
-        auto limit = segmented ? sourceAt(groups,groupCount,slot).limit[slot&1] : u.limit[slot&1];
+        auto limit = (segmented || grouped) ? sourceAt(groups,groupCount,slot).limit[slot&1] : u.limit[slot&1];
         if (u.raw[j]>=limit) u.rejected[skipped++] = slot;
     }
     s.skipped = skipped;
@@ -93,30 +97,35 @@ __global__ void uniformResolve(UniformDraws u,const uint64_t *jump,int count,WFT
         seed *= multiplier32;
         ++draws;
         int slot = count-skipped+i;
-        auto limit = segmented ? sourceAt(groups,groupCount,slot).limit[slot&1] : u.limit[slot&1];
+        auto limit = (segmented || grouped) ? sourceAt(groups,groupCount,slot).limit[slot&1] : u.limit[slot&1];
         if (value<limit) u.raw[count+i++] = value;
     }
     s.seed = seed;
     totals->parentDraws += draws;
 }
 
-struct UniformStorage {
-    GPUArray<UniformState> state;
-    GPUArray<uint32_t> raw;
-    GPUArray<int> rejected;
-    GPUArray<uint64_t> jump;
-    GPUArray<HaploIndex> sources;
+template<class Allocator=DeviceMemory> struct UniformStorage {
+    GPUArray<UniformState,Allocator> state;
+    GPUArray<uint32_t,Allocator> raw;
+    GPUArray<int,Allocator> rejected;
+    GPUArray<uint64_t,Allocator> jump;
+    GPUArray<HaploIndex,Allocator> sources;
     UniformDraws view{};
     void reset(int n,uint64_t seed) {
         UniformState initial{seed,0,0,{}};
         state.upload(&initial,1);
+        reserve(n);
+    }
+    void reserve(int n) {
         raw.reserve(4*n);
         rejected.reserve(2*n);
         if (jump.capacity<=2*n) {
             jump.reserve(2*n+1);
             uniformPowers<<<(jump.capacity+threads-1)/threads,threads>>>(jump.data,jump.capacity-1);
         }
-        view = {state.data,raw.data,rejected.data,{},{}};
+        view.state=state.data;
+        view.raw=raw.data;
+        view.rejected=rejected.data;
     }
     void start(int n,int females,uint64_t seed) {
         reset(n,seed);
@@ -127,8 +136,10 @@ struct UniformStorage {
             view.limit[h] = view.scale[h]*size;
         }
     }
-    void prepare(int n,WFTotals *totals,cudaStream_t stream) {
+    void prepare(int n,WFTotals *totals,cudaStream_t stream,const WFGroups *assignment=nullptr) {
         uniformCandidates<true><<<(2*n+threads-1)/threads,threads,0,stream>>>(view,jump.data,2*n);
-        uniformResolve<false><<<1,1,0,stream>>>(view,jump.data,2*n,totals,nullptr,0);
+        if (assignment)
+            uniformResolve<false,true><<<1,1,0,stream>>>(view,jump.data,2*n,totals,nullptr,0,assignment);
+        else uniformResolve<false><<<1,1,0,stream>>>(view,jump.data,2*n,totals,nullptr,0);
     }
 };

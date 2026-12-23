@@ -7,9 +7,11 @@
 namespace slim_gpu {
 namespace deme_draws {
 #include "gpu/common/pair_engine.inc"
+#include "gpu/wf/crossover_stream.h"
 
 struct Stream {
     WFJumps jumps;
+    CrossoverStream dense;
     WFSingle model{};
     const WFPage *pages = nullptr;
     int pageCount = 0, cursor = 0, candidate = 0, index = 0;
@@ -35,6 +37,9 @@ struct Stream {
 
     void begin(Chromosome &chr,int n) {
         pages = nullptr;
+        dense.active = false;
+        dense.steps = nullptr;
+        cursor = 0;
         // Size the lookahead for several generations. Its contents are
         // indexed by raw draws and do not depend on the cohort size.
         pageCount = 4*wfLookahead(n);
@@ -55,18 +60,24 @@ struct Stream {
             model.zero[0] = zero;
             model.one[0] = zero+zero*rate;
         }
+        if (n>=256 && rate>0.03 && rate<=2.0 && chr.last_position_>0 &&
+            chr.recombination_end_positions_H_.size()==1 &&
+            chr.recombination_end_positions_H_[0]==chr.last_position_ &&
+            !std::getenv("SLIM_GPU_HOST_SCAN") && !std::getenv("SLIM_GPU_HOST_POSITIONS"))
+            dense.begin(wfLookahead(n),int(chr.last_position_),model.limit,rate,zero);
     }
 
     // GSL rejection paths can consume an arbitrary number of draws.
     // Walking the copy is cheap for a few calls per deme. A long draw
     // abandons the lookahead rather than depending on a rejection bound.
     void account(PairEngine before,const EidosRNG_64_bit &after) {
-        if (!pages) return;
+        if (!pages && !dense.steps) return;
         for (int k=0;k<64;++k) {
             if (before==after) { cursor += k; return; }
             before();
         }
         pages = nullptr;
+        dense.steps = nullptr;
     }
 
     // Number of count draws we can skip. A full page or a dense map
@@ -122,12 +133,38 @@ struct Stream {
             words.clear();
             words.push_back(bits);
             cuts.clear();
+            dense.spans.clear();
         }
         auto initial=rng;
         uint64_t initialBits=bits;
+        if (dense.active) {
+            size_t prior=dense.spans.size(), savedWords=words.size();
+            if (!dense.advance(first,stop,cursor,jumps,words)) {
+                // A rare out-of-range successor: reconstruct earlier
+                // intervals from their exact seeds before returning to
+                // SLiM for this interval and the rest of the epoch.
+                if (!audit && recording) for (size_t k=0;k<prior;++k) {
+                    auto &span=dense.spans[k];
+                    rng=PairEngine(span.seed);
+                    for (int j=span.first;j<span.first+span.count;++j) {
+                        int mutations,breaks;
+                        chr.DrawMutationAndBreakpointCounts(IndividualSex::kHermaphrodite,&mutations,&breaks);
+                        if (!breaks) continue;
+                        positions.clear();
+                        chr._DrawCrossoverBreakpoints(IndividualSex::kHermaphrodite,breaks,positions);
+                        saveCuts(j,true);
+                    }
+                }
+                dense.active=false;
+                dense.steps=nullptr;
+                words.resize(savedWords);
+                bits=initialBits;
+                rng=initial;
+            }
+        }
         auto cutStart=cuts.size();
         auto extraStart=treeWindow().extra.size();
-        for (int j=first;j<stop;) {
+        if (!dense.active) for (int j=first;j<stop;) {
             if (bits==1) {
                 bits=rng() | (1ull<<63);
                 words.push_back(bits);
@@ -180,6 +217,7 @@ struct Stream {
             positions.clear();
             chr._DrawCrossoverBreakpoints(IndividualSex::kHermaphrodite,breaks,positions);
             if (!recording || positions.empty()) continue;
+            if (dense.active) saveCuts(j,true);
             require(cutStart<cuts.size() && cuts[cutStart].child==j);
             require(cuts[cutStart++].position==(positions.size()==1 ? int(positions[0]) : -2));
             if (positions.size()>1) for (auto pos:positions) {

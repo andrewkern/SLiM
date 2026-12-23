@@ -1,11 +1,12 @@
 // This path handles the precise flags used by SLiM's single-chromosome
 // simplifier. Leave all columns untouched until the device result fits.
 auto tryWF = [&]() -> bool {
-    constexpr unsigned rowLimit = 1u << 24;
+    if (std::getenv("SLIM_GPU_TREE_TIMING"))
+        std::fprintf(stderr,"TREE_ROWS tables %llu %llu %llu\n",(unsigned long long)nodes.num_rows,
+                     (unsigned long long)edges.num_rows,(unsigned long long)mutations.num_rows);
     if (!std::getenv("SLIM_GPU_SIMPLIFY") || !gpuAncestry ||
         chromosomes_.size() != 1 || edges.metadata_length || edges.num_rows < 1 ||
-        nodes.num_rows > rowLimit || edges.num_rows > rowLimit ||
-        mutations.num_rows > rowLimit || tables.sequence_length > INT32_MAX ||
+        !treeSimplifyFits(nodes.num_rows,edges.num_rows,mutations.num_rows) || tables.sequence_length > INT32_MAX ||
         tables.sequence_length != int(tables.sequence_length)) return false;
     const tsk_flags_t required = TSK_SIMPLIFY_FILTER_SITES | TSK_SIMPLIFY_KEEP_INPUT_ROOTS |
         TSK_SIMPLIFY_NO_FILTER_NODES | TSK_SIMPLIFY_NO_UPDATE_SAMPLE_FLAGS;

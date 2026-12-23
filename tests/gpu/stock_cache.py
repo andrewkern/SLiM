@@ -30,11 +30,13 @@ def archive_key(key):
 
 
 def run(args, cmd, script, env, *, stock, cwd=None, trees=False, snapshot=None, rep=None,
-        timeout=None, legacy=None, complete=None):
+        timeout=None, legacy=None, complete=None, extra_trees=()):
     cache = getattr(args, "stock_cache", None)
     directory = args.save_stock or args.reuse_stock or cache
     if stock and directory:
         key = dict(binary=digest(cmd[3]), arguments=cmd[4:], script=script, rep=rep, trees=trees)
+        if trees and extra_trees:
+            key["extra_trees"] = list(extra_trees)
         if snapshot:
             key["snapshot"] = digest(snapshot)
             key["arguments"] = [f"FILE='{snapshot.name}'" if a.startswith("FILE=") else a
@@ -61,6 +63,10 @@ def run(args, cmd, script, env, *, stock, cwd=None, trees=False, snapshot=None, 
                 if digest(source) != data.get("tree_sha256"):
                     raise ValueError(f"Damaged tree archive in {case}")
                 shutil.copyfile(source, tree)
+                for name in extra_trees:
+                    if digest(case / name) != data.get("extra_sha256", {}).get(name):
+                        raise ValueError(f"Damaged tree archive {name} in {case}")
+                    shutil.copyfile(case / name, Path(cwd) / name)
             print("Reusing stock", case, flush=True)
             return subprocess.CompletedProcess(cmd, 0, data["stdout"], data["stderr"]), data["wall_s"]
         if case.exists():
@@ -79,6 +85,10 @@ def run(args, cmd, script, env, *, stock, cwd=None, trees=False, snapshot=None, 
             if trees:
                 shutil.copyfile(tree, Path(tmp) / "final.trees")
                 data["tree_sha256"] = digest(tree)
+                for name in extra_trees:
+                    source = Path(cwd) / name
+                    shutil.copyfile(source, Path(tmp) / name)
+                    data.setdefault("extra_sha256", {})[name] = digest(source)
             (Path(tmp) / "result.json").write_text(json.dumps(data, indent=2))
             Path(tmp).rename(case)
     return result, wall

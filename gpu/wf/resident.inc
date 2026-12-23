@@ -1,10 +1,10 @@
-// Inside the simple WF reproduction branch. With no migrants, clones
-// or selfing, stock visits the daughters then the sons, in child-slot
-// order, with no extra draw at the boundary. Submit both as one cohort.
-auto canDeferGametes = [&](Subpopulation &source,Chromosome &chromosome) {
+// The simple WF branch visits daughters, then sons, in child order.
+// With multiple demes, the first destination submits the entire cohort.
+// The remaining calls still run SLiM's normal per-deme validation.
+auto canDeferGametes = [&](Subpopulation &source,Chromosome &chromosome,bool migration=false) {
     if (chromosome.last_position_>=INT32_MAX || source.selfing_fraction_ ||
         source.female_clone_fraction_ || source.male_clone_fraction_ ||
-        !source.migrant_fractions_.empty() || source.CouldContainNullHaplosomes()) return false;
+        (!migration && !source.migrant_fractions_.empty()) || source.CouldContainNullHaplosomes()) return false;
     for (auto *block : community_.AllScriptBlocks())
         if (block->type_ > SLiMEidosBlockType::SLiMEidosInitializeCallback &&
             block->type_ != SLiMEidosBlockType::SLiMEidosUserDefinedFunction)
@@ -20,11 +20,19 @@ auto canDeferGametes = [&](Subpopulation &source,Chromosome &chromosome) {
 auto tryResidentWF = [&]() {
     auto &plan = inheritance();
     auto &view = flatGeneration();
+    auto &state = generationLoop();
+    // A split or join of SLiM's mutation runs leaves the chromosome
+    // ordered. Import those ranges as one device list per haplosome.
+    const bool structured = state.structured || subpops_.size()>1 ||
+        (sex_enabled && species_.Chromosomes().size()==1 && species_.Chromosomes()[0]->mutrun_count_>1);
+    if (structured && &p_subpop!=subpops_.begin()->second)
+        return state.structured && plan.tick==community_.Tick();
     if (!loopRequested() || !generationLoop().allowed || !flatEnabled() || !editsEnabled() ||
         !std::getenv("SLIM_GPU_RESIDENT_EDITS") || std::getenv("SLIM_GPU_VERIFY") ||
-        subpops_.size()!=1 || community_.AllSpecies().size()!=1 || migrant_source_count ||
+        community_.AllSpecies().size()!=1 ||
+        (structured && (std::getenv("SLIM_GPU_NO_DEMES") || !removed_subpops_.empty())) ||
         (!sex_enabled && prevent_incidental_selfing) ||
-        p_subpop.parent_subpop_size_!=total_children || view.runs || view.pending ||
+        (!structured && p_subpop.parent_subpop_size_!=total_children) || view.runs || view.pending ||
         species_.IsNucleotideBased() || species_.PedigreesEnabledByUser() ||
         p_subpop.subpop_fitness_scaling_!=1. || Individual::s_any_individual_fitness_scaling_set_ ||
         species_.Traits().size()!=1 || !species_.HasImplicitTrait()) return false;
@@ -34,12 +42,12 @@ auto tryResidentWF = [&]() {
     if (!recordTrees &&
         MungeIndividualCrossed_TEMPLATED != &Subpopulation::MungeIndividualCrossed_1CH_A<1,false,false,false>)
         return false;
-    const int females = sex_enabled ? p_subpop.parent_first_male_index_ : 0;
-    if (sex_enabled && (females!=total_female_children || !females || females>=total_children)) return false;
+    int females = sex_enabled ? p_subpop.parent_first_male_index_ : 0;
+    if (!structured && sex_enabled && (females!=total_female_children || !females || females>=total_children)) return false;
     auto &chr = *species_.Chromosomes()[0];
-    if (chr.mutrun_count_!=1 || !chr.UsingSingleRecombinationMap() || !chr.UsingSingleMutationMap() ||
+    if ((!structured && chr.mutrun_count_!=1) || !chr.UsingSingleRecombinationMap() || !chr.UsingSingleMutationMap() ||
         chr.using_DSB_model_ || chr.all_recombination_rates_05_ ||
-        !canDeferGametes(p_subpop,chr)) return false;
+        !canDeferGametes(p_subpop,chr,structured)) return false;
     auto *trait = species_.Traits()[0];
     if (trait->SubstitutionAccumulationEnabled() || trait->Type()!=TraitType::kMultiplicative ||
         !trait->HasDirectFitnessEffect() || trait->HasLogisticPostTransform() ||
@@ -51,7 +59,16 @@ auto tryResidentWF = [&]() {
             !std::isfinite(type->DefaultDominanceForTrait(0))) return false;
         if (uniform && (!type->all_neutral_DES_ || !type->muttype_all_neutral_mutations_)) return false;
     }
-    if (uniform) {
+    auto &layout = slim_gpu::geneticDemes();
+    if (structured) {
+        if (state.active && (!state.structured || state.uniform!=uniform)) return false;
+        if (uniform ? !trait->is_pure_neutral_now_ :
+            (trait->is_pure_neutral_now_ || trait->is_pure_independent_dominance_now_ ||
+             species_.current_trait_calculation_regime_DIPLOID_!=TraitCalculationRegime::kAllNonNeutralNoIndDomCaches))
+            return false;
+        if (!layout.prepare(*this,sex_enabled,uniform,state.active)) return false;
+        females=layout.females;
+    } else if (uniform) {
         if (!sex_enabled || !trait->is_pure_neutral_now_ ||
             p_subpop.individual_cached_fitness_OVERRIDE_value_!=1. ||
             total_children>INT32_MAX/(4*windowGenerations)) return false;
@@ -68,7 +85,7 @@ auto tryResidentWF = [&]() {
         trait->is_pure_neutral_now_ || trait->is_pure_independent_dominance_now_ ||
         species_.current_trait_calculation_regime_DIPLOID_!=TraitCalculationRegime::kAllNonNeutralNoIndDomCaches)
         return false;
-    if (!sex_enabled) {
+    if (!sex_enabled && !structured) {
         const auto *table = static_cast<const gsl_ran_discrete_t *>(parentState().table);
         if (!table || table->K!=size_t(wfN())) return false;
     }

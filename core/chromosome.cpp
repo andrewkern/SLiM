@@ -28,6 +28,9 @@
 #include "individual.h"
 #include "subpopulation.h"
 #include "mutation_block.h"
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/integration/state.h"
+#endif
 
 #include <iostream>
 #include <fstream>
@@ -2602,7 +2605,13 @@ void Chromosome::FinishMutationRunExperimentTiming(void)
 		
 		// We only run mutrun experiments in ticks when our species in active; when inactive, any
 		// clocks accumulated will simply be discarded unused, since they are not representative
-		if (species_.Active())
+		if (species_.Active()
+#ifdef SLIM_GPU_RESIDENT
+			// Device cohorts use flat lists regardless of the host run count.
+			// Their timings cannot tell us how to partition the CPU runs.
+			&& !generationLoop().canResize()
+#endif
+			)
 			MaintainMutationRunExperiments(Eidos_ElapsedProfileTime(x_total_gen_clocks_));
 		
 		x_total_gen_clocks_ = 0;

@@ -36,8 +36,8 @@ The first command overrides N to 1,000 and the second uses the default.
 `N` is a constant in this example. Arbitrary scripts need no such variable.
 For a custom script with forward mutations, one way to keep a single
 mutation run is to set `initializeSLiMOptions(doMutationRunExperiments=F)`
-in `initialize()`. The [neutral demographic loop](#migration-and-growth)
-can keep running during these experiments.
+in `initialize()`. The [multi-deme loops](#migration-and-growth) can keep
+running during these experiments with the default setting.
 
 [wf_loop.py](wf_loop.py) sets the CUDA feature flags for one process.
 It clears inherited `SLIM_GPU*` settings so a previous diagnostic cannot
@@ -86,7 +86,13 @@ and tree offsets use live counts. A capacity larger than the cohort never
 creates extra parents or consumes extra random numbers. The [sampler](wf/wf_alias.cuh)
 selects a CUDA block width at runtime and processes successive groups of
 tiles for N above 131,072. The [event scanner](wf/wf_sparse.inc) refills a
-bounded lookahead when needed. The [fitness hook](fitness/hook.inc) limits entry
+bounded lookahead when needed. At a combined mutation and crossover
+rate of 0.35 per gamete, over half the diploid offspring have an event
+on average. The [draw loop](wf/wf_draws.inc) can use a checkpoint for
+each parent pair at these rates. See [whole chromosomes](#whole-chromosomes)
+for the two dense sampling paths.
+
+The [fitness hook](fitness/hook.inc) limits entry
 to the resident WF path so indexing a 32-generation tree window stays
 within signed 32-bit bounds. The [mutation staging limits](README.md#scope)
 and available host and device memory can constrain a run much earlier.
@@ -112,7 +118,7 @@ two groups together and chooses the parents from distinct ranges.
   The GPU resolves the father's alias in the male table before adding
   the first male index. Both draws consume the same PCG64 stream as stock.
 * When SLiM uses unit fitness for every individual, the
-  [neutral importer](wf/wf_neutral_seed.inc) can start without a fitness
+  [host importer](wf/wf_host_seed.inc) can start without a fitness
   batch. [Uniform draws](wf/wf_uniform.cuh) reproduce the separate PCG32
   stream. CUDA finds potential interval rejections in parallel, resolves
   them in order and accounts for any extra draws. PCG64 then supplies only
@@ -127,14 +133,35 @@ random streams. Use `--suite sex` in the [comparison harness](../tests/gpu/WF_EQ
 
 ## Migration and growth
 
+The [resident WF loop](wf/resident.inc) can evolve migrating or isolated
+populations together, including forward mutations, selection and tree
+recording. It handles both hermaphrodites and separate sexes. The
+[deme layout](wf/deme_layout.h) packs individuals in SLiM's population
+order, keeping the old parent offsets and new offspring offsets separate.
+This matters even at constant total N when two populations trade sizes.
+
+* The host draws migrant counts using stock GSL in destination order,
+  separately for daughters and sons where applicable. Each multinomial
+  comes before that group's parent and gamete draws. The
+  [sparse schedule](wf/wf_sparse.inc) accounts for these intervening
+  draws, including groups with no crossovers or mutations.
+* The GPU selects both parents from the assigned source population. It
+  [builds the sampling tables together](wf/wf_samplers.cuh), one per
+  source and parental sex. Each table keeps its own GSL normalization
+  and local alias indices. Uniform sampling uses the source's own PCG32
+  rejection limit. Mutations retain the source population ID, and the
+  destination receives the offspring's migrant flag.
+* A change in offspring counts drains the preceding batch. The transition
+  draws from the old tables and builds the next tables at the new sizes.
+  Stable generations share a CUDA graph. The mutation registry, allele
+  counts and tree window span the whole species.
+
 The [demographic loop](wf/demes.h) supports one or more populations of
 separate-sex diploids, with or without tree recording. It requires a single
 nonspatial WF species, one autosome, a shared crossover map, uniform unit
 fitness, an empty mutation registry and zero forward mutation rate. Both
 sexes must be present in every source and destination. This includes
 neutral stdpopsim models that add mutations in Python after SLiM finishes.
-Selection and forward mutation in migrating populations still use SLiM's
-ordinary reproduction path.
 
 SLiM draws migrant counts separately for daughters and sons in each
 destination. The [host draw stream](wf/deme_draws.h) interleaves those
@@ -148,36 +175,98 @@ ranges keep ancestry and birth metadata aligned as deme sizes change.
 With recording off, only the random streams and observable individual
 state need to survive the batch.
 
-Eidos still executes every event. [Size-only scripts](wf/size_events.h)
-can change population sizes in `first()`, `early()` and `late()` without
-materializing the population. This includes the exponential growth
-formula and optional source logging used in generated stdpopsim scripts.
-The check inspects the logging function body. An observation of individuals,
-a split, population removal or an unrecognized script restores pending
-state. A [change to mutation-run subdivision](integration/resize.h)
-needs the empty mutation runs and can leave ancestry on the device.
+Eidos still executes every event. [Demographic scripts](wf/deme_events.h)
+can change population sizes and migration rates in `first()`, `early()`
+and `late()` without materializing the population. This includes the
+exponential growth formula, admixture pulses and optional source logging
+used in generated stdpopsim scripts. The next reproduction checks the
+updated rates and draws source counts in stock order.
+The check inspects the logging function body. Reading haplosomes,
+removing a population or running an unrecognized script restores the
+pending state.
+
+For a supported [late split](integration/split.h) in a selected model,
+SLiM samples founders using the preceding generation's parent tables.
+The GPU copies the chosen individuals' current haplosome ranges into
+the new deme. The [tree recorder](trees/wf_split.cuh) preserves the
+unsimplified prefix and the order of the new nodes. Other splits use
+the [host handoff](wf/wf_restore.inc), including the previous sampling
+tables. When SLiM [changes its mutation-run subdivision](integration/resize.h),
+the host resizes its run buffers while the GPU keeps ordered mutation
+lists. At handoff the lists are partitioned using the current run boundaries.
 
 `WF_DEMES generations resized migration births` reports completed
-generations in this loop, those with any change in population size, those
-with a configured migration source and total diploid births. These
-generations are included in the uniform count of `WF_SEX`. A generation
-can count towards both resize and migration totals. The counts describe
-the whole model across all demes. The [paired stdpopsim results](../benchmarks/gpu/results/gpu_demes/README.md)
-include end-to-end and SLiM-only times.
+generations using the deme layout, changes to the sizes or sex partitions,
+generations with a configured migration source and total diploid births.
+The layout can cover a single population during mutation-run experiments.
+In separate-sex models the same generations also count toward `WF_SEX`.
+A generation can count toward both resize and migration totals. See
+[selected migration timings](../benchmarks/gpu/results/gpu_migration/README.md)
+and [neutral demographic timings](../benchmarks/gpu/results/gpu_demes/README.md).
+
+## Whole chromosomes
+
+Increasing sequence length changes both the number of recombination
+breakpoints and the cost of inheriting an entire mutation list. The
+[chr21 comparisons](../benchmarks/gpu/results/gpu_migration/README.md)
+use the same executable and launch flags as the short-contig tests.
+
+* With no forward mutations, [crossover lookahead](wf/dense_crossovers.cuh)
+  calculates how many PCG64 draws would follow each possible starting
+  offset. It composes groups of seven and then 63 gametes, the number
+  of strand choices per random word. The [host](wf/crossover_stream.h)
+  follows those offsets around the intervening migrant draws. CUDA
+  reconstructs the accepted breakpoints, including coincident draws.
+  Ambiguous counts and rejections return to SLiM's sampler.
+* With selection, [CUDA](wf/wf_dense.cuh) predicts counts, positions,
+  mutation types and eligible gamma draws on uniform maps. The
+  [host](wf/wf_dense.inc) consumes only predictions on the actual RNG
+  path. It handles exceptions with GSL, including rejection sampling,
+  and uses the same host power function as GSL when the gamma shape is
+  below one. The dense path requires at least 256 diploids, the deme
+  layout and the resident mutation pool. Each of the two event rates
+  must be at most 2 per gamete and their sum at least 0.35.
+* For long runs with frequent edits the [inheritance kernels](wf/wf_edit.cuh)
+  write a new generation to a second bank. The source stays intact until
+  the host has processed mutation stacks. When all alleles are selected,
+  the full and selected lists share storage. A neutral birth or a return
+  to appending edits restores two lists. With `--trace-batches`,
+  `WF_RUN_LISTS 1` and `WF_RUN_LISTS 2` report transitions between these
+  representations.
+* The [fitness merge](wf/wf_product.cuh) assigns 16 lanes to a diploid.
+  They rank two ordered stretches of mutations, keeping one lane of
+  lookahead per strand to catch stacks across tile boundaries. Lane zero
+  multiplies up to 30 effects in stock order. Stacked positions use the
+  unrestricted merge. In parallel the [allele tally](wf/wf_loop.cuh)
+  examines 512 haplosomes. Seeing both a carrier and a noncarrier proves
+  the allele remains polymorphic. The full population supplies exact
+  counts for every unresolved allele before any loss or fixation.
+* A supported [terminal sample export](wf/sample_export.h) publishes
+  pedigree, ancestry and surviving mutations before Eidos writes the
+  tables. After `sim.simulationFinished()` the executable checks final
+  weights in every deme, including parents of each sex that contributed
+  no offspring. The trace records `WF_SAMPLE_EXPORT tick` and
+  `WF_FINAL_WEIGHTS N`. Reading genotypes, continuing the simulation or
+  asking for an unsimplified export restores the population as usual.
+
+The signed 32-bit run offsets still bound the number of mutation slots
+in a bank. The number of diploids alone does not determine whether a
+run fits. Sequence length, mutation density, segregation time, peak
+growth and the tables retained between simplifications all affect memory.
 
 ## What remains on the host
 
 SLiM controls ticks, scripts, the stock random stream and tskit output.
 The host prepares sparse event commands while CUDA executes preceding
-generations. It runs SLiM's variable-length samplers, draws effects, and
-mirrors registry changes. For eligible mixtures of neutral and selected
+generations. It handles unresolved random draws, runs the original
+samplers when required and mirrors registry changes. For eligible mixtures of neutral and selected
 mutation types, it reserves slots and permanent IDs immediately and
 constructs the surviving mutation objects at the next host boundary.
 Site, derived-state and mutation metadata remain host owned.
 
 The fixed-width loop supports one species, one subpopulation, one
 diploid autosome, one mutation run per haplosome and an implicit
-multiplicative fitness trait with unit offset. The resident loop requires
+multiplicative fitness trait with unit offset. The fixed-width loop requires
 equal parent and offspring counts for that generation, including equal
 counts within each sex. Both parent pools must be nonempty in a sexual
 model. Sex chromosomes and sex-specific genetic maps use the ordinary
@@ -187,9 +276,8 @@ stack mutations and convert fixed mutations to substitutions. Explicit
 pedigree tracking, callbacks, scripted effect distributions, active
 logging, migration, clonal reproduction and specified selfing fractions
 exclude the fixed-width loop. See [eligibility](wf/resident.inc) for the
-exact checks. The separate-sex loop can run during single-run intervals
-of SLiM's mutation-run experiments. Splitting or joining runs first
-restores the host population.
+exact checks. The [deme layout](#migration-and-growth) also supports
+multiple mutation runs and changing population sizes.
 
 The fixed-width loop materializes the population before `first()`, `early()` and
 `late()` scripts and resumes at an eligible generation. A late event
@@ -203,8 +291,8 @@ can finish successfully. Check the counters to establish coverage.
 ## Device and host boundaries
 
 1. [Entry](wf/wf_step.inc) imports shared run ranges from the ordinary
-   CUDA fitness batch and seeds the first sampling table with SLiM's
-   final parent weights. Those weights include any scripted scaling.
+   CUDA fitness batch or [directly from the host](wf/wf_host_seed.inc).
+   The first sampling tables use SLiM's final parent weights.
 2. [Draw planning](wf/wf_draws.inc) uses a [CUDA lookahead](wf/wf_events.cuh)
    over the PCG stream. When the combined per-gamete mutation and
    crossover rate is at most 0.03, a [sparse scan](wf/wf_sparse.inc) sends
@@ -225,12 +313,15 @@ can finish successfully. Check the counters to establish coverage.
    fixes, its effect becomes neutral and the GPU repeats the ordered
    product before using any weights to build the sampling table.
 4. The [sampling table](wf/wf_alias.cuh) reproduces the bundled GSL's
-   ordered binary64 sum and two stack-pop orders. At up to 1,024 diploids,
+   ordered binary64 sum and two stack-pop orders. When the largest
+   table in a batch has at most 1,024 entries,
    one CUDA block fits both stacks in shared memory and one lane makes
    the ordered decisions. Larger populations use parallel prefix sums
    on exactly representable deficits and surpluses. A single fractional
    deficit can often be resolved by [replaying the affected donors](wf/wf_residual.cuh).
    Other distributions use GSL's serial subtraction order on the GPU.
+   A block stages both stacks in tiles, carrying the unresolved donor
+   or deficit into the next tile and writing finished columns in parallel.
 5. [Registry compaction](wf/wf_registry.cuh) preserves SLiM's swap/pop order.
    [Retirement](wf/wf_retire.inc) replays sparse changes at their original
    ticks. Fixed alleles act as identities until compaction removes them.
@@ -249,11 +340,16 @@ can finish successfully. Check the counters to establish coverage.
    previous simplification. The first imported cohort keeps explicit
    node and pedigree IDs. After a resident simplification the current
    cohort occupies consecutive rows. The recorder derives those IDs
-   from the first row when needed. The [warp sweep](trees/wf_warp.cuh) processes up
-   to 64 outgoing edges in parallel. Wider families use the general sweep.
-   Buffered sites count toward SLiM's adaptive schedule even when their
-   mutations are lost. Unsupported windows, including remembered samples,
-   use the existing materialization path. Output materializes the tables.
+   from the first row when needed. The [warp sweep](trees/wf_warp.cuh)
+   processes up to 32 outgoing edges in parallel. [Wider families](trees/wf_wide.cuh)
+   use an entire thread block. For large, complete ancestry windows a
+   [device queue](trees/wf_queue.cuh) releases each parent as soon as all
+   its children finish. Workers that run out of work can yield their
+   tickets and resume in another launch. The final sort preserves edge
+   order. Buffered sites count toward SLiM's adaptive schedule even when
+   their mutations are lost. Unsupported windows, including remembered
+   samples, use the existing materialization path. Output materializes
+   the tables.
 
 ## Periodic 2D interactions
 
@@ -370,8 +466,8 @@ fitness, future random draws and encoded tree tables, excluding provenance.
 It saves the model, definitions and both outputs if a comparison fails.
 
 The [two-population model](../tests/gpu/wf_two_pop.slim) starts with 1,000 diploids per
-deme. During migration the resident loop pauses and ordinary CUDA fitness
-processes the demes independently, including when their sizes differ. The `two` scenario maintains both demes.
+deme. After the initial fitness batches, both demes reproduce together
+on the GPU. The `two` scenario maintains both demes.
 In `mixed` they trade sizes. In `split` the second deme splits off at tick
 24 and disappears after an admixture pulse, exercising resident re-entry.
 Pass `--steps 5000` to extend a two-population run beyond the default

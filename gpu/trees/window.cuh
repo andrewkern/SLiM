@@ -9,34 +9,47 @@ struct WindowDevice {
 };
 struct WindowStorage {
     WindowDevice d{};
-    GPUArray<WFLayout> layout;
+    TreeArray<WFLayout> layout;
     int capacity = 0, mutCapacity = 0;
     void *scratch = nullptr;
     size_t bytes = 0;
     std::vector<WindowLink> host;
     void release() {
-        cudaFree(d.src); cudaFree(d.cut); cudaFree(d.target); cudaFree(d.index);
-        cudaFree(d.patch); cudaFree(d.out); cudaFree(scratch);
+        treeRelease(d.src); treeRelease(d.cut); treeRelease(d.target); treeRelease(d.index);
+        treeRelease(d.patch); treeRelease(d.out); treeRelease(scratch);
     }
-    ~WindowStorage() { release(); cudaFree(d.mut); }
-    void reserve(int width,int packed=0) {
+    ~WindowStorage() { release(); treeRelease(d.mut); }
+    void reserve(int width,int packed=0,int keep=0,int batch=1) {
         d.width = width;
         // A demographic submission knows the complete packed length.
         // Fixed-width storeWindow() appends one generation at a time.
-        int need = packed ? std::max(packed,windowGenerations) : windowGenerations*width;
+        int need = packed ? std::max(packed,windowGenerations) :
+                             std::max(keep+batch*width,windowGenerations*width);
         if (capacity>=need) return;
+        // A genetic window grows incrementally. The current cohort's
+        // width can increase before the preceding links are materialized.
+        auto *src = d.src;
+        auto *cuts = d.cut;
+        d.src = nullptr;
+        d.cut = nullptr;
         release();
         scratch = nullptr;
         bytes = 0;
-        capacity = packed ? need+need/4 : need;
-        check(cudaMalloc(&d.src,capacity*sizeof(HaploIndex)));
-        check(cudaMalloc(&d.cut,capacity*sizeof(int)));
-        check(cudaMalloc(&d.index,capacity*sizeof(int)));
-        check(cudaMalloc(&d.target,capacity*sizeof(int)));
-        check(cudaMalloc(&d.patch,(capacity/windowGenerations)*sizeof(WindowCut)));
-        check(cudaMalloc(&d.out,capacity*sizeof(WindowLink)));
+        capacity = (packed || keep) ? need+need/4 : need;
+        check(treeAllocate(&d.src,capacity*sizeof(HaploIndex)));
+        check(treeAllocate(&d.cut,capacity*sizeof(int)));
+        if (keep) {
+            check(cudaMemcpyAsync(d.src,src,keep*sizeof(HaploIndex),cudaMemcpyDeviceToDevice));
+            check(cudaMemcpyAsync(d.cut,cuts,keep*sizeof(int),cudaMemcpyDeviceToDevice));
+        }
+        treeRelease(src);
+        treeRelease(cuts);
+        check(treeAllocate(&d.index,capacity*sizeof(int)));
+        check(treeAllocate(&d.target,capacity*sizeof(int)));
+        check(treeAllocate(&d.patch,(capacity/windowGenerations)*sizeof(WindowCut)));
+        check(treeAllocate(&d.out,capacity*sizeof(WindowLink)));
         check(cub::DeviceScan::InclusiveSum(scratch,bytes,d.index,d.index,capacity));
-        check(cudaMalloc(&scratch,bytes));
+        check(treeAllocate(&scratch,bytes));
     }
 };
 WindowStorage &windowStorage() { static WindowStorage s; return s; }
