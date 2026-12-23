@@ -98,7 +98,7 @@ struct DemeLoop : DemeLayout {
                 return false;
         }
         if (!loop.allowed || !flatEnabled() || !editsEnabled() ||
-            !std::getenv("SLIM_GPU_RESIDENT_EDITS") || std::getenv("SLIM_GPU_VERIFY") ||
+            !slim_gpu::runtime.use("SLIM_GPU_RESIDENT_EDITS") || std::getenv("SLIM_GPU_VERIFY") ||
             std::getenv("SLIM_GPU_NO_DEMES") || sp.community_.AllSpecies().size()!=1 ||
             sp.IsNucleotideBased() || sp.SpatialDimensionality() || sp.PedigreesEnabledByUser() ||
             Individual::s_any_individual_fitness_scaling_set_ || sp.Chromosomes().size()!=1 ||
@@ -121,8 +121,8 @@ struct DemeLoop : DemeLayout {
             trait->SubstitutionAccumulationEnabled() || trait->Type()!=TraitType::kMultiplicative ||
             !trait->HasDirectFitnessEffect() || trait->HasLogisticPostTransform() ||
             trait->CompositeOffset_F()!=1. || trait->CompositeOffset_M()!=1.) return false;
-        if (sp.RecordingTreeSequence() && (!std::getenv("SLIM_GPU_TREES") ||
-            !std::getenv("SLIM_GPU_WINDOW") || !std::getenv("SLIM_GPU_SIMPLIFY"))) return false;
+        if (sp.RecordingTreeSequence() && (!slim_gpu::runtime.use("SLIM_GPU_TREES") ||
+            !slim_gpu::runtime.use("SLIM_GPU_WINDOW") || !slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY"))) return false;
         for (auto *block:sp.community_.AllScriptBlocks())
             if (block->type_>SLiMEidosBlockType::SLiMEidosInitializeCallback &&
                 block->type_!=SLiMEidosBlockType::SLiMEidosUserDefinedFunction) return false;

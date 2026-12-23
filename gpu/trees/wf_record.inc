@@ -140,7 +140,8 @@ auto tryRecords = [&]() -> bool {
     if (std::getenv("SLIM_GPU_TREE_TIMING"))
         std::cerr << "WINDOW_ROWS 1 " << windowNodes << " " << retained << std::endl;
     static int calls = 0;
-    std::cerr << "WF_RECORDS " << ++calls << " " << newNodes << " " << newEdges << std::endl;
+    if (slim_gpu::runtime.reports)
+        std::cerr << "WF_RECORDS " << ++calls << " " << newNodes << " " << newEdges << std::endl;
     reportSimplify(true);
     return true;
 };

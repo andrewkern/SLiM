@@ -33,7 +33,7 @@ template<class T> T *treeColumn(size_t n) {
 inline bool sortEdges(tsk_table_sorter_t &sorter) {
     auto &edges = sorter.tables->edges;
     auto &nodes = sorter.tables->nodes;
-    if (!std::getenv("SLIM_GPU_TREES") || edges.num_rows < 4096 ||
+    if (!slim_gpu::runtime.use("SLIM_GPU_TREES") || edges.num_rows < 4096 ||
         !treeSortFits(nodes.num_rows,edges.num_rows)) return false;
     TreeClock sortClock("sort");
     sortTreeEdges(int(edges.num_rows), int(nodes.num_rows), edges.parent, edges.child,
@@ -50,7 +50,7 @@ struct WFOutputEdges {
     tsk_id_t *parent=nullptr,*child=nullptr;
     int copy(const tsk_table_collection_t &src,tsk_table_collection_t &output,bool simplifiedWF) {
         const auto &edges=src.edges;
-        if (!simplifiedWF || !std::getenv("SLIM_GPU_TREES") || edges.num_rows<4096 ||
+        if (!simplifiedWF || !slim_gpu::runtime.use("SLIM_GPU_TREES") || edges.num_rows<4096 ||
             edges.metadata_length || std::getenv("SLIM_GPU_COPY_EDGES"))
             return tsk_table_collection_copy(&src,&output,0);
         tsk_table_collection_t view=src;
@@ -90,7 +90,7 @@ struct WFOutputEdges {
 
 inline int buildTreeIndex(tsk_table_collection_t &t,bool fresh=false) {
     auto &e = t.edges;
-    if (!std::getenv("SLIM_GPU_TREES") || e.num_rows<4096 ||
+    if (!slim_gpu::runtime.use("SLIM_GPU_TREES") || e.num_rows<4096 ||
         !treeSortFits(t.nodes.num_rows,e.num_rows))
         return tsk_table_collection_build_index(&t,0);
     TreeClock clock("output_index");

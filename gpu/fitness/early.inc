@@ -4,7 +4,7 @@
 #ifndef SLIM_GPU_TIMING
 auto &view = flatGeneration();
 auto &plan = inheritance();
-static const bool overlap = std::getenv("SLIM_GPU_OVERLAP") != nullptr;
+static const bool overlap = slim_gpu::runtime.use("SLIM_GPU_OVERLAP");
 if (overlap && view.unitChildren && !view.pending && plan.deviceSources &&
     plan.tick == community_.Tick()-1 && plan.generation == arena.generation &&
     plan.recorded == wfHaplosomes() && arenaCapacity()-arena.offset >= Batch::maxEntries) {

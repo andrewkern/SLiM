@@ -1,6 +1,7 @@
 // Each evaluate() creates a snapshot of the positions. SLiM keeps them
 // frozen for all queries until re-evaluation, invalidation or destruction.
 #pragma once
+#include "gpu/common/runtime.h"
 #include "gpu/spatial/spatial_mates.h"
 bool gpuFindNeighbors(const double *positions, int n, double width, double height,
                       double radius, double radiusSquared, GPUNeighbors *output);
@@ -43,7 +44,7 @@ static const GPUNeighbors *query(const InteractionsData &data,double radius,doub
     return nullptr;
 #else
     static_assert(SLIM_MAX_DIMENSIONALITY==3, "Unexpected interaction position stride");
-    static const bool enabled = std::getenv("SLIM_GPU_SPATIAL") && std::getenv("SLIM_GPU");
+    static const bool enabled = slim_gpu::runtime.use("SLIM_GPU_SPATIAL");
     if (!enabled || !data.periodic_x_ || !data.periodic_y_ ||
         data.individual_count_<=1 || data.individual_count_>INT_MAX/9 ||
         !data.evaluation_interaction_callbacks_.empty()) return nullptr;

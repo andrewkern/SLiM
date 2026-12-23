@@ -20,7 +20,7 @@ inline double copyParentFitness(double *dest, const double *values, int n) {
 inline bool packParentTable(gsl_ran_discrete_t *lookup_parent_,
                             const double *cached_parental_fitness_, double gpuTotal) {
     if (!flatGeneration().fitness || !lookup_parent_ || lookup_parent_->K != size_t(wfN()) ||
-        parentState().table != lookup_parent_ || !std::getenv("SLIM_GPU_PACKED"))
+        parentState().table != lookup_parent_ || !slim_gpu::runtime.use("SLIM_GPU_PACKED"))
         return false;
 #ifdef SLIM_GPU_TIMING
     FitnessScope timer(fitnessTimers().lookup);

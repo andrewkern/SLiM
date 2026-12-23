@@ -379,6 +379,37 @@ and `python3 "$g/test_spatial_loop.py"` for the same checks directly.
 When extending the model generator, keep old seeds reproducible and
 add a distinct case or generator version for new behavior.
 
+## Command-line compatibility
+
+[check_cli.py](check_cli.py) runs the serial targets from the same release
+build without the Python launcher or stage settings. You can also supply an
+independent stock binary from the same SLiM release. It compares exit codes,
+stdout and stderr for command help, version, invalid options, syntax checks,
+files, stdin, Eidos errors, progress display, memory and timing output,
+WF and spatial nonWF simulations. It ignores the compilation clock, Git
+commit hash and measured resource values. With tskit installed it compares recorded tables,
+both edge indexes and stable provenance. Both processes use
+`MALLOC_PERTURB_=255` for this case because stock serializes unused
+nonspatial coordinates.
+
+```sh
+python3 tests/gpu/check_cli.py build/gpu/slim build/gpu/slim_gpu
+python3 tests/gpu/check_cli.py build/gpu/slim build/gpu/slim_gpu --device
+```
+
+The first command hides CUDA and checks CPU fallback. The second runs
+plain commands with CUDA visible, then repeats representative cases with
+only tracing enabled to require positive GPU generation and simplification
+counts. A quiet CPU fallback cannot pass the device check.
+
+In a regular release build with `BUILD_SLIM_GPU=ON` and
+`TEST_WF_EQUIVALENCE=ON`, CTest also checks the standalone `slim-gpu`
+install in a temporary prefix (`testGPUCommandLineCPU`) and runs both
+built-in self-tests through the accelerated executable. Add
+`TEST_SLIM_GPU=ON` to include `testGPUCommandLine` on a device.
+Run `ctest --test-dir build/gpu -R testGPUCommandLine --output-on-failure`
+to check just the interface.
+
 ## On-device checks
 
 The optional GPU CTest group checks the GSL parent sampler at four

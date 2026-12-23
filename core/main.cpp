@@ -52,6 +52,9 @@
 
 // Get our Git commit SHA-1, as C string "g_GIT_SHA1"
 #include "../cmake/GitSHA1.h"
+#ifdef SLIM_USE_CUDA
+#include "gpu/common/runtime.h"
+#endif
 #ifdef SLIM_GPU_RESIDENT
 #include "gpu/spatial/spatial_replicates.h"
 #endif
@@ -684,6 +687,9 @@ int main(int argc, char *argv[])	// FIXME: clang-tidy flags this with bugprone-e
 		return EXIT_SUCCESS;
 	}
 	
+#ifdef SLIM_USE_CUDA
+	slim_gpu::initializeRuntime();
+#endif
 	if (keep_mem_hist)
 		mem_record[mem_record_index++] = Eidos_GetCurrentRSS() - mem_record_capacity * sizeof(size_t);
 	

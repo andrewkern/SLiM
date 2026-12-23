@@ -124,7 +124,7 @@ struct Schedule {
 
     bool prepare(Community &community, const std::vector<SLiMEidosBlock *> &first) {
         using Type = SLiMEidosBlockType;
-        if (!loopRequested() || !filterEnabled() || !std::getenv("SLIM_GPU_SPATIAL") ||
+        if (!loopRequested() || !filterEnabled() || !slim_gpu::runtime.use("SLIM_GPU_SPATIAL") ||
             std::getenv("SLIM_GPU_VERIFY") || std::getenv("SLIM_GPU_NO_MATING") ||
             std::getenv("SLIM_GPU_NO_SPATIAL_LOOP") || community.Tick()<=1 ||
             community.AllSpecies().size()!=1 || first.size()!=1 || !first[0]->block_active_)
@@ -135,8 +135,8 @@ struct Schedule {
         if (!species.Active() || species.SpatialDimensionality()!=2 || pop.subpops_.size()!=1 ||
             species.PedigreesEnabledByUser() ||
             (species.PedigreesEnabled()!=species.RecordingTreeSequence()) ||
-            (species.RecordingTreeSequence() && (!std::getenv("SLIM_GPU_TREES") ||
-                !std::getenv("SLIM_GPU_SIMPLIFY") || std::getenv("SLIM_GPU_HOST_RECORDS") ||
+            (species.RecordingTreeSequence() && (!slim_gpu::runtime.use("SLIM_GPU_TREES") ||
+                !slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY") || std::getenv("SLIM_GPU_HOST_RECORDS") ||
                 std::getenv("SLIM_GPU_HOST_SCHEDULE") || std::getenv("SLIM_GPU_STOCK_SITES"))) ||
             species.IsNucleotideBased() || species.DoingAnyMutationRunExperiments() ||
             species.Chromosomes().size()!=1 || !species.HasImplicitTrait() || species.Traits().size()!=1 ||

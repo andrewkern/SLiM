@@ -1,13 +1,30 @@
 # Where SLiM enters the GPU paths
 
 The [CMake target](../SLiMGPU.cmake) controls which hooks compile.
-A model's eligibility and the [launcher's settings](../wf_loop.py)
-determine which of those paths actually run. The ordinary `slim` target
-does not include these headers.
+The [runtime](../common/runtime.h) checks device availability and each
+hook checks model eligibility. The ordinary `slim` target does not include
+these headers.
+
+## Keeping the upstream interface
+
+SLiM owns command parsing, usage and version text, diagnostics, Eidos
+signatures and script execution. Keep the entry points shared. Put
+accelerator policy and tracing in `gpu/`. In particular, avoid setting
+process environment variables to turn on GPU stages. Eidos can launch
+other programs that inherit them.
+
+When updating to a new SLiM version, build both serial targets from the
+same checkout. Run the [command-line checks](../../tests/gpu/WF_EQUIVALENCE.md#command-line-compatibility)
+with the device hidden and available, then the paired model suites with an
+independent stock build of that version. Use the upstream executable as the
+reference for new options and errors. Keep private diagnostics in the
+[developer tools](../wf_loop.py).
+
+## Integration points
 
 | SLiM source | Entry point and responsibility |
 | --- | --- |
-| [main.cpp](../../core/main.cpp) | `main` handles the optional [spatial replicate stream](../spatial/spatial_replicates.h). |
+| [main.cpp](../../core/main.cpp) | `main` starts the [CUDA runtime](../batch.cu) after the syntax-check exit. The optional [spatial replicate stream](../spatial/spatial_replicates.h) starts it once per process. |
 | [community.cpp](../../core/community.cpp) | `_RunOneTickWF` [restores deferred state](state.h) before scripts that can see it. [Size and migration events](../wf/deme_events.h) can run during demographic batches. `_RunOneTickNonWF` asks a [spatial tick](community.h) to handle stages 1 through 5. |
 | [population.cpp](../../core/population.cpp) | [Resident WF entry](../wf/resident.inc) handles a complete cohort before the per-sex loop. [Parent draws](../wf/parents.inc), `HaplosomeCrossed` and the [tally hooks](population.h) handle ordinary generation paths. |
 | [individual.cpp](../../core/individual.cpp) | `DemandPhenotype_SUBPOP` dispatches the [diploid merge](../fitness/hook.inc) after SLiM determines which values are stale. |

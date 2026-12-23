@@ -1,6 +1,6 @@
 # GPU-resident WF generations
 
-The opt-in loop keeps the parent and child haplosomes, mutation lists,
+The serial CUDA build keeps the parent and child haplosomes, mutation lists,
 allele counts, registry, fitness vector and sampling table on one GPU
 between eligible WF ticks. It can also retain the current genealogy across
 scheduled simplifications. The normal SLiM build and its defaults are unchanged.
@@ -24,8 +24,8 @@ cmake -S . -B build/gpu -DCMAKE_BUILD_TYPE=Release \
 cmake --build build/gpu --target slim_gpu -j 12
 gpu=build/gpu/slim_gpu
 export CUDA_VISIBLE_DEVICES=0
-python3 "$g/wf_loop.py" "$gpu" -s 41 -d N=1000 "$g/wf_example.slim"
-python3 "$g/wf_loop.py" "$gpu" -s 41 \
+"$gpu" -s 41 -d N=1000 "$g/wf_example.slim"
+"$gpu" -s 41 \
     -d "TREE_PATH='$work/final.trees'" "$g/wf_example.slim"
 ```
 
@@ -39,7 +39,8 @@ mutation run is to set `initializeSLiMOptions(doMutationRunExperiments=F)`
 in `initialize()`. The [multi-deme loops](#migration-and-growth) can keep
 running during these experiments with the default setting.
 
-[wf_loop.py](wf_loop.py) sets the CUDA feature flags for one process.
+For diagnostics only, [wf_loop.py](wf_loop.py) enables developer
+reports and explicitly selects the production stages for one process.
 It clears inherited `SLIM_GPU*` settings so a previous diagnostic cannot
 silently change the run. Pass launcher options before the executable and
 SLiM options after it. `--loop-depth 1` through `--loop-depth 10` caps the
@@ -353,7 +354,7 @@ can finish successfully. Check the counters to establish coverage.
 
 ## Periodic 2D interactions
 
-The launcher also enables `SLIM_GPU_SPATIAL` for the
+The same executable accelerates the
 [2D nonWF model](../tests/gpu/nonwf_spatial.slim). The [resident spatial loop](SPATIAL.md)
 keeps eligible overlapping generations on the GPU, including the
 surviving parents, offspring and genealogy. Its `SPATIAL_STEP` count
@@ -378,7 +379,8 @@ host builds defining `__FAST_MATH__` or `__FMA__`.
 
 ## Diagnostics
 
-Pass `--trace-batches` before the executable to see the live counts.
+For live counts, pass `--trace-batches` to [wf_loop.py](wf_loop.py)
+before the executable name. Direct invocations keep these counters quiet.
 `FITNESS_BATCH tick candidates active` reports each ordinary CUDA fitness
 call. `WF_COHORT tick N` reports entry into each resident interval. In a
 resident interval the subsequent fitness evaluations stay on the device.
@@ -387,7 +389,7 @@ first query that built each spatial grid. The
 [spatial checks](../tests/gpu/WF_EQUIVALENCE.md#more-populations-and-overlapping-generations)
 audit neighbor counts and individual identities against SLiM.
 
-The `WF_LOOP` line on stderr reports cumulative counters before
+With the diagnostic launcher, `WF_LOOP` on stderr reports cumulative counters before
 `first()` events. [Report](wf_loop.py) names the fields in order.
 `resident_steps` counts device generations and `longest_residency` counts
 consecutive device generations between host restorations. `max_pending`

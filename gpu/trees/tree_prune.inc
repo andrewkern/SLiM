@@ -1,7 +1,7 @@
 // Sorted edges visit younger parents first. Every edge into a retained
 // child must be kept, even if only part of its span reaches a sample.
 // The ordinary simplifier still resolves segment ancestry and mutations.
-if (!residentEdges && std::getenv("SLIM_GPU_TREES") && std::getenv("SLIM_GPU_PRUNE") &&
+if (!residentEdges && slim_gpu::runtime.use("SLIM_GPU_TREES") && slim_gpu::runtime.use("SLIM_GPU_PRUNE") &&
     tsinfo.tables_.edges.metadata_length == 0) {
     TreeClock pruneClock("prune");
     auto &edges = tsinfo.tables_.edges;

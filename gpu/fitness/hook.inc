@@ -1,6 +1,6 @@
 // Included inside the diploid chromosome case of DemandPhenotype_SUBPOP.
 // A fitness batch is sized by this call, including nonWF newborns.
-if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (INT32_MAX-255)/2 &&
+if (slim_gpu::runtime.enabled && individuals_count > 0 && individuals_count <= (INT32_MAX-255)/2 &&
     chromosome->Type() == ChromosomeType::kA_DiploidAutosome &&
     species->Chromosomes().size() == 1 && traits.size() == 1 &&
     traitType == TraitType::kMultiplicative && !trait->is_pure_independent_dominance_now_ &&
@@ -48,7 +48,7 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
         static Slot cache[slots];
         static RunArena arena;
 #ifdef SLIM_GPU_RUN_CACHE
-        const bool persist = std::getenv("SLIM_GPU_PERSIST") != nullptr;
+        const bool persist = slim_gpu::runtime.use("SLIM_GPU_PERSIST");
 #else
         const bool persist = false;
 #endif
@@ -90,7 +90,8 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
             ready = finishFitness();
             flatGeneration().pending = false;
             static int earlyCount = 0;
-            if (++earlyCount % 100 == 0) std::cerr << "EARLY_GPU " << earlyCount << std::endl;
+            if (slim_gpu::runtime.reports && ++earlyCount % 100 == 0)
+                std::cerr << "EARLY_GPU " << earlyCount << std::endl;
         }
         int mutations;
         const auto *registry = chromosome->MutationRegistry(&mutations);
@@ -171,7 +172,8 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
         if (directBatch) {
             flatGeneration().fitness = out;
             static uint64_t directCount = 0;
-            if (++directCount % 100 == 0) std::cerr << "DIRECT " << directCount << std::endl;
+            if (slim_gpu::runtime.reports && ++directCount % 100 == 0)
+                std::cerr << "DIRECT " << directCount << std::endl;
         } else for (int i=0; i<activeCount; ++i) {
             auto *ind = active[i];
             if (verify) {
@@ -184,6 +186,8 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
             }
             ind->trait_info_[trait_index].phenotype_ = out[i];
         }
+        ++generationLoop().ordinary;
+        if (!slim_gpu::runtime.reports) return true;
         static uint64_t batches = 0;
         static double packing = 0, transfer = 0, scatter = 0;
         static uint64_t bytes = 0, hits = 0, misses = 0;
@@ -210,7 +214,6 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
         if (batches && batches % 400 == 0)
             std::cerr << "COST " << batches << " " << packing << " " << transfer << " "
                       << scatter << " " << bytes << std::endl;
-        ++generationLoop().ordinary;
         if (std::getenv("SLIM_GPU_TRACE_BATCHES"))
             std::cerr << "FITNESS_BATCH " << species->community_.Tick() << " " << individuals_count << " " << activeCount << std::endl;
         if (++batches == 1 || batches % 100 == 0)

@@ -3,9 +3,9 @@
 // A sample in a spatial model may have descendants. The ancestry
 // traversal tests the sample flag on every node, including parents.
 const bool gpuAncestry = model_type_==SLiMModelType::kModelTypeWF ||
-    (SpatialDimensionality()==2 && std::getenv("SLIM_GPU_SPATIAL"));
-const bool residentEdges = std::getenv("SLIM_GPU_WINDOW") && std::getenv("SLIM_GPU_SIMPLIFY") &&
-    std::getenv("SLIM_GPU_TREES") && !std::getenv("SLIM_GPU_HOST_SCHEDULE") &&
+    (SpatialDimensionality()==2 && slim_gpu::runtime.use("SLIM_GPU_SPATIAL"));
+const bool residentEdges = slim_gpu::runtime.use("SLIM_GPU_WINDOW") && slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY") &&
+    slim_gpu::runtime.use("SLIM_GPU_TREES") && !std::getenv("SLIM_GPU_HOST_SCHEDULE") &&
     gpuAncestry && chromosomes_.size() == 1 &&
     !tsinfo.tables_.edges.metadata_length && tsinfo.tables_.edges.num_rows >= 4096;
 auto restoreEdgeOrder = [&](tsk_table_collection_t &t) {
@@ -20,7 +20,7 @@ auto restoreEdgeOrder = [&](tsk_table_collection_t &t) {
 const bool deferSites = [&]() {
     auto &t = tsinfo.tables_;
     auto &m = t.mutations;
-    if (!std::getenv("SLIM_GPU_SIMPLIFY") || !std::getenv("SLIM_GPU_WINDOW") ||
+    if (!slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY") || !slim_gpu::runtime.use("SLIM_GPU_WINDOW") ||
         std::getenv("SLIM_GPU_STOCK_SITES") || !gpuAncestry ||
         chromosomes_.size() != 1 || !m.num_rows || t.sites.metadata_length ||
         t.sites.ancestral_state_length || m.metadata_length) return false;

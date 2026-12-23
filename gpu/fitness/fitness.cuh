@@ -138,7 +138,7 @@ namespace {
 // arrays, once. Avoid pinning more than a hundred MB of unused pages.
 // The regular streaming path keeps its asynchronous pinned buffers.
 template<class T> struct SeedInput {
-    bool pinned = !std::getenv("SLIM_GPU_LOOP");
+    bool pinned = !slim_gpu::runtime.use("SLIM_GPU_LOOP");
     T *host;
     SeedInput() {
         if (pinned) check(cudaMallocHost(&host,sizeof(T)));
@@ -155,7 +155,7 @@ template<class T> struct SeedInput {
 };
 struct Buffers {
     Batch host{}, device{};
-    bool pinned = !std::getenv("SLIM_GPU_LOOP");
+    bool pinned = !slim_gpu::runtime.use("SLIM_GPU_LOOP");
     size_t capacity = 0, pairs = 0;
     void *input = nullptr, *storage = nullptr;
     double *out = nullptr, *result = nullptr;
@@ -263,7 +263,7 @@ Tally *getTally() { return tallyBuffers().host; }
 
 void runTally(int runs, int entries, int offset, int ids, int inherited) {
     auto &b = tallyBuffers();
-    static bool striped = std::getenv("SLIM_GPU_STRIPED") != nullptr;
+    static bool striped = slim_gpu::runtime.use("SLIM_GPU_STRIPED");
     int stride = striped && entries <= stripeLimit ? entries : 0;
     check(cudaMemset(b.counts, 0, (stride ? 32 : 1)*entries*sizeof(int)));
     b.copy(b.runs+inherited, b.host->runs, runs*sizeof(WeightedRun), cudaMemcpyHostToDevice);

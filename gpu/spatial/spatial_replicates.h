@@ -21,6 +21,7 @@ static int replicateBatch(const char *manifest,int argc,char **argv,
     using Clock = std::chrono::steady_clock;
     std::ifstream jobs(manifest);
     if (!jobs) { std::cerr << "Cannot open replicate list\n"; return EXIT_FAILURE; }
+    slim_gpu::initializeRuntime();
     std::ostringstream source;
     source << std::cin.rdbuf();
     const std::string script = source.str();

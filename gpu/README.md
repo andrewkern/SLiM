@@ -1,9 +1,11 @@
 # Experimental CUDA acceleration for SLiM
 
-One serial `slim_gpu` executable runs [Wright–Fisher](WF_LOOP.md) and
-[spatial nonWF](SPATIAL.md) models at different population sizes.
-SLiM still parses the model, runs Eidos scripts and handles unsupported
-operations on the CPU. The launcher enables the GPU paths for one process.
+Run `slim_gpu` with the same command line and Eidos script you use with
+serial `slim`. The two executables share SLiM's parser, help, script API,
+warnings and output formats. Eligible [Wright–Fisher](WF_LOOP.md) and
+[spatial nonWF](SPATIAL.md) operations use CUDA automatically. A single
+binary handles different population sizes. No launcher, Python installation
+or GPU-specific script definitions are required.
 
 ## Build and run
 
@@ -15,9 +17,9 @@ architecture for your device. We tested GCC 11 and CUDA 12.2 on Linux.
 cmake -S . -B build/gpu -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SLIM_GPU=ON -DCMAKE_CUDA_ARCHITECTURES=80
 cmake --build build/gpu --target slim slim_gpu -j 12
-python3 gpu/wf_loop.py build/gpu/slim_gpu -s 41 -d N=1000 gpu/wf_example.slim
-python3 gpu/wf_loop.py build/gpu/slim_gpu -s 41 -d N=1000 tests/gpu/wf_sexual.slim
-python3 gpu/wf_loop.py build/gpu/slim_gpu -s 41 -d N=10000 \
+build/gpu/slim_gpu -s 41 -d N=1000 gpu/wf_example.slim
+build/gpu/slim_gpu -s 41 -d N=1000 tests/gpu/wf_sexual.slim
+build/gpu/slim_gpu -s 41 -d N=10000 \
     -d DAUGHTER_SD=0.002 -d SON_SD=0.008 tests/gpu/nonwf_sexual.slim
 ```
 
@@ -31,6 +33,38 @@ toolkit and produces the ordinary CPU executables. In a combined build,
 under `bin` and the launchers and all three examples under `share/slim/gpu`.
 To install just the comparison tools, see the
 [optional component](../tests/gpu/WF_EQUIVALENCE.md#optional-installation-and-tests).
+
+### Using the command name `slim`
+
+For scripts that invoke `slim` by name, install just the accelerator
+into a **separate prefix**. This component writes `bin/slim`, so choose
+a directory separate from your stock installation. Here the PATH change
+lasts for one command.
+
+```sh
+prefix="$PWD/build/gpu/accelerated"
+cmake --install build/gpu --component slim-gpu --prefix "$prefix"
+PATH="$prefix/bin:$PATH" slim -s 41 -d N=1000 tests/gpu/wf_sexual.slim
+```
+
+### Execution and diagnostics
+
+The production build checks for a usable CUDA device and a compatible
+kernel image after loading the script. If either is missing it runs on
+the CPU without adding a warning. SLiM also runs unsupported operations
+on the CPU. CUDA startup and data movement can outweigh the benefit on
+short runs. Errors after the GPU has taken ownership of state stop the
+run. Retrying a partially executed tick could repeat user code or
+consume random numbers twice.
+
+A normal run leaves stdout and stderr to SLiM. Build timestamps, execution
+times, memory use and the executable path in tree provenance describe
+the actual run. For development, the optional [diagnostic launcher](wf_loop.py)
+enables internal counters. Its options precede the executable name.
+
+```sh
+python3 gpu/wf_loop.py --trace-batches build/gpu/slim_gpu -s 41 tests/gpu/wf_sexual.slim
+```
 
 ## Source map
 
@@ -76,9 +110,8 @@ limit does not cap the number of live IDs in a resident generation.
 
 The [WF eligibility checks](WF_LOOP.md#what-remains-on-the-host) and
 [spatial eligibility checks](SPATIAL.md#what-can-stay-on-the-device)
-are more restrictive. Use `--trace-batches` and `--tree-timing` before
-the executable path to inspect what ran on the device. Run timing
-comparisons without tracing.
+are more restrictive. The diagnostic launcher also accepts `--tree-timing`
+for individual stages. Run timing comparisons without tracing.
 
 The WF loop supports [separate parent pools](WF_LOOP.md#separate-sexes)
 for both fitness-weighted and neutral autosomal models. [Migration and
@@ -90,7 +123,9 @@ See the [paired checks and timings](../benchmarks/gpu/results/gpu_sexes/README.m
 
 ## Check a change
 
-Supply a serial stock executable in `$stock` and install the
+First check the [command line](../tests/gpu/WF_EQUIVALENCE.md#command-line-compatibility)
+against the CPU target from the same build. For model comparisons,
+supply a serial stock executable in `$stock` and install the
 [Python dependencies](../tests/gpu/requirements-wf.txt) for tree checks.
 
 ```sh

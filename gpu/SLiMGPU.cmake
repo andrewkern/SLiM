@@ -45,6 +45,11 @@ install(FILES gpu/wf_loop.py gpu/spatial_replicates.py gpu/wf_example.slim
               tests/gpu/wf_sexual.slim tests/gpu/nonwf_sexual.slim
         DESTINATION share/slim/gpu)
 
+# Opt in with a separate install prefix for workflows that invoke "slim".
+# The normal installation always leaves bin/slim owned by the CPU target.
+install(PROGRAMS "$<TARGET_FILE:slim_gpu>" DESTINATION bin RENAME slim
+        COMPONENT slim-gpu EXCLUDE_FROM_ALL)
+
 # The checks compile the production device routines directly. They are
 # available on demand and do not need a second SLiM or the stock archive.
 add_executable(slim_gpu_check_alias EXCLUDE_FROM_ALL tests/gpu/check_wf_alias.cu)

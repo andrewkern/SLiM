@@ -1,5 +1,6 @@
 // Shared CUDA buffer views and host interfaces for the WF and spatial loops.
 #pragma once
+#include "gpu/common/runtime.h"
 #include <cstdint>
 #include <cstddef>
 struct Pair { int start[2], end[2]; };
@@ -48,7 +49,7 @@ const int *inheritedCounts(const void *pool, int n);
 // Reserve enough space for a typical 100-tick interval between deduplication.
 #include <cstdlib>
 inline int arenaCapacity() {
-    static const int amount = std::getenv("SLIM_GPU_WIDE") ? 1<<26 : 1<<24;
+    static const int amount = slim_gpu::runtime.use("SLIM_GPU_WIDE") ? 1<<26 : 1<<24;
     return amount;
 }
 
@@ -89,8 +90,8 @@ struct RunArena {
 inline RunArena &tallyArena() { static RunArena arena; return arena; }
 inline bool filterEnabled() {
 #ifdef SLIM_GPU_RUN_CACHE
-    static const bool enabled = std::getenv("SLIM_GPU_FILTER") && std::getenv("SLIM_GPU") &&
-        std::getenv("SLIM_GPU_PERSIST") && std::getenv("SLIM_GPU_TALLY");
+    static const bool enabled = slim_gpu::runtime.use("SLIM_GPU_FILTER") &&
+        slim_gpu::runtime.use("SLIM_GPU_PERSIST") && slim_gpu::runtime.use("SLIM_GPU_TALLY");
     return enabled;
 #else
     return false;
@@ -143,7 +144,7 @@ inline Inheritance &inheritance() { static Inheritance state; return state; }
 inline int wfHaplosomes() { return inheritance().size; }
 inline int wfN() { return wfHaplosomes()/2; }
 inline bool mapEnabled() {
-    static const bool enabled = filterEnabled() && std::getenv("SLIM_GPU_MAP");
+    static const bool enabled = filterEnabled() && slim_gpu::runtime.use("SLIM_GPU_MAP");
     return enabled;
 }
 #endif
@@ -184,14 +185,14 @@ struct ParentState {
 };
 inline ParentState &parentState() { static ParentState state; return state; }
 inline bool parentsEnabled() {
-    static const bool enabled = mapEnabled() && std::getenv("SLIM_GPU_PARENTS");
+    static const bool enabled = mapEnabled() && slim_gpu::runtime.use("SLIM_GPU_PARENTS");
     return enabled;
 }
 #endif
 
 #ifndef __CUDACC__
 inline bool tokensEnabled() {
-    static const bool enabled = parentsEnabled() && std::getenv("SLIM_GPU_TOKENS");
+    static const bool enabled = parentsEnabled() && slim_gpu::runtime.use("SLIM_GPU_TOKENS");
     return enabled;
 }
 #endif
@@ -264,11 +265,11 @@ template<class R> void restoreGametes(const uintptr_t *runs, int count) {
 
 #ifndef __CUDACC__
 inline bool editsEnabled() {
-    static const bool enabled = tokensEnabled() && std::getenv("SLIM_GPU_EDITS");
+    static const bool enabled = tokensEnabled() && slim_gpu::runtime.use("SLIM_GPU_EDITS");
     return enabled;
 }
 inline bool flatEnabled() {
-    static const bool enabled = tokensEnabled() && std::getenv("SLIM_GPU_FLAT");
+    static const bool enabled = tokensEnabled() && slim_gpu::runtime.use("SLIM_GPU_FLAT");
     return enabled;
 }
 #endif

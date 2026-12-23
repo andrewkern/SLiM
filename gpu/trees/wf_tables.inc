@@ -4,7 +4,7 @@ auto tryWF = [&]() -> bool {
     if (std::getenv("SLIM_GPU_TREE_TIMING"))
         std::fprintf(stderr,"TREE_ROWS tables %llu %llu %llu\n",(unsigned long long)nodes.num_rows,
                      (unsigned long long)edges.num_rows,(unsigned long long)mutations.num_rows);
-    if (!std::getenv("SLIM_GPU_SIMPLIFY") || !gpuAncestry ||
+    if (!slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY") || !gpuAncestry ||
         chromosomes_.size() != 1 || edges.metadata_length || edges.num_rows < 1 ||
         !treeSimplifyFits(nodes.num_rows,edges.num_rows,mutations.num_rows) || tables.sequence_length > INT32_MAX ||
         tables.sequence_length != int(tables.sequence_length)) return false;
@@ -72,7 +72,7 @@ auto tryWF = [&]() -> bool {
 
     return true;
 };
-if (std::getenv("SLIM_GPU_SIMPLIFY")) {
+if (slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY")) {
     const bool audit = std::getenv("SLIM_GPU_CHECK_TREES") != nullptr;
     tsk_table_collection_t reference{};
     if (audit) {

@@ -8,8 +8,8 @@ auto simplify = [&]() -> int {
     auto &edges = tables.edges;
     auto &mutations = tables.mutations;
 #include "gpu/trees/wf_tables.inc"
-    if (!std::getenv("SLIM_GPU_TREES") || !std::getenv("SLIM_GPU_PRUNE") ||
-        !std::getenv("SLIM_GPU_COMPACT") || nodes.num_rows < 4096 ||
+    if (!slim_gpu::runtime.use("SLIM_GPU_TREES") || !slim_gpu::runtime.use("SLIM_GPU_PRUNE") ||
+        !slim_gpu::runtime.use("SLIM_GPU_COMPACT") || nodes.num_rows < 4096 ||
         nodes.num_rows > (1u << 24) || chromosomes_.size() != 1 ||
         !(flags & TSK_SIMPLIFY_NO_FILTER_NODES) || !(flags & TSK_SIMPLIFY_NO_UPDATE_SAMPLE_FLAGS))
         return tsk_table_collection_simplify(&tables, samples.data(), samples.size(), flags, nullptr);

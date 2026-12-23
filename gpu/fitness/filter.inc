@@ -60,6 +60,8 @@ used = all.used;
 if (map >= 0) {
     plan.tick = tick;
     plan.generation = all.generation;
+}
+if (map >= 0 && slim_gpu::runtime.reports) {
     static uint64_t batchesMapped = 0, inherited = 0;
     static unsigned mappedEpoch = 0;
     if (mappedEpoch!=replicateEpoch()) {

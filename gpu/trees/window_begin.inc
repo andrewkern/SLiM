@@ -1,6 +1,6 @@
 auto &window = treeWindow();
 const bool bufferedTrees = recordTrees && residentEdits && !species_.PedigreesEnabledByUser() &&
-    std::getenv("SLIM_GPU_WINDOW") && std::getenv("SLIM_GPU_SIMPLIFY");
+    slim_gpu::runtime.use("SLIM_GPU_WINDOW") && slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY");
 if (!bufferedTrees || window.rows.size()==windowGenerations) window.flush();
 treeRequest().window = bufferedTrees;
 if (bufferedTrees && window.rows.empty()) {

@@ -5,7 +5,7 @@ bool eligible = (flatEnabled() || editsEnabled()) && canDeferGametes(source_subp
 if (!eligible) view.flush();
 bool defer = eligible && flatEnabled();
 EditBatch *edits = eligible && editsEnabled() ? editBatch() : nullptr;
-static const bool residentRequested = std::getenv("SLIM_GPU_RESIDENT_EDITS") != nullptr;
+static const bool residentRequested = slim_gpu::runtime.use("SLIM_GPU_RESIDENT_EDITS");
 bool residentEdits = defer && edits && residentRequested;
 int editCount = 0, outputSize = 0;
 bool deviceInputs = false;

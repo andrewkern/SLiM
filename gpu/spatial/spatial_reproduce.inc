@@ -1,7 +1,7 @@
 // Use the CUDA snapshot directly for a nearest-mate block. Decide on
 // fallback before borrowing the shuffle buffer or drawing either gamete.
 auto tryMating = [&]() -> bool {
-    if (!std::getenv("SLIM_GPU_SPATIAL") || !std::getenv("SLIM_GPU") ||
+    if (!slim_gpu::runtime.use("SLIM_GPU_SPATIAL") ||
         std::getenv("SLIM_GPU_NO_MATING") || parent_subpop_size_<2 || sex_enabled_ ||
         species_.SpatialDimensionality()!=2 || registered_reproduction_callbacks_.size()!=1 ||
         !registered_modify_child_callbacks_.empty() || !registered_mutation_callbacks_.empty() ||

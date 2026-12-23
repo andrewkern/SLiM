@@ -3,15 +3,21 @@
 Use the same serial `slim_gpu` build for WF simulations and the
 [spatial nonWF example](../tests/gpu/nonwf_spatial.slim). Its population size is set
 at run time. Newborns compete with older individuals and the number of
-survivors varies from tick to tick. The GPU path is opt-in.
+survivors varies from tick to tick. The GPU path is selected automatically.
 
 ## Run the example
 
 From the source root, [build the serial executable](WF_LOOP.md#build-and-run).
 Use the regular CUDA build. Enabling `SLIM_GPU_TIMING` omits the
-resident spatial loop. Choose an available GPU and a CPU in your
-affinity mask. Give each recorded run its own directory because the
-model writes `final.trees` in its working directory.
+resident spatial loop. Run the script directly with SLiM's usual options.
+
+```sh
+build/gpu/slim_gpu -s 41 -d N=10000 -d FINAL_TICK=140 tests/gpu/nonwf_spatial.slim
+```
+
+For a separate diagnostic run with tree recording and device counters,
+choose an available GPU. Give each recorded run its own directory
+because the model writes `final.trees` in its working directory.
 
 ```sh
 d=$PWD/benchmarks/gpu
@@ -44,7 +50,7 @@ axis** in habitat units. The example uses a periodic unit square.
 This run gives sons four times the dispersal scale of daughters.
 
 ```sh
-python3 gpu/wf_loop.py --trace-batches build/gpu/slim_gpu -s 41 -d N=10000 \
+build/gpu/slim_gpu -s 41 -d N=10000 \
     -d DAUGHTER_SD=0.002 -d SON_SD=0.008 tests/gpu/nonwf_sexual.slim
 ```
 

@@ -94,6 +94,7 @@ inline WFRecords &wfRecords() { static WFRecords records; return records; }
 struct SimplifyStats { uint64_t calls = 0, accelerated = 0; };
 inline SimplifyStats &simplifyStats() { static SimplifyStats stats; return stats; }
 inline void reportSimplify(bool done) {
+    if (!slim_gpu::runtime.reports) return;
     auto &stats = simplifyStats();
     stats.accelerated += done;
     std::fprintf(stderr,"WF_SIMPLIFY %llu %llu\n",(unsigned long long)stats.accelerated,(unsigned long long)++stats.calls);

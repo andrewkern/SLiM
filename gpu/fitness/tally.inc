@@ -10,7 +10,7 @@ if (traceTally) {
                   << " haplosomes " << chromosome->tallied_haplosome_count_ << std::endl;
     over = exceeded;
 }
-if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
+if (slim_gpu::runtime.use("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
     chromosome->Type() == ChromosomeType::kA_DiploidAutosome &&
     chromosome->tallied_haplosome_count_ > 0 &&
     mutation_block->last_used_index_ >= 0 && mutation_block->last_used_index_ < Batch::maxIDs) {
@@ -88,22 +88,24 @@ if (std::getenv("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
                 }
         }
         std::memcpy(refcount_block_ptr, data->counts, entries*sizeof(int));
-        static uint64_t calls = 0, bytes = 0, hits = 0, misses = 0;
-        static double packing = 0, device = 0;
         ++generationLoop().tally;
-        if (calls++) {
-            packing += std::chrono::duration<double>(packed-start).count();
-            device += std::chrono::duration<double>(returned-packed).count();
-            bytes += n*sizeof(WeightedRun)+(entries+arena.used)*sizeof(int);
-            hits += arena.hits; misses += arena.misses;
+        if (slim_gpu::runtime.reports) {
+            static uint64_t calls = 0, bytes = 0, hits = 0, misses = 0;
+            static double packing = 0, device = 0;
+            if (calls++) {
+                packing += std::chrono::duration<double>(packed-start).count();
+                device += std::chrono::duration<double>(returned-packed).count();
+                bytes += n*sizeof(WeightedRun)+(entries+arena.used)*sizeof(int);
+                hits += arena.hits; misses += arena.misses;
+            }
+            if (calls % 100 == 0 && countBatches)
+                std::cerr << "RUN_COUNTS " << countBatches << std::endl;
+            if (calls % 400 == 1 && std::getenv("SLIM_GPU_VERIFY"))
+                std::cerr << "TALLY_ARENA " << calls << " " << arena.generation << std::endl;
+            if (calls % 400 == 0 || calls % 400 == 1)
+                std::cerr << "TALLY " << calls << " " << community_.Tick() << " " << packing << " "
+                          << device << " " << bytes << " " << hits << " " << misses << std::endl;
         }
-        if (calls % 100 == 0 && countBatches)
-            std::cerr << "RUN_COUNTS " << countBatches << std::endl;
-        if (calls % 400 == 1 && std::getenv("SLIM_GPU_VERIFY"))
-            std::cerr << "TALLY_ARENA " << calls << " " << arena.generation << std::endl;
-        if (calls % 400 == 0 || calls % 400 == 1)
-            std::cerr << "TALLY " << calls << " " << community_.Tick() << " " << packing << " "
-                      << device << " " << bytes << " " << hits << " " << misses << std::endl;
         if (p_clock_for_mutrun_experiments)
             chromosome->StopMutationRunExperimentClock("_TallyMutationReferences_FAST_FromMutationRunUsage()");
         return true;

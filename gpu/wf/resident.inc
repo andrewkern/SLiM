@@ -28,7 +28,7 @@ auto tryResidentWF = [&]() {
     if (structured && &p_subpop!=subpops_.begin()->second)
         return state.structured && plan.tick==community_.Tick();
     if (!loopRequested() || !generationLoop().allowed || !flatEnabled() || !editsEnabled() ||
-        !std::getenv("SLIM_GPU_RESIDENT_EDITS") || std::getenv("SLIM_GPU_VERIFY") ||
+        !slim_gpu::runtime.use("SLIM_GPU_RESIDENT_EDITS") || std::getenv("SLIM_GPU_VERIFY") ||
         community_.AllSpecies().size()!=1 ||
         (structured && (std::getenv("SLIM_GPU_NO_DEMES") || !removed_subpops_.empty())) ||
         (!sex_enabled && prevent_incidental_selfing) ||
@@ -36,8 +36,8 @@ auto tryResidentWF = [&]() {
         species_.IsNucleotideBased() || species_.PedigreesEnabledByUser() ||
         p_subpop.subpop_fitness_scaling_!=1. || Individual::s_any_individual_fitness_scaling_set_ ||
         species_.Traits().size()!=1 || !species_.HasImplicitTrait()) return false;
-    const bool recordTrees = recording_tree_sequence && std::getenv("SLIM_GPU_TREES") &&
-        std::getenv("SLIM_GPU_WINDOW") && std::getenv("SLIM_GPU_SIMPLIFY") &&
+    const bool recordTrees = recording_tree_sequence && slim_gpu::runtime.use("SLIM_GPU_TREES") &&
+        slim_gpu::runtime.use("SLIM_GPU_WINDOW") && slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY") &&
         MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividualCrossed_1CH_A<1,true,true,false>;
     if (!recordTrees &&
         MungeIndividualCrossed_TEMPLATED != &Subpopulation::MungeIndividualCrossed_1CH_A<1,false,false,false>)

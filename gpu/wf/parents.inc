@@ -10,7 +10,7 @@ auto &state = parentState();
 const auto *table = static_cast<const gsl_ran_discrete_t *>(state.table);
 bool fixed0 = MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividualCrossed_1CH_A<0,false,false,false>;
 bool fixed1 = MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividualCrossed_1CH_A<1,false,false,false>;
-bool recordTrees = std::getenv("SLIM_GPU_TREES") && tokensEnabled() &&
+bool recordTrees = slim_gpu::runtime.use("SLIM_GPU_TREES") && tokensEnabled() &&
     MungeIndividualCrossed_TEMPLATED == &Subpopulation::MungeIndividualCrossed_1CH_A<1,true,true,false>;
 fixed1 |= recordTrees;
 TreeClock parentClock("parents");
@@ -29,7 +29,7 @@ if (gpuHandled) {
 #endif
 #include "gpu/wf/gametes.inc"
 #include "gpu/trees/tree_edits.inc"
-    static const bool directRequested = std::getenv("SLIM_GPU_DIRECT") && !std::getenv("SLIM_GPU_VERIFY");
+    static const bool directRequested = slim_gpu::runtime.use("SLIM_GPU_DIRECT") && !std::getenv("SLIM_GPU_VERIFY");
     bool unitChildren = residentEdits && fixed1 && directRequested;
     // In a deferred generation the flat buffer owns the current run pointers.
     // Keep patches separate until resolveParents has consumed the old buffer.
@@ -234,25 +234,28 @@ if (gpuHandled) {
     timing.parentTrip += std::chrono::duration<double>(resolved-assembled).count();
 #endif
     plan.recorded = wfHaplosomes();
-    static uint64_t parentBatches = 0, deferredBatches = 0, constructed = 0, eventCount = 0;
-    deferredBatches += defer;
-    constructed += editCount;
-    static uint64_t deviceEdits = 0;
-    if (deviceInputs) deviceEdits += editCount;
-    eventCount += plan.patches;
-    if ((parentBatches+1)%100 == 0 && (flatEnabled() || editsEnabled()))
-        std::cerr << "GAMETE_BATCH " << parentBatches+1 << " " << deferredBatches << " "
-                  << constructed << " " << eventCount << std::endl;
-    if (residentRequested && (parentBatches+1)%100 == 0) {
-        if (std::getenv("SLIM_GPU_TREE_TIMING"))
-            std::cerr << "DEVICE_INPUTS " << deviceEdits << " " << constructed << std::endl;
-        auto &traffic = editTraffic();
-        std::cerr << "RESIDENT_EDITS " << parentBatches+1 << " " << traffic.edits << " "
-                  << traffic.reserved << " " << traffic.restored << std::endl;
-    }
     ++generationLoop().parents;
-    if (++parentBatches % 100 == 0)
-        std::cerr << (runs ? "TOKENS " : "PARENTS ") << parentBatches << " " << community_.Tick() << std::endl;
+    if (slim_gpu::runtime.reports) {
+        static uint64_t parentBatches = 0, deferredBatches = 0, constructed = 0, eventCount = 0;
+        static uint64_t deviceEdits = 0;
+        deferredBatches += defer;
+        constructed += editCount;
+        if (deviceInputs) deviceEdits += editCount;
+        eventCount += plan.patches;
+        if (++parentBatches % 100 == 0) {
+            if (flatEnabled() || editsEnabled())
+                std::cerr << "GAMETE_BATCH " << parentBatches << " " << deferredBatches << " "
+                          << constructed << " " << eventCount << std::endl;
+            if (residentRequested) {
+                if (std::getenv("SLIM_GPU_TREE_TIMING"))
+                    std::cerr << "DEVICE_INPUTS " << deviceEdits << " " << constructed << std::endl;
+                auto &traffic = editTraffic();
+                std::cerr << "RESIDENT_EDITS " << parentBatches << " " << traffic.edits << " "
+                          << traffic.reserved << " " << traffic.restored << std::endl;
+            }
+            std::cerr << (runs ? "TOKENS " : "PARENTS ") << parentBatches << " " << community_.Tick() << std::endl;
+        }
+    }
 } else {
     // Keep plan.active set on the fallback path. HaplosomeCrossed()
     // can still record the source of each unedited haplosome.

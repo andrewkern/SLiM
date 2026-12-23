@@ -8,7 +8,7 @@ install(FILES tests/gpu/WF_EQUIVALENCE.md tests/gpu/requirements-wf.txt
               tests/gpu/wf_fluctuating.slim tests/gpu/wf_two_pop.slim tests/gpu/wf_multi_pop.slim
               tests/gpu/nonwf_overlap.slim tests/gpu/nonwf_spatial.slim tests/gpu/wf_transitions.slim
               tests/gpu/nonwf_sexual.slim tests/gpu/wf_sexual.slim tests/gpu/sex_cases.py
-              tests/gpu/check_sex_boundaries.py
+              tests/gpu/check_sex_boundaries.py tests/gpu/check_cli.py
               tests/gpu/spatial_queries.slim tests/gpu/check_spatial_queries.py
               tests/gpu/spatial_cases.py tests/gpu/check_wf_models.py tests/gpu/stock_cache.py
               tests/gpu/validate_merge.py tests/gpu/verify_gametes.py
@@ -49,6 +49,20 @@ endif()
 # Configuring on a build host does not require access to a CUDA device.
 if(BUILD_SLIM_GPU)
   option(TEST_SLIM_GPU "Build and run the on-device CUDA checks with CTest" OFF)
+  if(TEST_WF_EQUIVALENCE AND NOT SLIM_GPU_TIMING AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(wf_cli_check "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/check_cli.py"
+        "$<TARGET_FILE:${TARGET_NAME_SLIM}>" "$<TARGET_FILE:slim_gpu>")
+    add_test(NAME testGPUCommandLineCPU COMMAND ${wf_cli_check}
+             --install "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}")
+    add_test(NAME testGPUSLiM COMMAND slim_gpu -testSLiM)
+    add_test(NAME testGPUEidos COMMAND slim_gpu -testEidos)
+    if(TEST_SLIM_GPU)
+      add_test(NAME testGPUCommandLine COMMAND ${wf_cli_check} --device)
+      add_test(NAME testGPUSexBoundaries COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/check_sex_boundaries.py"
+               "$<TARGET_FILE:${TARGET_NAME_SLIM}>" "$<TARGET_FILE:slim_gpu>")
+      set_tests_properties(testGPUCommandLine testGPUSexBoundaries PROPERTIES LABELS gpu RESOURCE_LOCK cuda_device)
+    endif()
+  endif()
   if(TEST_SLIM_GPU)
     set_target_properties(slim_gpu_check_alias slim_gpu_check_spatial_format slim_gpu_check_product
                           PROPERTIES EXCLUDE_FROM_ALL FALSE)
@@ -59,10 +73,5 @@ if(BUILD_SLIM_GPU)
     add_test(NAME testGPUSpatialFormat COMMAND slim_gpu_check_spatial_format)
     add_test(NAME testGPUWFProduct COMMAND slim_gpu_check_product)
     set_tests_properties(testGPUSpatialFormat testGPUWFProduct PROPERTIES LABELS gpu RESOURCE_LOCK cuda_device)
-    if(TEST_WF_EQUIVALENCE AND NOT SLIM_GPU_TIMING AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-      add_test(NAME testGPUSexBoundaries COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/check_sex_boundaries.py"
-               "$<TARGET_FILE:${TARGET_NAME_SLIM}>" "$<TARGET_FILE:slim_gpu>")
-      set_tests_properties(testGPUSexBoundaries PROPERTIES LABELS gpu RESOURCE_LOCK cuda_device)
-    endif()
   endif()
 endif()

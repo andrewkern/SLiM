@@ -165,6 +165,7 @@ struct WFLoop {
         tallyArena().reset();
     }
     void report() const {
+        if (!slim_gpu::runtime.reports) return;
         std::fprintf(stderr,"WF_POSITIONS %llu %llu\n",(unsigned long long)mutations,
                      (unsigned long long)crossovers);
         std::fprintf(stderr,"WF_LOOP %d %d %d %d %d %d %d %d %d %d %llu %d %d %d %d\n",
@@ -177,6 +178,7 @@ struct WFLoop {
         // draw, let SLiM check the final two fitness totals at handoff.
         if (active && (demographic || structured || (females && !uniform && fitnessReady))) flush(true);
         else drain();
+        if (!slim_gpu::runtime.reports) return;
         // Many generated models have first() only at startup. Report
         // actual completed generations even when output is in late().
         std::fprintf(stderr,"WF_SEX %d %d\n",weightedSexSteps,uniformSexSteps);
@@ -187,7 +189,7 @@ struct WFLoop {
 };
 inline WFLoop &generationLoop() { static WFLoop state; return state; }
 inline bool loopRequested() {
-    static const bool enabled = std::getenv("SLIM_GPU_LOOP") != nullptr;
+    static const bool enabled = slim_gpu::runtime.use("SLIM_GPU_LOOP");
     return enabled;
 }
 #endif
