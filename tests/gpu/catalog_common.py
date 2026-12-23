@@ -92,7 +92,7 @@ COUNTERS = re.compile(
     rb"(?:DIRECT|EARLY_GPU|RUN_COUNTS) \d+|"
     rb"(?:MAPPED|PARENTS|TOKENS|WF_POSITIONS|WF_SIMPLIFY|WF_SEX)(?: \d+){2}|"
     rb"(?:RESIDENT|WF_RECORDS|WINDOW_ROWS)(?: \d+){3}|"
-    rb"(?:GAMETE_BATCH|RESIDENT_EDITS|STATE_ROWS)(?: \d+){4}|"
+    rb"(?:GAMETE_BATCH|RESIDENT_EDITS|STATE_ROWS|WF_DEMES)(?: \d+){4}|"
     rb"WF_LOOP(?: \d+){15})\n")
 MEMORY = re.compile(rb"// \*+ (?:Initial|Peak) memory usage: \d+ bytes \(.*\)\n")
 
@@ -101,6 +101,7 @@ def diagnostics(path, *, gpu, nested):
     markers = set()
     accelerated = calls = 0
     weighted = uniform = 0
+    demes = resized = migration = births = 0
     lines = []
     with path.open("rb") as stream:
         for line in stream:
@@ -116,6 +117,12 @@ def diagnostics(path, *, gpu, nested):
                     w, u = map(int, values.split())
                     weighted += w
                     uniform += u
+                elif name == b"WF_DEMES":
+                    d, r, m, b = map(int, values.split())
+                    demes += d
+                    resized += r
+                    migration += m
+                    births += b
             elif nested and MEMORY.fullmatch(line):
                 # The two Python drivers pass -m. Keep the message but ignore
                 # process memory consumption when comparing the diagnostics.
@@ -124,7 +131,9 @@ def diagnostics(path, *, gpu, nested):
                 lines.append(line)
     return b"".join(lines), dict(markers=",".join(sorted(markers)),
                                  gpu_simplifications=accelerated, simplifications=calls,
-                                 wf_sex_weighted=weighted, wf_sex_uniform=uniform)
+                                 wf_sex_weighted=weighted, wf_sex_uniform=uniform,
+                                 wf_deme_steps=demes, wf_resize_steps=resized,
+                                 wf_migration_steps=migration, wf_deme_births=births)
 
 
 def validate_options(parser, args):

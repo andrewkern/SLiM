@@ -81,6 +81,23 @@ def main(stock, gpu, stress=False):
             if a.returncode or wf_loop.report(b.stderr).verified_generations != 6:
                 raise RuntimeError(f"Missing parent audit at N={n}, ratio={ratio}\n{b.stderr}")
 
+        # A 32-generation window at this size exceeds the fixed-width
+        # sampler's 64-candidate buffer. Exercise the ordered device
+        # selection across source populations and check the next draws.
+        migrating = wf + """
+1 early() {
+    sim.addSubpop("p7", 7013, sexRatio=0.38);
+    p1.setMigrationRates(p7, 0.03);
+    p7.setMigrationRates(p1, 0.08);
+}
+33 late() { catn(sum(p1.individuals.migrant)); catn(sum(p7.individuals.migrant)); }
+"""
+        a, b = compare(stock, gpu, migrating, 41, "N=100000", "MALE_FRACTION=0.57",
+                       "NEUTRAL=T", "MU=0.", "RR=1.28e-9", "FINAL_TICK=34", audit=True)
+        if (a.returncode or wf_loop.report(b.stderr).verified_generations != 33 or
+                "WF_RESTORE 33 33 " not in b.stderr or "WF_DEMES 34 0 34 " not in b.stderr):
+            raise RuntimeError(f"Missing multi-deme parent audit\n{b.stderr}")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

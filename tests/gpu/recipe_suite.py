@@ -379,6 +379,7 @@ def compare(recipe, runs):
 FIELDS = ("case_id kind file result seed stock_exit gpu_exit stdout_exact stderr_exact diagnostics_match "
           "files_exact quiet output_files table_matches edits stock_s gpu_s speedup stock_cpu gpu_cpu "
           "device markers gpu_simplifications simplifications wf_sex_weighted wf_sex_uniform "
+          "wf_deme_steps wf_resize_steps wf_migration_steps wf_deme_births "
           "stock_end_tick gpu_end_tick draws_exact "
           "snapshots_exact stock_stdout_sha256 gpu_stdout_sha256 detail").split()
 MATCH = {"byte_match", "tables_match"}

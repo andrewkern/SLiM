@@ -243,7 +243,10 @@ __global__ void wfSquash(WFWork w, const int *order, int n) {
     if (i >= n) return;
     WFEdge e = w.result[order[i]];
     if (i && adjacent(w.result[order[i-1]], e)) {
-        w.edges[i].parent = -1;
+        // DeviceSelect loads the whole edge before testing its parent.
+        // A dense recombination window can emit more rows than the
+        // input, so this slot need not have held an initialized edge.
+        w.edges[i] = {0,0,-1,0};
         return;
     }
     for (int j=i+1; j<n; ++j) {

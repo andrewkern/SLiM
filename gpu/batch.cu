@@ -38,6 +38,7 @@ struct KernelTimer {
 #include "gpu/wf/wf_alias.cuh"
 #include "gpu/wf/wf_events.cuh"
 #include "gpu/wf/wf_loop.cuh"
+#include "gpu/wf/deme_parents.cuh"
 #include "gpu/trees/wf_records.cuh"
 #include "gpu/trees/wf_tracked.cuh"
 #include "gpu/spatial/spatial.cuh"

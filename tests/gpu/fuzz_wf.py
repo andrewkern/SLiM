@@ -267,7 +267,7 @@ def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
     if result["verified"] != (steps if mode == "audit" else 0):
         return "Incomplete resident audit"
     if trial.sex_path:
-        return sex_cases.wf_coverage(trial, result, stderr)
+        return sex_cases.wf_coverage(trial, result, stderr, record)
     if trial.scenario in ("runtime", "fluctuating"):
         if trial.scenario == "fluctuating":
             # The last first() observation at tick 33 invalidates the

@@ -103,6 +103,84 @@ def cases():
                        '    defineConstant("RADIUS",'),
                       ("fitnessScaling = N / density", "fitnessScaling = CAPACITY / density")))
 
+    # Append new cases so the existing stock archive keeps its seed sequence.
+    extra_deme = """
+1 early() {
+    sim.addSubpop("p7", 317, sexRatio=0.35);
+    p1.setMigrationRates(p7, 0.10);
+    p7.setMigrationRates(p1, 0.25);
+}
+"""
+    growth = """
+function (void)dbg(string$ s, [integer$ debug_level = 2]) {
+    if (verbosity >= debug_level) { catn(community.tick + ": " + s); }
+}
+20:85 late() {
+    dbg(self.source);
+    gx = community.tick - 19;
+    size = asInteger(round(317 * exp(0.019 * gx)));
+    p7.setSubpopulationSize(size);
+    p1.setSubpopulationSize(500 - 5 * gx);
+}
+"""
+
+    def demographic(name, path, *, n=221, steps=103, extra="", changes=(), defines=()):
+        probes = """for (p in sim.subpopulations) {
+        catn(c(p.id, p.individualCount, p.firstMaleIndex));
+        catn(p.individuals.migrant);
+        catn(p.individuals.sex);
+    }
+    sim.outputFull();"""
+        return case(name, n, path, steps=steps, extra=extra_deme + extra,
+                    changes=(("sim.outputFull();", probes), *changes),
+                    defines=("NEUTRAL=T", "MU=0.", "MALE_FRACTION=0.54", *defines))
+
+    yield demographic("deme_migration", "demes")
+    yield demographic("deme_zero_crossover", "demes", defines=("RR=0.",))
+    yield demographic("deme_rare_rejections", "demes", n=50003, steps=36,
+                      changes=(("Interval=11", "Interval=71"),))
+    yield demographic("deme_dense", "demes", defines=("RR=1.5e-6",), extra="""
+1 early() {
+    sim.addSubpop("p3", 173);
+    p3.setMigrationRates(c(p7, p1), c(0.35, 0.65));
+    p7.setMigrationRates(p1, 1.0);
+}
+""")
+    yield demographic("deme_growth", "growth", extra=growth, defines=("verbosity=2",))
+    yield demographic("deme_early_growth", "growth", extra="""
+18:84 first() { p1.setSubpopulationSize(community.tick * 9); }
+15:85 early() { p7.setSubpopulationSize(950 - community.tick * 11); }
+""", changes=(("Interval=11", "Interval=1"),))
+    yield demographic("deme_map_growth", "growth", extra=growth, defines=("verbosity=0",),
+                      changes=(("Interval=11", "Interval=97"), ("initializeRecombinationRate(RR);",
+                                "initializeRecombinationRate(c(0., 2e-8, 5e-9), c(3000, 99990, 999999));")))
+    yield demographic("deme_split_pulse", "deme_resume", extra="""
+23 late() {
+    sim.addSubpopSplit("p3", 231, p7);
+    p3.setMigrationRates(c(p1, p7), c(0.35, 0.65));
+}
+24 late() { p3.setMigrationRates(c(p1, p7), c(0., 0.)); }
+47 late() { p7.setSubpopulationSize(0); }
+51 early() { p1.setSexRatio(0.17); }
+63 late() { catn(p1.individuals.migrant); catn(rdunif(13, max=12345)); }
+""")
+    # The name of a logging helper is insufficient to bypass a boundary.
+    yield demographic("deme_live_helper", "deme_resume", extra=growth.replace(
+        "if (verbosity >= debug_level)", "if (any(p7.individuals.migrant))"))
+    yield case("deme_forward_mutations", 223, "fallback", defines=("NEUTRAL=T",), extra=extra_deme)
+    yield demographic("deme_adaptive", "demes", steps=271,
+                      changes=(("initializeSLiMOptions(doMutationRunExperiments=F);", ""),))
+    yield case("deme_isolated", 131, "isolated", defines=("NEUTRAL=T", "MU=0."),
+               extra='\n1 early() { sim.addSubpop("p8", 129); }\n')
+    yield case("deme_single_growth", 350, "isolated_growth", defines=("NEUTRAL=T", "MU=0."),
+               changes=(("initializeSLiMOptions(doMutationRunExperiments=F);", ""),),
+               extra="\n15:85 late() { p1.setSubpopulationSize(p1.individualCount + 3); }\n")
+    yield demographic("deme_remember", "deme_resume", extra="""
+19 late() { if (RECORD) sim.treeSeqRememberIndividuals(p7.individuals[0:5]); }
+33 early() { p1.setSexRatio(0.75); }
+45 late() { catn(p7.individuals.migrant); }
+""")
+
 
 def distances(path, founders):
     """Use the living parent links to recover the two Gaussian scales."""
@@ -146,11 +224,14 @@ def check_censuses(stdout):
             raise ValueError("Incorrect female/male boundary")
 
 
-def wf_coverage(trial, result, stderr):
+def wf_coverage(trial, result, stderr, record):
     path = trial.sex_path
     steps = result["steps"]
+    # The last WF_LOOP report precedes the final first() observation.
+    # A terminal reproduction can add a separate interval at shutdown.
+    measured = stderr.rpartition("WF_LOOP ")[0] or stderr
     intervals = [tuple(map(int, row)) for row in
-                 re.findall(r"^WF_RESTORE (\d+) (\d+) (\d+) ([01])$", stderr, re.M)]
+                 re.findall(r"^WF_RESTORE (\d+) (\d+) (\d+) ([01])$", measured, re.M)]
     if path == "fallback":
         return "Unexpected resident WF steps" if steps or intervals else ""
     if path == "observed":
@@ -159,6 +240,26 @@ def wf_coverage(trial, result, stderr):
         return f"Incomplete separate-sex WF coverage for {steps} steps, intervals {intervals}"
     if path == "resume" and result["entries"] < 3:
         return "Expected WF re-entry after size and sex ratio changes"
+    if path in ("demes", "growth", "isolated", "isolated_growth", "deme_resume"):
+        totals = re.findall(r"^WF_DEMES (\d+) (\d+) (\d+) (\d+)$", stderr, re.M)
+        if len(totals) != 1:
+            return "Missing demographic completion counters"
+        done, resized, migrating, births = map(int, totals[0])
+        if done not in (steps, steps + 1) or births < 2 * done:
+            return f"Inconsistent demographic coverage {totals}"
+        if path == "deme_resume":
+            if len(intervals) < 3 or not migrating:
+                return "Expected demographic handoffs at script observations"
+            if trial.case.family == "deme_live_helper" and len(intervals) != 67:
+                return "Expected a handoff for every call to the live logging helper"
+        elif (steps != trial.case.ticks or len(intervals) != 1 or
+              migrating != (0 if path.startswith("isolated") else done) or
+              (resized < 60 if path.endswith("growth") else resized != 0)):
+            return f"Expected uninterrupted demographic reproduction, saw {intervals} and {totals}"
+        elif record:
+            interval = int(re.search(r"simplificationInterval=(\d+)", trial.case.script)[1])
+            if result["resident_simplified"] != steps // interval:
+                return "Expected every scheduled demographic simplification to stay resident"
     if path in ("weighted", "uniform"):
         expected = trial.case.ticks - int(path == "weighted")
         if steps != expected or len(intervals) != 1 or intervals[0][3] != int(path == "uniform"):

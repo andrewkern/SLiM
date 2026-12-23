@@ -43,6 +43,9 @@
 #ifdef SLIM_USE_CUDA
 #include "gpu/integration/parent_table.h"
 #include "gpu/spatial/spatial_plan.h"
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/integration/resize.h"
+#endif
 #endif
 
 
@@ -247,7 +250,13 @@ void Subpopulation::GenerateChildrenToFitWF()
 	if (new_individual_count > old_individual_count)
 	{
 		// We also have to make space for the pointers to the haplosomes and individuals
-		child_individuals_.reserve(new_individual_count);
+#ifdef SLIM_GPU_RESIDENT
+		// Avoid copying the entire pointer vector at every step of growth.
+		if (generationLoop().demographic && size_t(new_individual_count) > child_individuals_.capacity())
+			child_individuals_.reserve(std::max(size_t(new_individual_count), child_individuals_.capacity() * 5 / 4));
+		else
+#endif
+			child_individuals_.reserve(new_individual_count);
 		
 		if (species_.HasGenetics())
 		{
@@ -334,7 +343,12 @@ void Subpopulation::GenerateChildrenToFitWF()
 		else if (first_male_index >= child_subpop_size_)
 			EIDOS_TERMINATION << "ERROR (Subpopulation::GenerateChildrenToFitWF): sex ratio of " << sex_ratio << " produced no males." << EidosTerminate();
 		
-		WipeIndividualsAndHaplosomes(child_individuals_, new_individual_count, first_male_index);
+#ifdef SLIM_GPU_RESIDENT
+		if (generationLoop().demographic)
+			slim_gpu::resizeDeme(child_individuals_, old_individual_count, first_male_index, species_.Chromosomes()[0]);
+		else
+#endif
+			WipeIndividualsAndHaplosomes(child_individuals_, new_individual_count, first_male_index);
 	}
 	else
 	{

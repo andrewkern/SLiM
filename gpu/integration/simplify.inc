@@ -1,6 +1,7 @@
 // Species::SimplifyAllTreeSequences(). Dispatch the active recorder before
 // falling back to SLiM's tables, which requires materializing pending rows.
 #ifdef SLIM_GPU_RESIDENT
+if (generationLoop().demographic) slim_gpu::demes().submit();
 if (spatial::trySimplify(*this)) {
     auto &mutations = treeseq_[0].tables_.mutations;
     auto &pool = wfPool();

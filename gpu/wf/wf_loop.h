@@ -45,6 +45,16 @@ struct WFNeutralSeed {
     const Entry *entries;
     bool empty;
 };
+// A contiguous group of children sharing a source population. Parent
+// offsets are in diploids, relative to the preceding packed generation.
+// The exclusive end is a haplosome offset across the entire batch.
+struct WFParentGroup {
+    int end, base[2];
+    uint32_t scale[2], limit[2];
+};
+uint64_t wfDemeParents(uint64_t seed,int count,int lastWidth,const WFParentGroup *groups,int groupCount,
+                       const uint64_t *bits,int words,int remaining,const WindowCut *cuts,int cutCount,
+                       bool recording,HaploIndex *audit);
 void wfStart(int n, int females, int map, int used, int longest, int entries, const ParentSeed *powers,
              const int *registry, int registered, const double *initialFitness,const WFNeutralSeed *neutral);
 bool wfFits(int editCount, int newCount, int entries);
@@ -87,7 +97,9 @@ struct WFLoop {
         std::vector<WFNew> added;
         std::vector<WFSpan> verify;
     } queue[wfDepth];
-    bool active = false, allowed = false, fitnessReady = false;
+    bool active = false, allowed = false, fitnessReady = false, demographic = false;
+    int demeSteps = 0, resizeSteps = 0, migrantSteps = 0;
+    uint64_t demeBirths = 0;
     int females = 0;  // zero for hermaphrodites, otherwise the first male index
     bool uniform = false;
     int weightedSexSteps = 0, uniformSexSteps = 0;
@@ -119,6 +131,7 @@ struct WFLoop {
         drain();
         active = false;
         restore();
+        demographic = false;
         retire = restore = nullptr;
         inheritance().invalidate();
         tallyArena().reset();
@@ -134,11 +147,14 @@ struct WFLoop {
         if (!weightedSexSteps && !uniformSexSteps) return;
         // Selection validates the preceding generation. Without another
         // draw, let SLiM check the final two fitness totals at handoff.
-        if (active && females && !uniform && fitnessReady) flush();
+        if (active && (demographic || (females && !uniform && fitnessReady))) flush();
         else drain();
         // Many generated models have first() only at startup. Report
         // actual completed generations even when output is in late().
         std::fprintf(stderr,"WF_SEX %d %d\n",weightedSexSteps,uniformSexSteps);
+        if (demeSteps)
+            std::fprintf(stderr,"WF_DEMES %d %d %d %llu\n",demeSteps,resizeSteps,migrantSteps,
+                         (unsigned long long)demeBirths);
     }
 };
 inline WFLoop &generationLoop() { static WFLoop state; return state; }

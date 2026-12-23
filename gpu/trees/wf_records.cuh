@@ -7,6 +7,7 @@ struct Storage {
     GPUArray<WFRecordedNode> nodes, output;
     GPUArray<WFEdge> edges, extra;
     GPUArray<WFGeneration> rows;
+    GPUArray<WFRegion> regions;
     GPUArray<int> bases, size, index;
     void *scratch = nullptr;
     size_t bytes = 0;
@@ -48,18 +49,19 @@ __global__ void previousEdges(EdgeColumns out,const WFEdge *edges,int count,int 
 // order. Group just the new parents by birth cohort and ID. The sweep
 // needs no order within a parent, and sorts the emitted child intervals.
 __global__ void parentRanks(WindowDevice d,EdgeColumns in,int *order,uint64_t *keys,
-                            int count,int first,int generations) {
+                            int count,int first,int generations,const WFLayout *layout) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=count) return;
     int p = in.parent[i];
-    int age = p<first ? generations : generations-1-d.out[p-first].id/d.width;
+    int age = p<first ? generations : generations-1-windowGeneration(layout,generations,d.out[p-first].id,d.width);
     order[i] = i;
     keys[i] = (uint64_t(age)<<24) | unsigned(p);
 }
 // Output order is immaterial before the full stable parent/time/child/left
 // sort. Distinct edges of a child have nonoverlapping intervals.
 __global__ void append(WindowDevice d,int first,int count,int length,const WFGeneration *rows,
-                       const int *bases,WFRecordedNode *nodes,double *times,EdgeColumns out,int *size) {
+                       const int *bases,WFRecordedNode *nodes,double *times,EdgeColumns out,int *size,
+                       const WFLayout *layout,int generations,const WFRegion *regions,int regionCount) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=first+count) return;
     if (i<first) {
@@ -67,11 +69,23 @@ __global__ void append(WindowDevice d,int first,int count,int length,const WFGen
         return;
     }
     WindowLink link = d.out[i-first];
-    WFGeneration row = rows[link.id/d.width];
-    nodes[i] = {row.time,2*row.pid+link.id%d.width,row.pop,row.vacant[link.id&1]};
+    int g = windowGeneration(layout,generations,link.id,d.width);
+    WFGeneration row = rows[g];
+    int offset = layout ? layout->starts[g] : g*d.width;
+    if (layout) {
+        int lo=0,hi=regionCount;
+        while (lo+1<hi) {
+            int m = (lo+hi)/2;
+            if (regions[m].first<=link.id) lo=m;
+            else hi=m;
+        }
+        row.pop = regions[lo].population;
+    }
+    nodes[i] = {row.time,2*row.pid+link.id-offset,row.pop,row.vacant[link.id&1]};
     times[i] = row.time;
     if (link.cut==-2) return;
     int index = atomicAdd(size,1+(link.cut>0));
+    if (layout) d.width = layout->initial;
     if (link.cut<0) put(out,index,0,length,resolve(link.parent,bases,first,d.width),i);
     else {
         if (link.cut) put(out,index++,0,link.cut,resolve(link.parent,bases,first,d.width),i);
@@ -113,17 +127,21 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
     using namespace wf_records;
     auto d = windowStorage().d;
     const int cohort = d.width;
+    const int parents = in.layout ? in.layout->initial : cohort;
+    const auto *layout = in.layout ? windowStorage().layout.data : nullptr;
     auto &s = storage();
     auto &sort = edgeWorkspace();
     int n = in.first+retained;
-    int maxEdges = in.edges+2*retained+in.extras;
-    if (n>(1<<24) || maxEdges>(1<<24) || mutations>(1<<24)) return false;
+    int64_t bound = int64_t(in.edges)+2*int64_t(retained)+in.extras;
+    if (n>(1<<24) || bound>(1<<24) || mutations>(1<<24)) return false;
+    int maxEdges = int(bound);
     s.reserve(n,in.initialNodes ? 0 : in.first);
     if (in.initialNodes) {
         s.nodes.upload(in.initialNodes,in.first);
         s.edges.upload(in.initialEdges,in.edges);
-        if (in.bases) s.bases.upload(in.bases,cohort/2);
+        if (in.bases) s.bases.upload(in.bases,parents/2);
     }
+    if (in.regionCount) s.regions.upload(in.regions,in.regionCount);
     s.rows.upload(in.rows,in.generations);
     s.extra.upload(in.extra,in.extras);
     sort.reserve(std::max(n,maxEdges));
@@ -132,9 +150,12 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
     s.size.upload(&seedCount,1);
     if (seedCount) previousEdges<<<(seedCount+255)/256,256>>>(sort.in,s.edges.data,seedCount,0);
     append<<<(n+255)/256,256>>>(d,in.first,retained,in.end,s.rows.data,bases,s.nodes.data,
-                                sort.times,sort.in,s.size.data);
-    if (in.extras) intervals<<<(in.extras+255)/256,256>>>(d,in.first,bases,s.extra.data,
-                                                         in.extras,sort.in,s.size.data);
+                                sort.times,sort.in,s.size.data,layout,in.generations,s.regions.data,in.regionCount);
+    if (in.extras) {
+        auto original = d;
+        original.width = parents;
+        intervals<<<(in.extras+255)/256,256>>>(original,in.first,bases,s.extra.data,in.extras,sort.in,s.size.data);
+    }
     check(cudaGetLastError());
     int count;
     check(cudaMemcpy(&count,s.size.data,sizeof(int),cudaMemcpyDeviceToHost));
@@ -142,7 +163,7 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
         sortDeviceEdges(sort,count);
     } else {
         static_assert(windowGenerations<64,"increase the cohort radix range");
-        parentRanks<<<(count+255)/256,256>>>(d,sort.in,sort.a,sort.keys,count,in.first,in.generations);
+        parentRanks<<<(count+255)/256,256>>>(d,sort.in,sort.a,sort.keys,count,in.first,in.generations,layout);
         size_t scratch = sort.bytes;
         check(cub::DeviceRadixSort::SortPairs(sort.scratch,scratch,sort.keys,sort.sorted,
                                               sort.a,sort.b,count,0,30));
@@ -171,11 +192,11 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
 }
 
 void wfReadRecords(int nodes,int edges,WFRecordedNode *nodeRows,WFEdge *edgeRows,
-                   int generations,HaploIndex *lastSources) {
+                   int lastOffset,HaploIndex *lastSources) {
     auto &s = wf_records::storage();
     check(cudaMemcpy(nodeRows,s.nodes.data,nodes*sizeof(WFRecordedNode),cudaMemcpyDeviceToHost));
     check(cudaMemcpy(edgeRows,s.edges.data,edges*sizeof(WFEdge),cudaMemcpyDeviceToHost));
     auto &window = windowStorage().d;
-    if (lastSources) check(cudaMemcpy(lastSources,window.src+(generations-1)*window.width,
+    if (lastSources) check(cudaMemcpy(lastSources,window.src+lastOffset,
                                       window.width*sizeof(HaploIndex),cudaMemcpyDeviceToHost));
 }

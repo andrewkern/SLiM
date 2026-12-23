@@ -82,6 +82,9 @@ extern "C" {
 #ifdef SLIM_USE_CUDA
 #include "gpu/integration/trees.h"
 #endif
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/wf/demes.h"
+#endif
 
 
 // This is the version written to the provenance table of .trees files
@@ -5892,6 +5895,11 @@ void Species::WF_GenerateOffspring(void)
 				}
 	}
 	
+#if defined(SLIM_GPU_RESIDENT) && !DEBUG && !defined(SLIM_GPU_TIMING)
+	if (no_active_callbacks && loopRequested() && SexEnabled() && slim_gpu::demes().advance(*this))
+		return;
+	if (generationLoop().demographic) slim_gpu::restoreWF();
+#endif
 	if (no_active_callbacks)
 	{
 		for (std::pair<const slim_objectid_t,Subpopulation*> &subpop_pair : population_.subpops_)

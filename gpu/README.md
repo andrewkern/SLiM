@@ -76,7 +76,9 @@ the executable path to inspect what ran on the device. Run timing
 comparisons without tracing.
 
 The WF loop supports [separate parent pools](WF_LOOP.md#separate-sexes)
-for both fitness-weighted and neutral autosomal models. The periodic
+for both fitness-weighted and neutral autosomal models. [Migration and
+growth](WF_LOOP.md#migration-and-growth) can also stay resident with
+uniform fitness and no forward mutations. The periodic
 nonWF loop supports [sex-specific offspring dispersal](SPATIAL.md#daughters-and-sons).
 See the [paired checks and timings](../benchmarks/gpu/results/gpu_sexes/README.md).
 

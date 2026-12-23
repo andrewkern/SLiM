@@ -142,3 +142,9 @@ Use a fresh pair for performance results.
   copy of the generated script with
   [batch tracing](../../gpu/WF_LOOP.md#changing-population-size).
   Each `WF_COHORT` line marks the start of a resident interval.
+* The [demographic loop](../../gpu/WF_LOOP.md#migration-and-growth)
+  also reports `wf_deme_steps`, `wf_resize_steps`, `wf_migration_steps`
+  and `wf_deme_births`. These count completed generations, generations
+  with a size change, generations with configured migration and births
+  across all populations. The first count is part of `wf_sex_uniform`.
+  Resizing and migration can occur in the same generation.

@@ -3,14 +3,14 @@
 TreeClock timer("restore_records");
 auto &saved = wfRecords();
 auto &dest = treeseq_[0].tables_;
-const int width = wfHaplosomes();
+const int width = saved.width;
 int n = saved.nodes, e = saved.edges;
 std::vector<WFRecordedNode> nodes(n);
 std::vector<WFEdge> edges(e);
 static std::vector<HaploIndex> sources;
 sources.resize(width);
 bool latest = treeWindow().rows.empty();
-wfReadRecords(n,e,nodes.data(),edges.data(),saved.generations,latest ? sources.data() : nullptr);
+wfReadRecords(n,e,nodes.data(),edges.data(),saved.lastOffset,latest ? sources.data() : nullptr);
 std::vector<tsk_flags_t> flags(n);
 std::vector<double> times(n), left(e), right(e);
 std::vector<tsk_id_t> pop(n), parents(e), children(e);
@@ -37,7 +37,7 @@ if (rc<0) handle_error("restore WF nodes",rc);
 rc = tsk_edge_table_set_columns(&dest.edges,e,left.data(),right.data(),parents.data(),children.data(),nullptr,nullptr);
 if (rc<0) handle_error("restore WF edges",rc);
 if (latest) {
-    auto **live = static_cast<Individual **>(saved.current);
+    auto **live = slim_gpu::liveIndividuals(population_,saved.current);
     auto pid = [&](int j) {
         return saved.parents[sources[j]>>1];
     };

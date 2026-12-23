@@ -1,5 +1,6 @@
 #pragma once
 #include "gpu/integration/state.h"
+#include "gpu/integration/resize.h"
 #include "gpu/common/resident_pool.h"
 #include <unordered_map>
 

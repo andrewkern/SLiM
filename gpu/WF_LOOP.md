@@ -34,8 +34,10 @@ The [example](wf_example.slim) defaults to 100,000 diploids and runs
 5,000th fitness update. Setting `TREE_PATH` enables tree recording.
 The first command overrides N to 1,000 and the second uses the default.
 `N` is a constant in this example. Arbitrary scripts need no such variable.
-For a custom script, disable mutation-run experiments with
-`initializeSLiMOptions(doMutationRunExperiments=F)` in `initialize()`.
+For a custom script with forward mutations, one way to keep a single
+mutation run is to set `initializeSLiMOptions(doMutationRunExperiments=F)`
+in `initialize()`. The [neutral demographic loop](#migration-and-growth)
+can keep running during these experiments.
 
 [wf_loop.py](wf_loop.py) sets the CUDA feature flags for one process.
 It clears inherited `SLIM_GPU*` settings so a previous diagnostic cannot
@@ -65,11 +67,12 @@ The [runtime suite](../tests/gpu/WF_EQUIVALENCE.md#testing-runtime-sizes) checks
 counts against model observations and expected transitions.
 
 For separate sexes, `WF_RESTORE tick steps females uniform` identifies the
-length of each interval, the first male index and the parent sampling method
-at handoff. A change to the sex ratio can require a new CUDA graph even
-when N stays constant.
+length of each interval, the total female count and the parent sampling
+method at handoff. In one deme the female count is the first male index.
+A change to the sex ratio can require a new CUDA graph even when N stays
+constant.
 
-A complete, eligible single-deme WF batch can seed a resident interval.
+A complete, eligible single-deme WF batch can seed a fixed-width interval.
 Its diploid count fixes the parent table length and twice that count
 gives the width of the inheritance and tree records. Before changing
 width the host drains work, writes pending tree records and invalidates
@@ -122,6 +125,46 @@ separate-sex generations in each mode. It includes work after the last
 corresponding GSL table or SLiM interval sampler and checks the final
 random streams. Use `--suite sex` in the [comparison harness](../tests/gpu/WF_EQUIVALENCE.md).
 
+## Migration and growth
+
+The [demographic loop](wf/demes.h) supports one or more populations of
+separate-sex diploids, with or without tree recording. It requires a single
+nonspatial WF species, one autosome, a shared crossover map, uniform unit
+fitness, an empty mutation registry and zero forward mutation rate. Both
+sexes must be present in every source and destination. This includes
+neutral stdpopsim models that add mutations in Python after SLiM finishes.
+Selection and forward mutation in migrating populations still use SLiM's
+ordinary reproduction path.
+
+SLiM draws migrant counts separately for daughters and sons in each
+destination. The [host draw stream](wf/deme_draws.h) interleaves those
+GSL draws with recombination and strand choice in stock order. The
+[CUDA parent sampler](wf/deme_parents.cuh) packs up to 32 generations
+into one batch. It finds possible PCG32 interval rejections in parallel,
+then checks the candidates in draw order against the correct source
+and sex. The final parent indices and crossover positions feed the
+[tree window](trees/window.cuh) directly. Generation offsets and population
+ranges keep ancestry and birth metadata aligned as deme sizes change.
+With recording off, only the random streams and observable individual
+state need to survive the batch.
+
+Eidos still executes every event. [Size-only scripts](wf/size_events.h)
+can change population sizes in `first()`, `early()` and `late()` without
+materializing the population. This includes the exponential growth
+formula and optional source logging used in generated stdpopsim scripts.
+The check inspects the logging function body. An observation of individuals,
+a split, population removal or an unrecognized script restores pending
+state. A [change to mutation-run subdivision](integration/resize.h)
+needs the empty mutation runs and can leave ancestry on the device.
+
+`WF_DEMES generations resized migration births` reports completed
+generations in this loop, those with any change in population size, those
+with a configured migration source and total diploid births. These
+generations are included in the uniform count of `WF_SEX`. A generation
+can count towards both resize and migration totals. The counts describe
+the whole model across all demes. The [paired stdpopsim results](../benchmarks/gpu/results/gpu_demes/README.md)
+include end-to-end and SLiM-only times.
+
 ## What remains on the host
 
 SLiM controls ticks, scripts, the stock random stream and tskit output.
@@ -132,7 +175,7 @@ mutation types, it reserves slots and permanent IDs immediately and
 constructs the surviving mutation objects at the next host boundary.
 Site, derived-state and mutation metadata remain host owned.
 
-The tested scope is one species, one subpopulation, one
+The fixed-width loop supports one species, one subpopulation, one
 diploid autosome, one mutation run per haplosome and an implicit
 multiplicative fitness trait with unit offset. The resident loop requires
 equal parent and offspring counts for that generation, including equal
@@ -143,12 +186,12 @@ The model must use the ordinary crossover model,
 stack mutations and convert fixed mutations to substitutions. Explicit
 pedigree tracking, callbacks, scripted effect distributions, active
 logging, migration, clonal reproduction and specified selfing fractions
-exclude the resident loop. See [eligibility](wf/resident.inc) for the
+exclude the fixed-width loop. See [eligibility](wf/resident.inc) for the
 exact checks. The separate-sex loop can run during single-run intervals
 of SLiM's mutation-run experiments. Splitting or joining runs first
 restores the host population.
 
-The loop materializes the population before `first()`, `early()` and
+The fixed-width loop materializes the population before `first()`, `early()` and
 `late()` scripts and resumes at an eligible generation. A late event
 whose only statement is a provably false `if (integerConstant >= literal)`
 without an `else` still runs in Eidos and can leave the population resident.

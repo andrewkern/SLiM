@@ -10,7 +10,7 @@ if (request.window) {
     }
     w.current = children;
     request.firstPid = SLiM_GetNextPedigreeID();
-    for (int i=1;i<n/2;++i) SLiM_GetNextPedigreeID();
+    if (n>2) SLiM_UsedPedigreeID(request.firstPid+n/2-1);
     w.rows.push_back({time,request.firstPid,children[0]->subpopulation_->subpopulation_id_,
                       {metadata1->is_vacant_[0],metadata2->is_vacant_[0]}});
     request.children = nullptr;

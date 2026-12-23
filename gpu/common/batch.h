@@ -308,9 +308,16 @@ struct TreeClock {
 constexpr int windowGenerations = 32;
 struct WindowLink { int id, parent, other, cut; };
 struct WindowCut { int child, position; };
+// Dynamic windows pack cohorts back to back. starts[g] is the first
+// haplosome of generation g, with a sentinel after the last generation.
+// A zero initial width selects the existing fixed-width representation.
+struct WFLayout {
+    int initial, starts[windowGenerations+1];
+};
+struct WFRegion { int first, population; };
 void storeWindow(int width, int generation, const WindowCut *cuts, int count);
 const WindowLink *compactWindow(int generations, bool simplify, int first,
-    int *mutations, int count, int &retained, HaploIndex *lastSources);
+    int *mutations, int count, int &retained, HaploIndex *lastSources, const WFLayout *layout=nullptr);
 
 #ifndef __CUDACC__
 #include <functional>
@@ -318,11 +325,13 @@ const WindowLink *compactWindow(int generations, bool simplify, int first,
 #include "gpu/trees/wf_records.h"
 #ifndef __CUDACC__
 #include "gpu/common/wf_pool.h"
-// Only the most recent fixed-size cohort is externally observable. Scripts
+// Only the most recent cohort is externally observable. Scripts
 // and departures from the eligible WF loop flush all pending generations.
 // Only a scheduled simplification can request lossy compaction.
 struct TreeWindow {
     std::vector<WFGeneration> rows;
+    WFLayout layout{};
+    std::vector<WFRegion> regions;
     // Extra intervals use a relative strand in parent and a virtual
     // node offset in child. They are ordered by child, then coordinate.
     std::vector<WFEdge> extra;
@@ -331,10 +340,17 @@ struct TreeWindow {
     std::vector<int> bases;
     WFPedigrees basePids;
     void *current = nullptr;
-    int first = 0, firstMutation = 0, edgeCount = 0, end = 0;
-    int base() const { return first + (int(rows.size())-1)*wfHaplosomes(); }
+    int first = 0, firstMutation = 0, end = 0;
+    int64_t edgeCount = 0;
+    int start(int generation) const {
+        return layout.initial ? layout.starts[generation] : generation*wfHaplosomes();
+    }
+    int nodeCount() const { return start(int(rows.size())); }
+    int base() const { return first + nodeCount()-wfHaplosomes(); }
+    int initialWidth() const { return layout.initial ? layout.initial : wfHaplosomes(); }
     int parent(int i) const {
-        return rows.size()==1 && !bases.empty() ? bases[i] : base()-wfHaplosomes()+2*i;
+        if (rows.size()==1) return bases.empty() ? first-initialWidth()+2*i : bases[i];
+        return first+start(int(rows.size())-2)+2*i;
     }
     std::function<void(bool)> write;
     void flush(bool simplify=false) {
@@ -346,6 +362,8 @@ struct TreeWindow {
     }
     void clear() {
         rows.clear();
+        regions.clear();
+        layout.initial = 0;
         extra.clear();
         edgeCount = 0;
         current = nullptr;

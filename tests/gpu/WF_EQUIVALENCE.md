@@ -108,6 +108,14 @@ each census. A match on the wrong execution path fails the test.
   or father, skewed ratios, dense maps, resizing, changing ratios,
   active observations and re-entry after host execution. Sex-specific
   genetic maps, cloning and an X chromosome must stay out of the loop.
+* Neutral demographic cases test two-way and complete migration,
+  independent demes, a split, a pulse and removal. They vary crossover
+  maps, simplification intervals and population sizes. Short intervals
+  test adjacent cohorts with different widths. Long intervals cross
+  the 32-generation window boundary. The tests require uninterrupted
+  execution through eligible size changes and handoffs at live
+  observations, including a logging helper that reads individuals.
+  A migrating model with forward mutations must use ordinary reproduction.
 * Spatial cases cover either sex dispersing farther, equal scales,
   zero displacement, tied mates, different mating and density radii,
   callback order and changing positions on the host. Testing the
@@ -127,6 +135,8 @@ when both test options are enabled in a release build with resident loops.
 Add `--stress` to audit six neutral generations with singleton parent
 pools and a large case at 1,000,001 diploids. The large case omits the
 full population dump and checks each parent choice and both RNG streams.
+The stress check also tests ordered parent rejections over a 32-generation
+window of migrating demes with 100,000 and 7,013 individuals.
 
 ## Testing runtime sizes
 

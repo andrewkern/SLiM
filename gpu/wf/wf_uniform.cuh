@@ -13,16 +13,26 @@ struct UniformDraws {
     int *rejected;
     uint32_t scale[2], limit[2];
 
-    __device__ int draw(int j) const {
+    __device__ uint32_t accepted(int j) const {
         int lo = 0, hi = state->skipped;
         while (lo<hi) {
             int mid = (lo+hi)/2;
             if (rejected[mid]<=j) lo = mid+1;
             else hi = mid;
         }
-        return int(raw[j+lo]/scale[j&1]);
+        return raw[j+lo];
     }
+    __device__ int draw(int j) const { return int(accepted(j)/scale[j&1]); }
 };
+__device__ const WFParentGroup &sourceAt(const WFParentGroup *groups,int n,int j) {
+    int lo=0,hi=n-1;
+    while (lo<hi) {
+        int mid = (lo+hi)/2;
+        if (j<groups[mid].end) hi=mid;
+        else lo=mid+1;
+    }
+    return groups[lo];
+}
 constexpr uint64_t multiplier32 = 6364136223846793005ull;
 __device__ uint32_t output32(uint64_t state) {
     // pcg32_fast uses XSH-RS on the state *before* the transition.
@@ -38,22 +48,25 @@ __global__ void uniformPowers(uint64_t *jump,int count) {
     }
     jump[j] = result;
 }
+template<bool collect>
 __global__ void uniformCandidates(UniformDraws u,const uint64_t *jump,int count) {
     int j = blockIdx.x*blockDim.x+threadIdx.x;
     if (j>=count) return;
     uint32_t value = output32(u.state->seed*jump[j]);
     u.raw[j] = value;
-    if (value>=min(u.limit[0],u.limit[1])) {
+    if (collect && value>=min(u.limit[0],u.limit[1])) {
         int slot = atomicAdd(&u.state->candidates,1);
         if (slot<UniformState::capacity) u.state->rare[slot] = j;
     }
 }
-__global__ void uniformResolve(UniformDraws u,const uint64_t *jump,int count,WFTotals *totals) {
+template<bool segmented>
+__global__ void uniformResolve(UniformDraws u,const uint64_t *jump,int count,WFTotals *totals,
+                               const WFParentGroup *groups,int groupCount) {
     auto &s = *u.state;
     int candidates = s.candidates;
     s.candidates = 0;
-    const bool scan = candidates>UniformState::capacity;
-    if (!scan) {
+    const bool scan = !segmented && candidates>UniformState::capacity;
+    if (!segmented && !scan) {
         for (int i=1;i<candidates;++i) {
             int k = s.rare[i], j = i;
             while (j && s.rare[j-1]>k) { s.rare[j] = s.rare[j-1]; --j; }
@@ -61,11 +74,14 @@ __global__ void uniformResolve(UniformDraws u,const uint64_t *jump,int count,WFT
         }
     }
     int skipped = 0;
-    // If the list overflowed, inspect every raw draw instead.
+    // Segmented windows use a stable device selection. Overwriting the
+    // prefix is safe because at most one rejection is emitted per input.
+    // Only the fixed-size sampler can overflow its short candidate list.
     for (int i=0;i<(scan ? count : candidates);++i) {
-        int j = scan ? i : s.rare[i];
+        int j = segmented ? u.rejected[i] : (scan ? i : s.rare[i]);
         int slot = j-skipped;
-        if (u.raw[j]>=u.limit[slot&1]) u.rejected[skipped++] = slot;
+        auto limit = segmented ? sourceAt(groups,groupCount,slot).limit[slot&1] : u.limit[slot&1];
+        if (u.raw[j]>=limit) u.rejected[skipped++] = slot;
     }
     s.skipped = skipped;
     uint64_t seed = s.seed*jump[count];
@@ -76,7 +92,9 @@ __global__ void uniformResolve(UniformDraws u,const uint64_t *jump,int count,WFT
         uint32_t value = output32(seed);
         seed *= multiplier32;
         ++draws;
-        if (value<u.limit[(count-skipped+i)&1]) u.raw[count+i++] = value;
+        int slot = count-skipped+i;
+        auto limit = segmented ? sourceAt(groups,groupCount,slot).limit[slot&1] : u.limit[slot&1];
+        if (value<limit) u.raw[count+i++] = value;
     }
     s.seed = seed;
     totals->parentDraws += draws;
@@ -89,17 +107,20 @@ struct UniformStorage {
     GPUArray<uint64_t> jump;
     GPUArray<HaploIndex> sources;
     UniformDraws view{};
-    void start(int n,int females,uint64_t seed) {
+    void reset(int n,uint64_t seed) {
         UniformState initial{seed,0,0,{}};
         state.upload(&initial,1);
         raw.reserve(4*n);
         rejected.reserve(2*n);
-        sources.reserve(2*n);
         if (jump.capacity<=2*n) {
             jump.reserve(2*n+1);
             uniformPowers<<<(jump.capacity+threads-1)/threads,threads>>>(jump.data,jump.capacity-1);
         }
         view = {state.data,raw.data,rejected.data,{},{}};
+    }
+    void start(int n,int females,uint64_t seed) {
+        reset(n,seed);
+        sources.reserve(2*n);
         for (int h=0;h<2;++h) {
             uint32_t size = h ? n-females : females;
             view.scale[h] = UINT32_MAX/size;
@@ -107,7 +128,7 @@ struct UniformStorage {
         }
     }
     void prepare(int n,WFTotals *totals,cudaStream_t stream) {
-        uniformCandidates<<<(2*n+threads-1)/threads,threads,0,stream>>>(view,jump.data,2*n);
-        uniformResolve<<<1,1,0,stream>>>(view,jump.data,2*n,totals);
+        uniformCandidates<true><<<(2*n+threads-1)/threads,threads,0,stream>>>(view,jump.data,2*n);
+        uniformResolve<false><<<1,1,0,stream>>>(view,jump.data,2*n,totals,nullptr,0);
     }
 };

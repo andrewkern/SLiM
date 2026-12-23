@@ -35,7 +35,21 @@ inline int sortTables(tsk_table_sorter_t &sorter, bool residentEdges, bool defer
 inline uint64_t pendingRows() {
     generationLoop().drain();
     auto &window = treeWindow();
-    return window.rows.size()*wfHaplosomes() + window.edgeCount + 2*wfPool().pending.size();
+    return uint64_t(window.nodeCount()) + window.edgeCount + 2*wfPool().pending.size();
+}
+
+// A multi-deme cohort uses population-map order on the device. Flatten
+// its current SLiM pointers only when the host actually needs the rows.
+inline Individual **liveIndividuals(Population &population,void *current) {
+    if (current) return static_cast<Individual **>(current);
+    static std::vector<Individual *> live;
+    live.clear();
+    for (auto &entry : population.subpops_) {
+        const auto &individuals = entry.second->parent_individuals_;
+        live.insert(live.end(),individuals.begin(),individuals.end());
+    }
+    if (live.size()!=size_t(wfN())) std::abort();
+    return live.data();
 }
 
 inline uint64_t nodeAndEdgeRows(const tsk_table_collection_t &tables) {
@@ -48,6 +62,11 @@ inline uint64_t nodeAndEdgeRows(const tsk_table_collection_t &tables) {
 inline double nodeTime(const tsk_node_table_t &nodes, tsk_id_t id) {
     auto &window = treeWindow();
     if (window.rows.empty()) return nodes.time[id];
+    if (window.layout.initial) {
+        auto *starts = window.layout.starts;
+        int generation = int(std::upper_bound(starts,starts+window.rows.size()+1,id-window.first)-starts)-1;
+        return window.rows.at(generation).time;
+    }
     return window.rows.at((id-window.first)/wfHaplosomes()).time;
 }
 

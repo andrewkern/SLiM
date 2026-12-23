@@ -82,11 +82,12 @@ auto tryRecords = [&]() -> bool {
     siteOrder.resize(count);
     int retained, newNodes, newEdges;
     int generations = int(win.rows.size());
-    compactWindow(generations,true,win.first,fresh.data(),int(fresh.size()),retained,nullptr);
+    const auto *layout = win.layout.initial ? &win.layout : nullptr;
+    compactWindow(generations,true,win.first,fresh.data(),int(fresh.size()),retained,nullptr,layout);
     for (int j=win.firstMutation;j<count;++j) mapped[j].node = fresh[j-win.firstMutation];
     WFRecordInput input{win.first,recorded.active() ? recorded.edges : int(seedEdges.size()),win.end,
         generations,win.rows.data(),win.bases.empty() ? nullptr : win.bases.data(),int(win.extra.size()),win.extra.data(),
-        recorded.active() ? nullptr : seedNodes.data(),seedEdges.data()};
+        recorded.active() ? nullptr : seedNodes.data(),seedEdges.data(),layout,win.regions.data(),int(win.regions.size())};
     if (!wfRecordSimplify(input,retained,count,mapped.data(),count ? siteOrder.data() : nullptr,
                           newNodes,newEdges)) {
         if (check) tsk_table_collection_free(&reference);
@@ -100,7 +101,8 @@ auto tryRecords = [&]() -> bool {
     }
     recorded.nodes = newNodes;
     recorded.edges = newEdges;
-    recorded.generations = generations;
+    recorded.width = wfHaplosomes();
+    recorded.lastOffset = win.nodeCount()-recorded.width;
     recorded.pid = win.rows.back().pid;
     if (generations==1) recorded.parents = win.basePids;
     else recorded.parents.consecutive(win.rows[generations-2].pid);
@@ -108,6 +110,7 @@ auto tryRecords = [&]() -> bool {
     recorded.restore = [this]() {
 #include "gpu/trees/wf_restore_records.inc"
     };
+    int windowNodes = win.nodeCount();
     win.clear();
     if (check) {
         recorded.restore();
@@ -118,7 +121,7 @@ auto tryRecords = [&]() -> bool {
     simplify_elapsed_ = 0;
 #include "gpu/trees/wf_sweep.inc"
     if (std::getenv("SLIM_GPU_TREE_TIMING"))
-        std::cerr << "WINDOW_ROWS 1 " << generations*wfHaplosomes() << " " << retained << std::endl;
+        std::cerr << "WINDOW_ROWS 1 " << windowNodes << " " << retained << std::endl;
     static int calls = 0;
     std::cerr << "WF_RECORDS " << ++calls << " " << newNodes << " " << newEdges << std::endl;
     reportSimplify(true);

@@ -13,7 +13,8 @@ for (int i=win.firstMutation; i<int(mut.num_rows); ++i)
 static std::vector<HaploIndex> lastSources;
 lastSources.resize(width);
 auto *links = compactWindow(win.rows.size(), simplify, win.first,
-    mutations ? mut.node+win.firstMutation : nullptr, mutations, count, lastSources.data());
+    mutations ? mut.node+win.firstMutation : nullptr, mutations, count, lastSources.data(),
+    win.layout.initial ? &win.layout : nullptr);
 static std::vector<tsk_flags_t> flagsOut;
 static std::vector<double> timesOut, l, r;
 static std::vector<tsk_id_t> pop, parents, childIds;
@@ -26,17 +27,21 @@ if (l.size()<capacity) {
     l.resize(capacity); r.resize(capacity); parents.resize(capacity); childIds.resize(capacity);
 }
 int k=0;
-size_t extra=0;
+size_t extra=0, generation=0, region=0;
 for (int i=0;i<count;++i) {
     auto link = links[i];
-    const auto &row = win.rows[link.id/width];
+    if (win.layout.initial) {
+        while (win.layout.starts[generation+1]<=link.id) ++generation;
+        while (region+1<win.regions.size() && win.regions[region+1].first<=link.id) ++region;
+    } else generation = link.id/width;
+    const auto &row = win.rows[generation];
     timesOut[i] = row.time;
-    pop[i] = row.pop;
-    meta[i].haplosome_id_ = 2*row.pid + link.id%width;
+    pop[i] = win.layout.initial ? win.regions[region].population : row.pop;
+    meta[i].haplosome_id_ = 2*row.pid + (win.layout.initial ? link.id-win.layout.starts[generation] : link.id%width);
     meta[i].is_vacant_[0] = row.vacant[link.id&1];
     offsetsOut[i+1] = size_t(i+1)*sizeof(meta[0]);
     auto append = [&](int left, int right, int parent) {
-        if (parent<0) parent = win.bases.empty() ? win.first+parent : win.bases[(parent+width)/2]+(parent&1);
+        if (parent<0) parent = win.bases.empty() ? win.first+parent : win.bases[(parent+win.initialWidth())/2]+(parent&1);
         l[k]=left; r[k]=right; parents[k]=parent; childIds[k++]=win.first+i;
     };
     if (link.cut==-1) append(0,win.end,link.parent);
@@ -57,10 +62,10 @@ if (err<0) handle_error("window nodes",err);
 err = tsk_edge_table_append_columns(&t.edges,k,l.data(),r.data(),parents.data(),childIds.data(),nullptr,nullptr);
 if (err<0) handle_error("window edges",err);
 if (std::getenv("SLIM_GPU_TREE_TIMING"))
-    std::cerr << "WINDOW_ROWS " << simplify << " " << win.rows.size()*width << " " << count << std::endl;
+    std::cerr << "WINDOW_ROWS " << simplify << " " << win.nodeCount() << " " << count << std::endl;
 // Retained IDs follow input order. All current diploids are samples
 // and occupy the final contiguous block, including when scripts flush.
-auto **live = static_cast<Individual **>(win.current);
+auto **live = slim_gpu::liveIndividuals(population_,win.current);
 auto &last = win.rows.back();
 auto parentPid = [&](int j) {
     int p = lastSources[j] >> 1;

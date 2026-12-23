@@ -1,19 +1,22 @@
 #pragma once
 #include "gpu/integration/state.h"
+#include "gpu/wf/size_events.h"
 #include "gpu/spatial/spatial_host.h"
 #include "gpu/spatial/spatial_observe.h"
 
 namespace slim_gpu {
 
-// A late event consisting solely of a false, constant integer guard
-// cannot observe the population. Eidos still evaluates the script as
-// usual. Check every block and resolve the constant afresh at each tick.
-inline bool dormantLateEvents(Community &community,const std::vector<SLiMEidosBlock *> &blocks) {
+// A false, constant integer guard cannot observe the population. The
+// demographic loop can also keep pending state through size-only events.
+// Eidos evaluates every event. Recheck the bindings at each tick.
+inline bool deferredWFEvents(Community &community,const std::vector<SLiMEidosBlock *> &blocks) {
     if (!generationLoop().active) return false;
     using Token = EidosTokenType;
     auto &symbols = community.SymbolTable();
+    SizeEvent sizes(community);
     for (auto *block : blocks) {
         if (!block->block_active_) continue;
+        if (generationLoop().demographic && sizes.allows(*block)) continue;
         const auto &body = block->compound_statement_node_->children_;
         if (body.size()!=1 || body[0]->token_->token_type_!=Token::kTokenIf ||
             body[0]->children_.size()!=2) return false;  // no else branch

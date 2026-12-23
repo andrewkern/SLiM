@@ -7,6 +7,9 @@ now samples mothers and fathers separately with either fitness weights or
 uniform probabilities. Across 12 unscaled human stdpopsim comparisons, the
 end-to-end speedup rose from **2.09× to 11.49×**.
 
+The [follow-up measurements](../gpu_demes/README.md) cover GPU reproduction
+through migration and growth. The timings below describe the earlier build.
+
 ## Population size and recording
 
 Each cell shows the ratio of mean stock wall time to mean GPU wall time.
@@ -100,6 +103,10 @@ generation, recapitation and neutral overlay. Only eligible single-deme
 epochs stay resident. Migration, population changes and active scripts
 can force host execution. SLiM's adaptive mutation-run tuning can
 change how many ticks use a single run.
+
+The [per-generation profile](STDPOPSIM_PROFILE.md) traces the slowdown
+to CPU reproduction after population splits. These generations accounted
+for 93% of the simulation time in the two multi-population histories.
 
 The [shorter catalog](stdpopsim_scaled.csv) uses seed 41, 10 kb and the
 per-case scaling factors in the CSV. Of 46 models, 37 reported separate-sex

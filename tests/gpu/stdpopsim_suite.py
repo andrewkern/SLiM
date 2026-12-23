@@ -26,6 +26,7 @@ FIELDS = ("case_id species model dfe scale length burn_in seed result ticks raw_
           "stock_slim_s gpu_slim_s slim_speedup "
           "stock_workflow_s gpu_workflow_s workflow_speedup stock_process_s gpu_process_s "
           "stock_cpu gpu_cpu device markers gpu_simplifications simplifications wf_sex_weighted wf_sex_uniform "
+          "wf_deme_steps wf_resize_steps wf_migration_steps wf_deme_births "
           "script_sha256 detail").split()
 
 
@@ -158,6 +159,10 @@ def summary(rows):
                  final_variant_matches=sum(r["final_variants_match"] for r in completed),
                  wf_sex_weighted=sum(r["wf_sex_weighted"] for r in completed),
                  wf_sex_uniform=sum(r["wf_sex_uniform"] for r in completed),
+                 wf_deme_steps=sum(r["wf_deme_steps"] for r in completed),
+                 wf_resize_steps=sum(r["wf_resize_steps"] for r in completed),
+                 wf_migration_steps=sum(r["wf_migration_steps"] for r in completed),
+                 wf_deme_births=sum(r["wf_deme_births"] for r in completed),
                  gpu_simplifications=sum(r["gpu_simplifications"] for r in completed),
                  simplifications=sum(r["simplifications"] for r in completed))
     if passed:

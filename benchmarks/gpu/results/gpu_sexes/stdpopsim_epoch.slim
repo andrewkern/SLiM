@@ -1,0 +1,33 @@
+initialize() {
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    initializeSex();
+    initializeMutationType(0, 0.5, "f", 0.0);
+    initializeGenomicElementType(0, 0, 1.0);
+    initializeGenomicElement(0, 0, 99999);
+    initializeMutationRate(0.0);
+    initializeTreeSeq(timeUnit="generations");
+    initializeRecombinationRate(1.2820402396300886e-8);
+}
+
+1 early() {
+    if (DEMES == 1) {
+        sim.addSubpop("p0", 14400);
+    } else {
+        sim.addSubpop("p0", 12300);
+        sim.addSubpop("p1", 2100);
+        if (MIGRATE) {
+            p0.setMigrationRates(p1, 0.00025);
+            p1.setMigrationRates(p0, 0.00025);
+        }
+    }
+}
+
+101 first() {
+    defineGlobal("startWall", clock("mono"));
+}
+
+1101 first() {
+    catn("MEASURED " + format("%.9f", clock("mono") - startWall));
+    sim.treeSeqOutput("control.trees");
+    sim.simulationFinished();
+}

@@ -131,7 +131,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_strict_pass_and_both_timings(self):
         with (self.gpu / "slim.stderr").open("a") as stream:
-            stream.write("WF_SEX 500 35\n")
+            stream.write("WF_SEX 500 35\nWF_DEMES 32 18 27 6000000000\n")
         row = suite.compare(self.case, self.runs)
         self.assertEqual(row["result"], "tables_match")
         self.assertEqual(row["slim_speedup"], 2)
@@ -140,6 +140,11 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(row["simplifications"], 2)
         self.assertEqual(row["wf_sex_weighted"], 500)
         self.assertEqual(row["wf_sex_uniform"], 35)
+        self.assertEqual(row["wf_deme_steps"], 32)
+        self.assertEqual(row["wf_resize_steps"], 18)
+        self.assertEqual(row["wf_migration_steps"], 27)
+        self.assertEqual(row["wf_deme_births"], 6000000000)
+        self.assertEqual(suite.summary([row, row])["wf_deme_births"], 12000000000)
         self.assertTrue(row["diagnostics_match"])
         self.assertFalse(row["stderr_exact"])
         self.assertTrue(row["final_variants_match"])

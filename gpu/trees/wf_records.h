@@ -23,11 +23,14 @@ struct WFRecordInput {
     const WFEdge *extra;
     const WFRecordedNode *initialNodes;
     const WFEdge *initialEdges;
+    const WFLayout *layout;
+    const WFRegion *regions;
+    int regionCount;
 };
 bool wfRecordSimplify(const WFRecordInput &input,int retained,int mutations,WFMutation *sites,
                       int *order,int &newNodes,int &newEdges);
 void wfReadRecords(int nodes,int edges,WFRecordedNode *nodeRows,WFEdge *edgeRows,
-                   int generations,HaploIndex *lastSources);
+                   int lastOffset,HaploIndex *lastSources);
 
 #ifndef __CUDACC__
 // Use explicit pedigree IDs for an imported cohort. Every cohort born
@@ -42,7 +45,7 @@ struct WFPedigrees {
     int64_t operator[](int i) const { return ids.empty() ? first+i : ids[i]; }
 };
 struct WFRecords {
-    int nodes = 0, edges = 0, generations = 0;
+    int nodes = 0, edges = 0, width = 0, lastOffset = 0;
     int64_t pid = 0;
     WFPedigrees parents;
     void *current = nullptr;

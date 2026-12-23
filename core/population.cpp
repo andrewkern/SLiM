@@ -381,6 +381,10 @@ void Population::SetSize(Subpopulation &p_subpop, slim_popsize_t p_subpop_size)
 	
 	if (p_subpop_size == 0) // remove subpopulation p_subpop_id
 	{
+#ifdef SLIM_GPU_RESIDENT
+		// The pending parent and node offsets still include this population.
+		if (generationLoop().demographic) slim_gpu::restoreWF();
+#endif
 		slim_objectid_t subpop_id = p_subpop.subpopulation_id_;
 		
 		// only remove if we have not already removed
@@ -7225,7 +7229,7 @@ void Population::UniqueMutationRuns(void)
 void Population::SplitMutationRunsForChromosome(int32_t p_new_mutrun_count, Chromosome *p_chromosome)
 {
 #ifdef SLIM_USE_CUDA
-	slim_gpu::restoreWF();
+	slim_gpu::beforeMutationRunResize(*this, p_chromosome);
 #endif
 	// Note this method assumes that mutation run refcounts are correct; we enforce that here
 	TallyMutationRunReferencesForPopulationForChromosome(p_chromosome);
@@ -7408,7 +7412,7 @@ struct slim_pair_hash {
 void Population::JoinMutationRunsForChromosome(int32_t p_new_mutrun_count, Chromosome *p_chromosome)
 {
 #ifdef SLIM_USE_CUDA
-	slim_gpu::restoreWF();
+	slim_gpu::beforeMutationRunResize(*this, p_chromosome);
 #endif
 	// Note this method assumes that mutation run refcounts are correct; we enforce that here
 	TallyMutationRunReferencesForPopulationForChromosome(p_chromosome);

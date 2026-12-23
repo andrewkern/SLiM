@@ -86,7 +86,8 @@ class Plans(unittest.TestCase):
         self.assertEqual(len({t.name for t in trials}), len(trials))
         self.assertTrue(all("initializeSex();" in t.case.script for t in trials))
         self.assertEqual({t.sex_path for t in trials if not t.is_nonwf},
-                         {"weighted", "uniform", "adaptive", "resume", "fallback", "observed"})
+                         {"weighted", "uniform", "adaptive", "resume", "fallback", "observed",
+                          "demes", "growth", "isolated", "isolated_growth", "deme_resume"})
         self.assertEqual({t.sex_path for t in trials if t.is_nonwf},
                          {"sparse", "dense", "ordered", "fallback"})
         self.assertTrue(all(t.records(None) == (False, True) for t in trials))
@@ -98,6 +99,14 @@ class Plans(unittest.TestCase):
         self.assertTrue(runner.coverage(t, "audit", False, result, trace.replace("63 1", "63 0")))
         self.assertTrue(runner.coverage(t, "audit", False, result, trace.replace("WF_SEX 0", "WF_SEX 1")))
         self.assertTrue(runner.coverage(t, "audit", False, result, ""))
+        growing = next(t for t in trials if t.sex_path == "growth")
+        done = growing.case.ticks + 1
+        result["resident_simplified"] = growing.case.ticks // 11
+        growth_trace = trace + f"WF_DEMES {done} 65 {done} 60000\n"
+        self.assertFalse(runner.coverage(growing, "audit", True, result, growth_trace))
+        self.assertTrue(runner.coverage(growing, "audit", True, result, trace))
+        self.assertTrue(runner.coverage(growing, "audit", True, dict(result, resident_simplified=0), growth_trace))
+        self.assertTrue(runner.coverage(growing, "audit", True, result, growth_trace.replace(" 65 ", " 0 ")))
         census = "FEMALES 1\nIndividuals:\np1:i0 F 1\np1:i1 M 1\n"
         runner.observations(t, census)
         with self.assertRaisesRegex(ValueError, "boundary"):

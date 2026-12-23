@@ -1,0 +1,13 @@
+model,seed,arm,cpu,device,elapsed_s,weighted,uniform,stdout_match,raw_tables_match
+HomSap.Africa_1B08,41,previous_gpu,88,0,3.173258,0,7096,True,True
+HomSap.Africa_1B08,41,final,88,0,2.020974,0,7587,True,True
+HomSap.Africa_1B08.Gamma_K17,41,final,88,0,9.232519,6580,0,True,True
+HomSap.Africa_1B08.Gamma_K17,41,previous_gpu,88,0,4.676067,7091,0,True,True
+HomSap.Africa_1B08,42,final,88,0,1.52029,0,7587,True,True
+HomSap.Africa_1B08,42,previous_gpu,88,0,16.194805,0,5927,True,True
+HomSap.Africa_1B08.Gamma_K17,42,previous_gpu,88,0,4.424567,7091,0,True,True
+HomSap.Africa_1B08.Gamma_K17,42,final,88,0,4.574993,7091,0,True,True
+HomSap.Africa_1B08,7301,previous_gpu,88,0,3.122752,0,7096,True,True
+HomSap.Africa_1B08,7301,final,88,0,1.770459,0,7587,True,True
+HomSap.Africa_1B08.Gamma_K17,7301,final,88,0,5.476864,6931,0,True,True
+HomSap.Africa_1B08.Gamma_K17,7301,previous_gpu,88,0,5.025811,7191,0,True,True

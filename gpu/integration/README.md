@@ -8,13 +8,13 @@ does not include these headers.
 | SLiM source | Entry point and responsibility |
 | --- | --- |
 | [main.cpp](../../core/main.cpp) | `main` handles the optional [spatial replicate stream](../spatial/spatial_replicates.h). |
-| [community.cpp](../../core/community.cpp) | `_RunOneTickWF` [restores deferred state](state.h) before script events. `_RunOneTickNonWF` asks a [spatial tick](community.h) to handle stages 1 through 5. |
+| [community.cpp](../../core/community.cpp) | `_RunOneTickWF` [restores deferred state](state.h) before scripts that can see it. [Size-only events](../wf/size_events.h) can run during demographic batches. `_RunOneTickNonWF` asks a [spatial tick](community.h) to handle stages 1 through 5. |
 | [population.cpp](../../core/population.cpp) | [Resident WF entry](../wf/resident.inc) handles a complete cohort before the per-sex loop. [Parent draws](../wf/parents.inc), `HaplosomeCrossed` and the [tally hooks](population.h) handle ordinary generation paths. |
 | [individual.cpp](../../core/individual.cpp) | `DemandPhenotype_SUBPOP` dispatches the [diploid merge](../fitness/hook.inc) after SLiM determines which values are stale. |
 | [subpopulation.cpp](../../core/subpopulation.cpp) | `UpdateFitness` and `UpdateWFFitnessBuffers` consume [device fitness](../fitness/direct.inc) and [prepare the parent table](parent_table.h). `ReproduceSubpopulation` can batch [spatial reproduction](../spatial/spatial_reproduce.inc). |
 | [interaction_type.cpp](../../core/interaction_type.cpp) | Spatial queries reuse a [neighbor snapshot](../spatial/spatial.h) until SLiM invalidates the interaction. [Audit helpers](interaction.h) check CPU answers. |
 | [interaction_type.h](../../core/interaction_type.h) | The [spatial schedule](../spatial/spatial_schedule.h) reads the mating and density constraints and calls SLiM's k-d tree routines for exact nearest-male ties. |
-| [species.cpp](../../core/species.cpp) | The [recorder dispatch](simplify.inc) and [table helpers](trees.h) handle sorting, simplified ancestry, deferred row counts and output. |
+| [species.cpp](../../core/species.cpp) | `WF_GenerateOffspring` attempts the [demographic loop](../wf/demes.h) before visiting subpopulations separately. The [recorder dispatch](simplify.inc) and [table helpers](trees.h) handle sorting, simplified ancestry, deferred row counts and output. |
 
 ## State ownership
 
@@ -22,6 +22,8 @@ does not include these headers.
   A script that can read the population needs the current state. The
   hook flushes the generation and tree window and invalidates the inheritance
   map. A transition to ordinary reproduction also restores flat run lists.
+  [Resize helpers](resize.h) update the changing sex boundary and new
+  individuals and supply empty runs when SLiM changes its subdivision.
 * **Spatial nonWF** — [The schedule](../spatial/spatial_schedule.h)
   checks the active callbacks and events. Supported read-only late events
   can [observe the cohort](../spatial/spatial_observe.h) directly. When
