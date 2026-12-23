@@ -56,7 +56,8 @@ if (std::getenv("SLIM_GPU") && individuals_count > 0 && individuals_count <= (IN
         // Leave room for a full window and both strands at a crossover.
         const bool seedWF = filter && activeCount == individuals_count &&
             activeCount <= INT32_MAX/(4*windowGenerations) &&
-            mapEnabled() && !species->UserWantsMutrunExperiments() &&
+            mapEnabled() && (!species->UserWantsMutrunExperiments() ||
+                             (species->SexEnabled() && loopRequested())) &&
             species->community_.AllSpecies().size() == 1 &&
             species->community_.CycleStage() == SLiMCycleStage::kWFStage6CalculateFitness &&
             species->population_.subpops_.size() == 1;

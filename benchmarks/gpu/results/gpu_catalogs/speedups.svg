@@ -1,0 +1,563 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 495" width="1100" height="495" role="img" font-family="DejaVu Sans, sans-serif" aria-labelledby="title desc">
+  <title id="title">SLiM GPU speedup by stock runtime</title>
+  <desc id="desc">Each point is one matched case. Values above 1× favor the GPU build. Left, standalone SLiM processes. Right, complete stdpopsim simulations. Both axes are logarithmic.</desc>
+  <rect width="1100" height="495" fill="white" />
+  <g transform="translate(92,0)">
+    <text x="0" y="38" text-anchor="start" font-size="24" fill="#142844" font-weight="700">Manual recipes</text>
+    <text x="445" y="37" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">123 matches</text>
+    <circle cx="6" cy="63" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90" />
+    <text x="18" y="68" text-anchor="start" font-size="14" fill="#50617A" font-weight="400">WF</text>
+    <path d="M158.00 57.00l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90" />
+    <text x="170" y="68" text-anchor="start" font-size="14" fill="#50617A" font-weight="400">nonWF</text>
+    <line x1="0" y1="408.01" x2="445" y2="408.01" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="413.01" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">0.05×</text>
+    <line x1="0" y1="358.34" x2="445" y2="358.34" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="363.34" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">0.1×</text>
+    <line x1="0" y1="292.68" x2="445" y2="292.68" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="297.68" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">0.25×</text>
+    <line x1="0" y1="243.01" x2="445" y2="243.01" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="248.01" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">0.5×</text>
+    <line x1="0" y1="193.34" x2="445" y2="193.34" stroke="#142844" stroke-width="1.50" />
+    <text x="-11" y="198.34" text-anchor="end" font-size="14" fill="#142844" font-weight="700">1×</text>
+    <line x1="0" y1="143.67" x2="445" y2="143.67" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="148.67" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">2×</text>
+    <line x1="0" y1="94.00" x2="445" y2="94.00" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="99.00" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">4×</text>
+    <text x="27.27" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">0.03</text>
+    <text x="91.55" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">0.1</text>
+    <text x="150.21" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">0.3</text>
+    <text x="214.49" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">1</text>
+    <text x="273.14" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">3</text>
+    <text x="337.42" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">10</text>
+    <text x="396.08" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">30</text>
+    <circle cx="153.68" cy="282.11" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>4.2.1   0.29×   Stock 0.320 s   GPU 1.105 s</title>
+    </circle>
+    <circle cx="153.43" cy="282.78" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>4.2.2   0.29×   Stock 0.319 s   GPU 1.110 s</title>
+    </circle>
+    <circle cx="221.86" cy="259.45" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>4.2.3   0.40×   Stock 1.148 s   GPU 2.888 s</title>
+    </circle>
+    <circle cx="153.17" cy="283.06" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>4.2.4   0.29×   Stock 0.317 s   GPU 1.109 s</title>
+    </circle>
+    <circle cx="367.15" cy="171.76" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>4.2.5   1.35×   Stock 17.451 s   GPU 12.914 s</title>
+    </circle>
+    <circle cx="109.24" cy="295.62" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>4.2.6   0.24×   Stock 0.139 s   GPU 0.580 s</title>
+    </circle>
+    <circle cx="186.33" cy="255.67" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.1.1   0.42×   Stock 0.590 s   GPU 1.408 s</title>
+    </circle>
+    <circle cx="217.43" cy="237.73" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.1.2-I   0.54×   Stock 1.057 s   GPU 1.963 s</title>
+    </circle>
+    <circle cx="227.00" cy="230.46" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.1.2-II   0.60×   Stock 1.264 s   GPU 2.122 s</title>
+    </circle>
+    <circle cx="232.42" cy="224.66" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.1.2-III   0.65×   Stock 1.399 s   GPU 2.166 s</title>
+    </circle>
+    <circle cx="235.65" cy="224.83" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.1.2-IV   0.64×   Stock 1.486 s   GPU 2.307 s</title>
+    </circle>
+    <circle cx="229.71" cy="229.98" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.1.2-V   0.60×   Stock 1.330 s   GPU 2.218 s</title>
+    </circle>
+    <circle cx="218.55" cy="239.14" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.1.4   0.53×   Stock 1.079 s   GPU 2.045 s</title>
+    </circle>
+    <circle cx="136.30" cy="300.59" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.1.5   0.22×   Stock 0.231 s   GPU 1.033 s</title>
+    </circle>
+    <circle cx="220.28" cy="234.12" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.2.1   0.57×   Stock 1.115 s   GPU 1.969 s</title>
+    </circle>
+    <circle cx="212.68" cy="237.67" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.2.2   0.54×   Stock 0.967 s   GPU 1.794 s</title>
+    </circle>
+    <circle cx="213.16" cy="238.81" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.2.3   0.53×   Stock 0.976 s   GPU 1.840 s</title>
+    </circle>
+    <circle cx="144.26" cy="291.76" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.2.4   0.25×   Stock 0.268 s   GPU 1.060 s</title>
+    </circle>
+    <circle cx="280.84" cy="209.65" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.3.1   0.80×   Stock 3.465 s   GPU 4.350 s</title>
+    </circle>
+    <circle cx="247.85" cy="220.22" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.3.2   0.69×   Stock 1.868 s   GPU 2.718 s</title>
+    </circle>
+    <circle cx="278.37" cy="210.69" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.3.3   0.78×   Stock 3.309 s   GPU 4.215 s</title>
+    </circle>
+    <circle cx="388.90" cy="212.38" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.5-I   0.77×   Stock 26.225 s   GPU 34.207 s</title>
+    </circle>
+    <circle cx="134.32" cy="293.11" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>5.5-II   0.25×   Stock 0.223 s   GPU 0.897 s</title>
+    </circle>
+    <circle cx="39.09" cy="205.82" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>8.3.7   0.84×   Stock 0.037 s   GPU 0.045 s</title>
+    </circle>
+    <circle cx="48.55" cy="359.60" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.1   0.10×   Stock 0.045 s   GPU 0.455 s</title>
+    </circle>
+    <circle cx="66.54" cy="336.71" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.2   0.14×   Stock 0.063 s   GPU 0.463 s</title>
+    </circle>
+    <circle cx="151.06" cy="295.04" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.3   0.24×   Stock 0.305 s   GPU 1.260 s</title>
+    </circle>
+    <circle cx="311.30" cy="198.82" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.5.1   0.93×   Stock 6.131 s   GPU 6.618 s</title>
+    </circle>
+    <circle cx="74.51" cy="333.62" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.5.2   0.14×   Stock 0.073 s   GPU 0.515 s</title>
+    </circle>
+    <circle cx="57.32" cy="351.31" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.5.3   0.11×   Stock 0.053 s   GPU 0.477 s</title>
+    </circle>
+    <circle cx="55.28" cy="354.08" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.6.1   0.11×   Stock 0.051 s   GPU 0.478 s</title>
+    </circle>
+    <circle cx="101.75" cy="304.54" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.6.2   0.21×   Stock 0.121 s   GPU 0.571 s</title>
+    </circle>
+    <circle cx="137.96" cy="273.84" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.7   0.33×   Stock 0.239 s   GPU 0.733 s</title>
+    </circle>
+    <circle cx="293.96" cy="155.71" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.8   1.69×   Stock 4.430 s   GPU 2.620 s</title>
+    </circle>
+    <circle cx="49.26" cy="359.34" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.9   0.10×   Stock 0.045 s   GPU 0.459 s</title>
+    </circle>
+    <circle cx="342.92" cy="179.95" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>9.10   1.21×   Stock 11.085 s   GPU 9.196 s</title>
+    </circle>
+    <circle cx="292.87" cy="252.64" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>10.6   0.44×   Stock 4.341 s   GPU 9.930 s</title>
+    </circle>
+    <circle cx="389.21" cy="202.61" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>11.1   0.88×   Stock 26.377 s   GPU 30.018 s</title>
+    </circle>
+    <circle cx="406.25" cy="196.93" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>11.2-I   0.95×   Stock 36.294 s   GPU 38.160 s</title>
+    </circle>
+    <circle cx="396.75" cy="195.43" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>11.2-II   0.97×   Stock 30.381 s   GPU 31.280 s</title>
+    </circle>
+    <circle cx="342.37" cy="200.67" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>11.3   0.90×   Stock 10.970 s   GPU 12.151 s</title>
+    </circle>
+    <circle cx="148.95" cy="253.12" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>12.3   0.43×   Stock 0.293 s   GPU 0.675 s</title>
+    </circle>
+    <circle cx="132.36" cy="274.29" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>12.4   0.32×   Stock 0.215 s   GPU 0.665 s</title>
+    </circle>
+    <circle cx="190.38" cy="232.67" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>12.5   0.58×   Stock 0.637 s   GPU 1.102 s</title>
+    </circle>
+    <circle cx="208.33" cy="286.81" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.1   0.27×   Stock 0.891 s   GPU 3.284 s</title>
+    </circle>
+    <circle cx="186.39" cy="273.80" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.2   0.33×   Stock 0.591 s   GPU 1.816 s</title>
+    </circle>
+    <circle cx="212.75" cy="279.12" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.3   0.30×   Stock 0.968 s   GPU 3.205 s</title>
+    </circle>
+    <circle cx="210.92" cy="253.83" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.4   0.43×   Stock 0.935 s   GPU 2.175 s</title>
+    </circle>
+    <circle cx="276.14" cy="237.01" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.8   0.54×   Stock 3.173 s   GPU 5.836 s</title>
+    </circle>
+    <circle cx="143.46" cy="277.01" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.9-I   0.31×   Stock 0.264 s   GPU 0.850 s</title>
+    </circle>
+    <circle cx="142.05" cy="277.77" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.9-II   0.31×   Stock 0.258 s   GPU 0.837 s</title>
+    </circle>
+    <circle cx="144.47" cy="289.22" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.9-III   0.26×   Stock 0.269 s   GPU 1.027 s</title>
+    </circle>
+    <circle cx="328.15" cy="198.37" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.9-IV   0.93×   Stock 8.406 s   GPU 9.017 s</title>
+    </circle>
+    <circle cx="255.24" cy="215.25" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.11   0.74×   Stock 2.145 s   GPU 2.912 s</title>
+    </circle>
+    <circle cx="325.37" cy="226.96" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.12   0.63×   Stock 7.979 s   GPU 12.756 s</title>
+    </circle>
+    <circle cx="232.65" cy="244.43" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.13   0.49×   Stock 1.405 s   GPU 2.867 s</title>
+    </circle>
+    <circle cx="307.50" cy="210.83" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.14   0.78×   Stock 5.710 s   GPU 7.288 s</title>
+    </circle>
+    <circle cx="398.87" cy="195.61" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.16   0.97×   Stock 31.610 s   GPU 32.627 s</title>
+    </circle>
+    <circle cx="398.59" cy="190.17" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>13.17   1.05×   Stock 31.446 s   GPU 30.085 s</title>
+    </circle>
+    <circle cx="210.70" cy="220.17" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.1   0.69×   Stock 0.931 s   GPU 1.355 s</title>
+    </circle>
+    <circle cx="234.02" cy="228.78" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.2-I   0.61×   Stock 1.442 s   GPU 2.364 s</title>
+    </circle>
+    <circle cx="215.01" cy="235.66" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.2-II   0.55×   Stock 1.010 s   GPU 1.823 s</title>
+    </circle>
+    <circle cx="175.96" cy="263.84" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.2-III   0.37×   Stock 0.486 s   GPU 1.300 s</title>
+    </circle>
+    <circle cx="229.88" cy="243.32" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.3-I   0.50×   Stock 1.334 s   GPU 2.680 s</title>
+    </circle>
+    <circle cx="313.26" cy="199.44" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.4   0.92×   Stock 6.360 s   GPU 6.926 s</title>
+    </circle>
+    <circle cx="32.23" cy="378.85" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.5   0.08×   Stock 0.033 s   GPU 0.438 s</title>
+    </circle>
+    <circle cx="212.31" cy="224.33" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.6   0.65×   Stock 0.960 s   GPU 1.480 s</title>
+    </circle>
+    <circle cx="328.60" cy="246.24" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.8   0.48×   Stock 8.476 s   GPU 17.733 s</title>
+    </circle>
+    <circle cx="293.48" cy="204.85" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.9   0.85×   Stock 4.391 s   GPU 5.156 s</title>
+    </circle>
+    <circle cx="384.85" cy="196.34" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.10   0.96×   Stock 24.311 s   GPU 25.352 s</title>
+    </circle>
+    <circle cx="392.40" cy="215.06" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>14.11-II   0.74×   Stock 28.001 s   GPU 37.917 s</title>
+    </circle>
+    <circle cx="206.54" cy="226.05" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.1   0.63×   Stock 0.862 s   GPU 1.360 s</title>
+    </circle>
+    <circle cx="270.95" cy="204.75" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.2   0.85×   Stock 2.879 s   GPU 3.376 s</title>
+    </circle>
+    <circle cx="264.41" cy="206.04" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.3-I   0.84×   Stock 2.547 s   GPU 3.041 s</title>
+    </circle>
+    <circle cx="266.32" cy="208.95" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.3-II   0.80×   Stock 2.640 s   GPU 3.283 s</title>
+    </circle>
+    <circle cx="268.68" cy="205.87" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.3-III   0.84×   Stock 2.759 s   GPU 3.286 s</title>
+    </circle>
+    <circle cx="267.02" cy="208.53" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.3-IV   0.81×   Stock 2.675 s   GPU 3.306 s</title>
+    </circle>
+    <circle cx="256.62" cy="209.26" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.3-V   0.80×   Stock 2.202 s   GPU 2.749 s</title>
+    </circle>
+    <circle cx="295.20" cy="202.82" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.4   0.88×   Stock 4.534 s   GPU 5.176 s</title>
+    </circle>
+    <circle cx="287.49" cy="202.10" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.5   0.88×   Stock 3.925 s   GPU 4.435 s</title>
+    </circle>
+    <circle cx="258.28" cy="202.93" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.7   0.87×   Stock 2.271 s   GPU 2.596 s</title>
+    </circle>
+    <circle cx="296.44" cy="198.43" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.8   0.93×   Stock 4.641 s   GPU 4.983 s</title>
+    </circle>
+    <circle cx="374.44" cy="197.56" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.9   0.94×   Stock 20.003 s   GPU 21.217 s</title>
+    </circle>
+    <circle cx="303.05" cy="200.54" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.12   0.90×   Stock 5.253 s   GPU 5.808 s</title>
+    </circle>
+    <circle cx="373.70" cy="197.28" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.13   0.95×   Stock 19.728 s   GPU 20.843 s</title>
+    </circle>
+    <circle cx="281.64" cy="153.49" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>18.1   1.74×   Stock 3.518 s   GPU 2.017 s</title>
+    </circle>
+    <circle cx="104.46" cy="315.76" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>18.3-I   0.18×   Stock 0.127 s   GPU 0.703 s</title>
+    </circle>
+    <circle cx="173.30" cy="223.22" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>18.3-II   0.66×   Stock 0.462 s   GPU 0.702 s</title>
+    </circle>
+    <circle cx="157.45" cy="227.16" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>18.5-I   0.62×   Stock 0.344 s   GPU 0.551 s</title>
+    </circle>
+    <circle cx="336.64" cy="152.41" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>18.6-I   1.77×   Stock 9.854 s   GPU 5.566 s</title>
+    </circle>
+    <circle cx="338.00" cy="159.94" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>18.6-II   1.59×   Stock 10.109 s   GPU 6.342 s</title>
+    </circle>
+    <circle cx="358.59" cy="183.51" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>18.7-I   1.15×   Stock 14.865 s   GPU 12.961 s</title>
+    </circle>
+    <circle cx="388.21" cy="197.32" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>18.10-I   0.95×   Stock 25.887 s   GPU 27.364 s</title>
+    </circle>
+    <circle cx="182.57" cy="234.62" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>19.1   0.56×   Stock 0.550 s   GPU 0.979 s</title>
+    </circle>
+    <circle cx="108.40" cy="310.93" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>19.3   0.19×   Stock 0.137 s   GPU 0.707 s</title>
+    </circle>
+    <circle cx="109.68" cy="314.29" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>19.4   0.18×   Stock 0.140 s   GPU 0.759 s</title>
+    </circle>
+    <circle cx="109.45" cy="316.38" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>19.6   0.18×   Stock 0.140 s   GPU 0.779 s</title>
+    </circle>
+    <circle cx="152.55" cy="286.96" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>19.8   0.27×   Stock 0.313 s   GPU 1.158 s</title>
+    </circle>
+    <circle cx="101.48" cy="315.33" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>19.10   0.18×   Stock 0.120 s   GPU 0.661 s</title>
+    </circle>
+    <circle cx="247.61" cy="177.72" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>19.13-I   1.24×   Stock 1.860 s   GPU 1.495 s</title>
+    </circle>
+    <circle cx="77.09" cy="338.31" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>20.1   0.13×   Stock 0.076 s   GPU 0.577 s</title>
+    </circle>
+    <circle cx="47.18" cy="196.16" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>20.2   0.96×   Stock 0.044 s   GPU 0.045 s</title>
+    </circle>
+    <circle cx="311.70" cy="201.06" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>20.7   0.90×   Stock 6.176 s   GPU 6.878 s</title>
+    </circle>
+    <path d="M173.53 245.92l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.1   0.44×   Stock 0.464 s   GPU 1.052 s</title>
+    </path>
+    <path d="M60.73 343.28l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.2   0.11×   Stock 0.056 s   GPU 0.495 s</title>
+    </path>
+    <path d="M167.97 242.92l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.3   0.46×   Stock 0.418 s   GPU 0.909 s</title>
+    </path>
+    <path d="M177.31 238.66l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.4   0.49×   Stock 0.498 s   GPU 1.020 s</title>
+    </path>
+    <path d="M279.45 209.89l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.5   0.73×   Stock 3.376 s   GPU 4.625 s</title>
+    </path>
+    <path d="M214.70 214.12l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.7   0.69×   Stock 1.004 s   GPU 1.459 s</title>
+    </path>
+    <path d="M348.57 195.44l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.9   0.89×   Stock 12.321 s   GPU 13.796 s</title>
+    </path>
+    <path d="M48.16 345.86l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.10   0.11×   Stock 0.044 s   GPU 0.405 s</title>
+    </path>
+    <path d="M253.91 223.97l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.12-I   0.60×   Stock 2.092 s   GPU 3.489 s</title>
+    </path>
+    <path d="M282.61 211.68l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.12-II   0.71×   Stock 3.582 s   GPU 5.031 s</title>
+    </path>
+    <path d="M347.79 191.68l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.13-I   0.94×   Stock 12.143 s   GPU 12.900 s</title>
+    </path>
+    <path d="M354.23 191.06l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>15.13-II   0.95×   Stock 13.701 s   GPU 14.430 s</title>
+    </path>
+    <path d="M391.69 194.81l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>16.1   0.90×   Stock 27.630 s   GPU 30.668 s</title>
+    </path>
+    <path d="M405.22 187.56l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>16.3   1.00×   Stock 35.604 s   GPU 35.716 s</title>
+    </path>
+    <path d="M133.98 266.76l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>16.5   0.33×   Stock 0.221 s   GPU 0.671 s</title>
+    </path>
+    <path d="M254.63 212.34l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>16.6   0.71×   Stock 2.121 s   GPU 3.007 s</title>
+    </path>
+    <path d="M188.59 238.62l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>16.7   0.49×   Stock 0.616 s   GPU 1.259 s</title>
+    </path>
+    <path d="M348.91 108.47l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.15   3.01×   Stock 12.401 s   GPU 4.125 s</title>
+    </path>
+    <path d="M324.39 195.40l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.16   0.89×   Stock 7.833 s   GPU 8.766 s</title>
+    </path>
+    <path d="M384.42 164.66l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>17.17   1.37×   Stock 24.115 s   GPU 17.573 s</title>
+    </path>
+  </g>
+  <g transform="translate(624,0)">
+    <text x="0" y="38" text-anchor="start" font-size="24" fill="#142844" font-weight="700">stdpopsim</text>
+    <text x="445" y="37" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">42 matches</text>
+    <circle cx="6" cy="63" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90" />
+    <text x="18" y="68" text-anchor="start" font-size="14" fill="#50617A" font-weight="400">Neutral</text>
+    <path d="M158.00 57.00l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90" />
+    <text x="170" y="68" text-anchor="start" font-size="14" fill="#50617A" font-weight="400">Selection</text>
+    <line x1="0" y1="408.01" x2="445" y2="408.01" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="413.01" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">0.05×</text>
+    <line x1="0" y1="358.34" x2="445" y2="358.34" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="363.34" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">0.1×</text>
+    <line x1="0" y1="292.68" x2="445" y2="292.68" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="297.68" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">0.25×</text>
+    <line x1="0" y1="243.01" x2="445" y2="243.01" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="248.01" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">0.5×</text>
+    <line x1="0" y1="193.34" x2="445" y2="193.34" stroke="#142844" stroke-width="1.50" />
+    <text x="-11" y="198.34" text-anchor="end" font-size="14" fill="#142844" font-weight="700">1×</text>
+    <line x1="0" y1="143.67" x2="445" y2="143.67" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="148.67" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">2×</text>
+    <line x1="0" y1="94.00" x2="445" y2="94.00" stroke="#D9E2F0" stroke-width="0.80" />
+    <text x="-11" y="99.00" text-anchor="end" font-size="14" fill="#50617A" font-weight="400">4×</text>
+    <text x="27.27" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">0.03</text>
+    <text x="91.55" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">0.1</text>
+    <text x="150.21" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">0.3</text>
+    <text x="214.49" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">1</text>
+    <text x="273.14" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">3</text>
+    <text x="337.42" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">10</text>
+    <text x="396.08" y="444" text-anchor="middle" font-size="14" fill="#50617A" font-weight="400">30</text>
+    <circle cx="209.60" cy="190.93" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>AnaPla.MallardBlackDuck_2L19   1.03×   Stock 0.912 s   GPU 0.882 s</title>
+    </circle>
+    <circle cx="142.22" cy="248.89" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>AnoGam.GabonAg1000G_1A17   0.46×   Stock 0.258 s   GPU 0.561 s</title>
+    </circle>
+    <circle cx="201.80" cy="200.89" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>AraTha.SouthMiddleAtlas_1D17   0.90×   Stock 0.788 s   GPU 0.876 s</title>
+    </circle>
+    <circle cx="158.69" cy="233.30" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>AraTha.African2Epoch_1H18   0.57×   Stock 0.352 s   GPU 0.614 s</title>
+    </circle>
+    <circle cx="177.75" cy="212.10" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>AraTha.African3Epoch_1H18   0.77×   Stock 0.503 s   GPU 0.653 s</title>
+    </circle>
+    <circle cx="302.66" cy="142.61" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>BosTau.HolsteinFriesian_1M13   2.03×   Stock 5.214 s   GPU 2.569 s</title>
+    </circle>
+    <circle cx="249.62" cy="165.40" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>BosTau.HolsteinFriesian_1B16   1.48×   Stock 1.931 s   GPU 1.307 s</title>
+    </circle>
+    <circle cx="264.32" cy="163.01" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>BosTau.Fleckvieh_1B16   1.53×   Stock 2.543 s   GPU 1.665 s</title>
+    </circle>
+    <circle cx="247.26" cy="167.97" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>BosTau.Jersey_1B16   1.42×   Stock 1.847 s   GPU 1.297 s</title>
+    </circle>
+    <circle cx="251.40" cy="165.48" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>BosTau.Angus_1B16   1.48×   Stock 1.996 s   GPU 1.353 s</title>
+    </circle>
+    <circle cx="175.86" cy="236.49" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>DroMel.African3Epoch_1S16   0.55×   Stock 0.485 s   GPU 0.886 s</title>
+    </circle>
+    <circle cx="365.90" cy="123.27" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>GorGor.GorillaGhost_5P23   2.66×   Stock 17.048 s   GPU 6.413 s</title>
+    </circle>
+    <circle cx="312.58" cy="140.51" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.OutOfAfricaExtendedNeandertalAdmixturePulse_3I21   2.09×   Stock 6.279 s   GPU 3.004 s</title>
+    </circle>
+    <circle cx="160.22" cy="228.72" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.OutOfAfrica_3G09   0.61×   Stock 0.362 s   GPU 0.593 s</title>
+    </circle>
+    <circle cx="209.20" cy="208.80" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.OutOfAfrica_2T12   0.81×   Stock 0.906 s   GPU 1.124 s</title>
+    </circle>
+    <circle cx="141.20" cy="281.05" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Africa_1T12   0.29×   Stock 0.253 s   GPU 0.862 s</title>
+    </circle>
+    <circle cx="190.45" cy="204.10" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.OutOfAfricaArchaicAdmixture_5R19   0.86×   Stock 0.637 s   GPU 0.741 s</title>
+    </circle>
+    <circle cx="158.19" cy="232.53" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Zigzag_1S14   0.58×   Stock 0.348 s   GPU 0.602 s</title>
+    </circle>
+    <circle cx="327.78" cy="129.24" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.AncientEurasia_9K19   2.45×   Stock 8.347 s   GPU 3.412 s</title>
+    </circle>
+    <circle cx="205.97" cy="196.49" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.OutOfAfrica_4J17   0.96×   Stock 0.853 s   GPU 0.891 s</title>
+    </circle>
+    <circle cx="120.02" cy="278.11" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Africa_1B08   0.31×   Stock 0.170 s   GPU 0.556 s</title>
+    </circle>
+    <circle cx="108.69" cy="284.09" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.AncientEurope_4A21   0.28×   Stock 0.138 s   GPU 0.489 s</title>
+    </circle>
+    <circle cx="219.98" cy="201.14" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>MusMus.DomesticusEurope_1F22   0.90×   Stock 1.108 s   GPU 1.236 s</title>
+    </circle>
+    <circle cx="195.59" cy="199.89" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>MusMus.MusculusKorea_1F22   0.91×   Stock 0.702 s   GPU 0.769 s</title>
+    </circle>
+    <circle cx="162.64" cy="239.57" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>MusMus.CastaneusIndia_1F22   0.52×   Stock 0.379 s   GPU 0.722 s</title>
+    </circle>
+    <circle cx="165.69" cy="224.43" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>OrySat.BottleneckMigration_3C07   0.65×   Stock 0.401 s   GPU 0.619 s</title>
+    </circle>
+    <circle cx="233.02" cy="176.09" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>PanTro.BonoboGhost_4K19   1.27×   Stock 1.415 s   GPU 1.112 s</title>
+    </circle>
+    <circle cx="143.14" cy="250.04" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>PapAnu.SinglePopSMCpp_1W22   0.45×   Stock 0.263 s   GPU 0.580 s</title>
+    </circle>
+    <circle cx="292.05" cy="159.12" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>PhoSin.Vaquita2Epoch_1R22   1.61×   Stock 4.275 s   GPU 2.652 s</title>
+    </circle>
+    <circle cx="219.64" cy="198.94" r="4.60" fill="#154ED1" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>PonAbe.TwoSpecies_2L11   0.92×   Stock 1.101 s   GPU 1.191 s</title>
+    </circle>
+    <path d="M195.45 217.40l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>AraTha.African3Epoch_1H18.GammaAdditive_H18   0.66×   Stock 0.700 s   GPU 1.065 s</title>
+    </path>
+    <path d="M208.31 239.27l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>DroMel.African3Epoch_1S16.Gamma_H17   0.48×   Stock 0.891 s   GPU 1.838 s</title>
+    </path>
+    <path d="M207.17 230.00l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>DroMel.African3Epoch_1S16.GammaPos_H17   0.55×   Stock 0.872 s   GPU 1.581 s</title>
+    </path>
+    <path d="M210.55 248.30l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>DroMel.African3Epoch_1S16.LognormalPlusPositive_R16   0.43×   Stock 0.929 s   GPU 2.175 s</title>
+    </path>
+    <path d="M133.67 258.15l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Africa_1B08.Gamma_K17   0.37×   Stock 0.220 s   GPU 0.591 s</title>
+    </path>
+    <path d="M136.11 256.44l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Africa_1B08.Gamma_H17   0.38×   Stock 0.230 s   GPU 0.604 s</title>
+    </path>
+    <path d="M135.14 256.29l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Africa_1B08.LogNormal_H17   0.38×   Stock 0.226 s   GPU 0.592 s</title>
+    </path>
+    <path d="M136.78 257.26l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Africa_1B08.Mixed_K23   0.38×   Stock 0.233 s   GPU 0.619 s</title>
+    </path>
+    <path d="M132.04 261.28l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Africa_1B08.PosNeg_R24   0.36×   Stock 0.213 s   GPU 0.599 s</title>
+    </path>
+    <path d="M135.34 257.45l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>HomSap.Africa_1B08.GammaPos_Z21   0.38×   Stock 0.227 s   GPU 0.604 s</title>
+    </path>
+    <path d="M214.35 204.34l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>MusMus.MusculusKorea_1F22.Gamma_B21   0.79×   Stock 0.997 s   GPU 1.265 s</title>
+    </path>
+    <path d="M305.43 157.94l6 6-6 6-6-6Z" fill="#C73B1D" fill-opacity="0.83" stroke="#fff" stroke-width="0.90">
+      <title>PhoSin.Vaquita2Epoch_1R22.Gamma_R22   1.51×   Stock 5.492 s   GPU 3.644 s</title>
+    </path>
+  </g>
+  <g transform="translate(20,255) rotate(-90)">
+    <text x="0" y="0" text-anchor="middle" font-size="16" fill="#142844" font-weight="400">GPU speedup</text>
+  </g>
+  <text x="550" y="479" text-anchor="middle" font-size="16" fill="#142844" font-weight="400">Stock runtime (seconds)</text>
+</svg>

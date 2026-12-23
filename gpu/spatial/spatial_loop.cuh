@@ -1,6 +1,5 @@
-// Overlapping generations. Candidates are the previous survivors followed
-// by births in callback order. Two stable scans preserve SLiM's draw order
-// and the order of surviving individuals, even when fitness is outside (0,1).
+// Overlapping generations. Store births in callback order for inheritance
+// and recording, then apply SLiM's sex partition for viability draws.
 #include "gpu/spatial/spatial_loop.h"
 namespace spatial {
 struct Cohort { double2 *xy; Member *values; WFRun *runs; };
@@ -123,6 +122,13 @@ const GPUNeighbors *mates(int n,const SpatialGridInfo &info) {
     check(cudaStreamSynchronize(nullptr));
     return s.answers.host;
 }
+GPUNeighbors *tieSnapshot(int n,Point *points) {
+    auto &s = storage();
+    static_assert(sizeof(Point)==sizeof(double2),"Unexpected XY layout");
+    s.answers.receive(n);
+    check(cudaMemcpy(points,s.bank[s.current].xy.data,n*sizeof(Point),cudaMemcpyDeviceToHost));
+    return s.answers.host;
+}
 Birth *birthBuffer(int size) {
     auto &b = storage().births;
     b.reserve(size);
@@ -154,27 +160,53 @@ __global__ void inherit(Cohort c,Demography d,const Birth *births,const Ranks *o
         b.second = births[i].second;
         i = rank(r,i);
     } else b = births[i];
-    if (timeline.remaining>=0) displace(i,b,timeline,offsets,shifts,d.draws.sigma);
+    if (timeline.remaining>=0) {
+        if (d.grid.females>=0) birthDraws<3>(i,b,timeline,offsets,shifts);
+        else birthDraws<2>(i,b,timeline,offsets,shifts);
+    }
     if (records.family) origins(i,b,c.values,d.adults,d.history,records);
     const int child = d.adults+i;
     double2 p = c.xy[b.first/2];
-    double x = __dadd_rn(p.x,b.dx), y = __dadd_rn(p.y,b.dy);
+    // Match GSL's scale, Eidos's zero mean and the mother's coordinates
+    // as three separate operations, including for host-sampled variates.
+    double sigma = b.male ? d.draws.sonSigma : d.draws.sigma;
+    double x = __dadd_rn(p.x,__dadd_rn(0.,__dmul_rn(sigma,b.dx)));
+    double y = __dadd_rn(p.y,__dadd_rn(0.,__dmul_rn(sigma,b.dy)));
     if (x<0. || x>d.grid.width || y<0. || y>d.grid.height)
         atomicAdd(&summary->wrapped,1);
     c.xy[child] = {fold(x,d.grid.width),fold(y,d.grid.height)};
     float age1 = d.tick-c.values[b.first/2].birth, age2 = d.tick-c.values[b.second/2].birth;
-    c.values[child] = {1.,1.,d.tick,-1,(age1+age2)*0.5f,d.history.nodes+2*i};
+    c.values[child] = {1.,1.,d.tick,b.male ? Member::Son : Member::Newborn,
+                       (age1+age2)*0.5f,d.history.nodes+2*i};
     sources[2*i] = b.first;
     sources[2*i+1] = b.second;
     c.runs[2*child] = c.runs[b.first];
     c.runs[2*child+1] = c.runs[b.second];
 }
 
-__global__ void fitness(Cohort c,Demography d,const Entry *effects,const int *selected,
-                        const GPUNeighbors *neighbors,Ranks *ranks) {
+// MergeReproductionOffspring() orders adult females, daughters, adult
+// males, sons. A permutation avoids copying genotypes and tree records.
+__global__ void markFemales(int n,int adults,int females,const Member *values,Ranks *ranks) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
+    bool female = i<adults ? i<females : (i<n && values[i].original!=Member::Son);
+    unsigned mask = __ballot_sync(0xffffffffu,female);
+    if (i%32==0 && i<n) ranks[i/32].flags = mask;
+}
+__global__ void merge(int n,const Ranks *ranks,const Summary *summary,HaploIndex *order) {
+    int i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    Ranks r = ranks[i/32];
+    int before = rank(r,i);
+    int k = r.flags&(1u<<(i&31)) ? before : summary->candidateFemales+i-before;
+    order[k] = i;
+}
+
+__global__ void fitness(Cohort c,Demography d,const Entry *effects,const int *selected,
+                        const GPUNeighbors *neighbors,Ranks *ranks,const HaploIndex *order) {
+    int k = blockIdx.x*blockDim.x+threadIdx.x;
     bool draw = false;
-    if (i<d.adults+d.births) {
+    if (k<d.adults+d.births) {
+        int i = order ? order[k] : k;
         double w;
         if (i<d.adults) w = c.values[i].phenotype;
         else {
@@ -189,7 +221,7 @@ __global__ void fitness(Cohort c,Demography d,const Entry *effects,const int *se
         draw = !(scaled<=0. || scaled>=1.);
     }
     unsigned flags = __ballot_sync(0xffffffffu,draw);
-    if (i%32==0 && i<d.adults+d.births) ranks[i/32].flags = flags;
+    if (k%32==0 && k<d.adults+d.births) ranks[k/32].flags = flags;
 }
 
 __global__ void prefix(Ranks *ranks,int length,int *size) {
@@ -207,13 +239,13 @@ __global__ void prefix(Ranks *ranks,int length,int *size) {
     }
 }
 __global__ void selectSurvivors(int n,const Member *values,WFTimeline timeline,Ranks *ranks,
-                                int *counts,int slots) {
+                                int *counts,int slots,const HaploIndex *order) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     for (int k=i;k<slots;k+=blockDim.x*gridDim.x) counts[k] = 0;
     bool keep = false;
     if (i<n) {
         Ranks r = ranks[i/32];
-        double w = values[i].fitness;
+        double w = values[order ? order[i] : i].fitness;
         if (r.flags & (1u<<(i&31))) {
             auto s = wf_loop::advance(timeline,rank(r,i));
             double u = double(wf_events::next(s)>>11)*(1./9007199254740992.);
@@ -225,12 +257,15 @@ __global__ void selectSurvivors(int n,const Member *values,WFTimeline timeline,R
 }
 
 __global__ void survivors(int n,Cohort from,Cohort to,const Ranks *ranks,int *counts,const int *raw,
-                          const Family *oldFamily,Family *newFamily) {
+                          const Family *oldFamily,Family *newFamily,const HaploIndex *order,Summary *summary) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=n) return;
     Ranks r = ranks[i/32];
-    if (!(r.flags & (1u<<(i&31)))) return;
+    bool keep = r.flags & (1u<<(i&31));
+    if (i+1==summary->candidateFemales) summary->females = rank(r,i)+keep;
+    if (!keep) return;
     int k = rank(r,i);
+    if (order) i = order[i];
     to.xy[k] = from.xy[i];
     to.values[k] = from.values[i];
     if (oldFamily) newFamily[k] = oldFamily[i];
@@ -313,7 +348,8 @@ Result evolve(const Demography &d,int slots,const int *registry,int registered,
     Cohort c = s.bank[s.current].reserve(n,d.adults);
     Cohort next = s.bank[1-s.current].reserve(n);
     s.order.reserve(words);
-    s.sources.reserve(2*d.births);
+    bool partition = d.grid.females>=0 && d.births;
+    s.sources.reserve(partition ? n : 2*d.births);
     s.effects.reserve(slots,s.slots);
     s.slots = slots;
     s.counts.reserve(std::max(1,slots));
@@ -331,6 +367,7 @@ Result evolve(const Demography &d,int slots,const int *registry,int registered,
     Packet host = layout(s.packet.host), device = layout(s.packet.device);
     std::memset(s.packet.host,0,host.reply);
     auto &h = *host.summary;
+    h.candidateFemales = d.grid.females;
     h.arena.used = s.used;
     h.arena.longest = s.longest;
     auto *out = device.summary;
@@ -366,15 +403,22 @@ Result evolve(const Demography &d,int slots,const int *registry,int registered,
                 2*d.births,d.history,records.edges,s.sources.data);
     }
     if (changes) wf_loop::edit<<<blocks(32*changes),threads>>>(device.op,&out->arena);
+    // Once all edits and edges are complete the source indices are dead.
+    HaploIndex *order = partition ? s.sources.data : nullptr;
+    if (partition) {
+        markFemales<<<blocks(n),threads>>>(n,d.adults,d.grid.females,c.values,s.order.data);
+        prefix<<<1,512>>>(s.order.data,words,&out->candidateFemales);
+        merge<<<blocks(n),threads>>>(n,s.order.data,out,order);
+    }
     s.query(d.grid,c.xy,n,false);
-    fitness<<<blocks(n),threads>>>(c,d,s.effects.data,s.selected.data,s.answers.device,s.order.data);
+    fitness<<<blocks(n),threads>>>(c,d,s.effects.data,s.selected.data,s.answers.device,s.order.data,order);
     prefix<<<1,512>>>(s.order.data,words,&out->draws);
     WFTimeline timeline{d.seed,0,0,s.powers.data};
-    selectSurvivors<<<blocks(n),threads>>>(n,c.values,timeline,s.order.data,s.counts.data,slots);
+    selectSurvivors<<<blocks(n),threads>>>(n,c.values,timeline,s.order.data,s.counts.data,slots,order);
     prefix<<<1,512>>>(s.order.data,words,&out->survivors);
     auto &families = s.bank[1-s.current].families;
     if (d.history.length) families.reserve(n);
-    survivors<<<blocks(n),threads>>>(n,c,next,s.order.data,s.counts.data,s.raw.data,records.family,families.data);
+    survivors<<<blocks(n),threads>>>(n,c,next,s.order.data,s.counts.data,s.raw.data,records.family,families.data,order,out);
     if (registered)
         losses<<<blocks(registered),threads>>>(registered,device.registry,s.counts.data,device.removed,device.fixed,out);
     check(cudaGetLastError());

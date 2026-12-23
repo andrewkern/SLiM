@@ -35,9 +35,18 @@ struct WFProof {
 static_assert(sizeof(WFProof)==40, "Unexpected WF audit row padding");
 struct WFTotals {
     int used, longest, serial, invalid, fixed, selectedFixed, launches, longestGraph;
+    uint64_t parentDraws;
 };
-void wfStart(int n, int map, int used, int longest, int entries, const ParentSeed *powers,
-             const int *registry, int registered, const double *initialFitness);
+// Neutral cohorts have no ordinary fitness batch to seed the device.
+struct WFNeutralSeed {
+    uint64_t seed;
+    const WFRun *runs;
+    const int *raw;
+    const Entry *entries;
+    bool empty;
+};
+void wfStart(int n, int females, int map, int used, int longest, int entries, const ParentSeed *powers,
+             const int *registry, int registered, const double *initialFitness,const WFNeutralSeed *neutral);
 bool wfFits(int editCount, int newCount, int entries);
 void wfEnqueue(int slot, int generation, bool states, bool audit, const WFSpan *spans, int spanCount,
                const WFEdit *edits, int editCount, const int *cuts, int cutCount,
@@ -79,6 +88,9 @@ struct WFLoop {
         std::vector<WFSpan> verify;
     } queue[wfDepth];
     bool active = false, allowed = false, fitnessReady = false;
+    int females = 0;  // zero for hermaphrodites, otherwise the first male index
+    bool uniform = false;
+    int weightedSexSteps = 0, uniformSexSteps = 0;
     int starts = 0, steps = 0, longest = 0, consecutive = 0, ordinary = 0;
     int tables = 0, serial = 0, checks = 0, pending = 0, fences = 0, maxDepth = 0;
     int fixed = 0, tally = 0, parents = 0, launches = 0, longestGraph = 0;
@@ -117,6 +129,16 @@ struct WFLoop {
         std::fprintf(stderr,"WF_LOOP %d %d %d %d %d %d %d %d %d %d %llu %d %d %d %d\n",
                      steps,starts,longest,ordinary,tables,serial,checks,fences,maxDepth,fixed,
                      (unsigned long long)spans,tally,parents,launches,longestGraph);
+    }
+    void finishWF() {
+        if (!weightedSexSteps && !uniformSexSteps) return;
+        // Selection validates the preceding generation. Without another
+        // draw, let SLiM check the final two fitness totals at handoff.
+        if (active && females && !uniform && fitnessReady) flush();
+        else drain();
+        // Many generated models have first() only at startup. Report
+        // actual completed generations even when output is in late().
+        std::fprintf(stderr,"WF_SEX %d %d\n",weightedSexSteps,uniformSexSteps);
     }
 };
 inline WFLoop &generationLoop() { static WFLoop state; return state; }

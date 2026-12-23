@@ -64,6 +64,11 @@ standard error. Each cohort line marks entry into a resident interval.
 The [runtime suite](../tests/gpu/WF_EQUIVALENCE.md#testing-runtime-sizes) checks these
 counts against model observations and expected transitions.
 
+For separate sexes, `WF_RESTORE tick steps females uniform` identifies the
+length of each interval, the first male index and the parent sampling method
+at handoff. A change to the sex ratio can require a new CUDA graph even
+when N stays constant.
+
 A complete, eligible single-deme WF batch can seed a resident interval.
 Its diploid count fixes the parent table length and twice that count
 gives the width of the inheritance and tree records. Before changing
@@ -82,8 +87,40 @@ bounded lookahead when needed. The [fitness hook](fitness/hook.inc) limits entry
 to the resident WF path so indexing a 32-generation tree window stays
 within signed 32-bit bounds. The [mutation staging limits](README.md#scope)
 and available host and device memory can constrain a run much earlier.
-The largest simulation check began with 200,003 diploids. The separate
-million-entry sampler check tested weights alone.
+The resize tests reach 131,073 diploids. The optional
+[separate-sex stress check](../tests/gpu/check_sex_boundaries.py)
+audits neutral sampling at 1,000,001 diploids. The million-entry alias
+sampler check tests weights alone.
+
+## Separate sexes
+
+[wf_sexual.slim](../tests/gpu/wf_sexual.slim) uses `initializeSex()` and
+an autosome. Pass `-d MALE_FRACTION=0.3` to change the starting sex ratio,
+`-d NEUTRAL=T` to use equal parent probabilities, or `-d RECORD=T` to write
+`final.trees`. Sex-specific dispersal is a separate
+[spatial nonWF operation](SPATIAL.md#daughters-and-sons).
+
+SLiM produces daughters first and sons second. Each diploid gets a
+maternal then a paternal gamete. With no migration, cloning or callbacks,
+the child sex boundary consumes no random number. The GPU submits the
+two groups together and chooses the parents from distinct ranges.
+
+* With selection, each range has a [GSL-compatible table](wf/wf_alias.cuh).
+  The GPU resolves the father's alias in the male table before adding
+  the first male index. Both draws consume the same PCG64 stream as stock.
+* When SLiM uses unit fitness for every individual, the
+  [neutral importer](wf/wf_neutral_seed.inc) can start without a fitness
+  batch. [Uniform draws](wf/wf_uniform.cuh) reproduce the separate PCG32
+  stream. CUDA finds potential interval rejections in parallel, resolves
+  them in order and accounts for any extra draws. PCG64 then supplies only
+  strand refills and gamete events. With an empty mutation registry and
+  a zero mutation rate, the graph skips the mutation tallies as well.
+
+The `WF_SEX weighted uniform` line at simulation end counts completed
+separate-sex generations in each mode. It includes work after the last
+`first()` observation. An audit replays every parent draw against the
+corresponding GSL table or SLiM interval sampler and checks the final
+random streams. Use `--suite sex` in the [comparison harness](../tests/gpu/WF_EQUIVALENCE.md).
 
 ## What remains on the host
 
@@ -95,19 +132,27 @@ mutation types, it reserves slots and permanent IDs immediately and
 constructs the surviving mutation objects at the next host boundary.
 Site, derived-state and mutation metadata remain host owned.
 
-The tested scope is one species, one hermaphroditic subpopulation, one
+The tested scope is one species, one subpopulation, one
 diploid autosome, one mutation run per haplosome and an implicit
 multiplicative fitness trait with unit offset. The resident loop requires
-equal parent and offspring counts for that generation.
-The model must allow incidental selfing, use the ordinary crossover model,
+equal parent and offspring counts for that generation, including equal
+counts within each sex. Both parent pools must be nonempty in a sexual
+model. Sex chromosomes and sex-specific genetic maps use the ordinary
+path. Hermaphrodites must allow incidental selfing.
+The model must use the ordinary crossover model,
 stack mutations and convert fixed mutations to substitutions. Explicit
 pedigree tracking, callbacks, scripted effect distributions, active
 logging, migration, clonal reproduction and specified selfing fractions
-exclude the resident loop. See [eligibility](wf/parents.inc) and [event
-guards](wf/gametes.inc) for the exact checks.
+exclude the resident loop. See [eligibility](wf/resident.inc) for the
+exact checks. The separate-sex loop can run during single-run intervals
+of SLiM's mutation-run experiments. Splitting or joining runs first
+restores the host population.
 
 The loop materializes the population before `first()`, `early()` and
-`late()` scripts and resumes from a subsequent eligible fitness batch.
+`late()` scripts and resumes at an eligible generation. A late event
+whose only statement is a provably false `if (integerConstant >= literal)`
+without an `else` still runs in Eidos and can leave the population resident.
+This covers the disabled verbosity checks in generated stdpopsim models.
 Frequent scripts reduce the benefit. Unsupported epochs can still use
 the prior CUDA path or ordinary SLiM. A model that never enters the loop
 can finish successfully. Check the counters to establish coverage.

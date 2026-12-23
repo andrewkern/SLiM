@@ -47,8 +47,8 @@ bool loadRecords(Subpopulation &p,int n) {
                        {ind.pedigree_g1_,ind.pedigree_g2_,ind.pedigree_g3_,ind.pedigree_g4_},
                        ind.reproductive_output_};
     }
-    // Birth IDs increase and survivor compaction is stable.
-    sortedFamilies = std::is_sorted(families.begin(),families.end(),
+    // Separate sexes keep birth IDs sorted within each sex only.
+    sortedFamilies = !sp.SexEnabled() && std::is_sorted(families.begin(),families.end(),
                                     [](const Family &x,const Family &y) { return x.id<y.id; });
     importTrees(history,nodes.data(),edges.data(),n,families.data());
     return true;
@@ -147,7 +147,7 @@ void output(tsk_table_collection_t &t) {
         } else {
             m.tag_ = SLIM_TAG_UNSET_VALUE;
             m.tagF_ = SLIM_TAGF_UNSET_VALUE;
-            m.sex_ = int16_t(IndividualSex::kHermaphrodite);
+            m.sex_ = int16_t(sexAt(i));
             m.subpopulation_id_ = sub->subpopulation_id_;
         }
         m.pedigree_id_ = a.id;

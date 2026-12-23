@@ -36,6 +36,58 @@ the population. A fully accelerated 140-tick run then reports 139
 at ticks 24, 50, 86 and the last tick. It also prints the number of births
 that crossed a boundary and samples from both RNG streams.
 
+## Daughters and sons
+
+Use [nonwf_sexual.slim](../tests/gpu/nonwf_sexual.slim) for separate sexes.
+`DAUGHTER_SD` and `SON_SD` control the standard deviation **along each
+axis** in habitat units. The example uses a periodic unit square.
+This run gives sons four times the dispersal scale of daughters.
+
+```sh
+python3 gpu/wf_loop.py --trace-batches build/gpu/slim_gpu -s 41 -d N=10000 \
+    -d DAUGHTER_SD=0.002 -d SON_SD=0.008 tests/gpu/nonwf_sexual.slim
+```
+
+Each surviving female has at most one birth per tick. She chooses the
+nearest male within `MATE_RADIUS` and skips reproduction if none is
+available. After `addCrossed()` assigns the offspring's sex, the model
+draws independent displacements from the mother's position and wraps
+both axes. All adults and offspring compete together after dispersal.
+The defaults are `DAUGHTER_SD=RADIUS/8`, `SON_SD=RADIUS/2` and
+`MATE_RADIUS=RADIUS`. Either scale can be zero. The two radii can differ.
+
+```eidos
+2: first() { i2.evaluate(p1); }
+reproduction(NULL, "F") {
+    mate = i2.nearestInteractingNeighbors(individual, 1);
+    if (!size(mate)) return;
+    offspring = subpop.addCrossed(individual, mate);
+    sigma = (offspring.sex == "F") ? DAUGHTER_SD else SON_SD;
+    pos = individual.spatialPosition + rnorm(2, 0.0, sigma);
+    offspring.setSpatialPosition(subpop.pointPeriodic(pos));
+}
+```
+
+Use `initializeSex()` and set the mate interaction's exerting sex
+with `i2.setConstraints("exerter", sex="M")`. The receiver constraint
+can be female or unspecified. Use a separate unconstrained interaction
+for density. The [expression check](spatial/spatial_plan.h) accepts
+the sex test above or a test for `"M"`, either directly inside `rnorm()`
+or assigned to a local immediately beforehand. Each scale can be a
+numeric constant or the quotient of two constants and must lie between
+zero and the shorter habitat extent. A common scale also works.
+Other conditions, such as a test on the mother's sex or age constraints
+on mates, return the callback to Eidos.
+
+The GPU maintains SLiM's ordering of adult females, daughters, adult
+males and sons for survival, while tree records follow birth order.
+If two males tie for nearest, the host uses the XY snapshot and SLiM's
+k-d tree to resolve the tie. Genotypes and genealogy stay resident.
+See the [stock comparisons](../benchmarks/gpu/results/gpu_sexes/README.md)
+for realized displacements and timings.
+
+## Independent seeds
+
 For many independent seeds, run one process per model and parameter set.
 
 ```sh
@@ -76,14 +128,16 @@ The runner recognizes operations in the parsed Eidos expressions. It does
 not require a particular filename, local variable names, seed or N.
 The supported structure is intentionally narrow.
 
-* One hermaphroditic deme in periodic XY space, a single diploid autosome
+* One deme in periodic XY space, a single diploid autosome
   with one mutation run, a direct multiplicative fitness trait and no
   custom selection, interaction or survival callbacks. Disable mutation
   run experiments. Use a fixed unit-strength interaction without constraints
   and a positive radius smaller than half either extent.
-* A single `first()` evaluates the interaction on adults. Each adult
-  looks up one nearest neighbor, skips an empty result, crosses with
-  that mate and displaces the offspring with `rnorm(2, 0.0, sigma)` and
+* A single `first()` evaluates the mating interaction on adults. In a
+  hermaphroditic population each adult looks up one nearest neighbor.
+  With separate sexes only females search for mates, as described
+  [above](#daughters-and-sons). Skip an empty result, cross with the
+  mate and displace the offspring with `rnorm(2, 0.0, sigma)` and
   `pointPeriodic()`. The wrap counter is optional.
 * A single `early()` evaluates all candidates, computes
   `(1.0 + interaction.totalOfNeighborStrengths(animals)) / (PI * radius^2)`
@@ -100,7 +154,8 @@ PCG streams, including strand refills, rejected draws and isolated adults.
 For sparse events CUDA identifies candidate mutations, crossovers and
 Gaussian rejections. The host resolves their order and uses SLiM's samplers
 for exceptional draws. More complex rates can use host draws while
-inheritance, fitness and survivor selection stay on the GPU.
+inheritance, fitness and survivor selection stay on the GPU. Both
+paths apply the child's dispersal scale and periodic wrapping on CUDA.
 
 Survivors keep their relative order, ages, mutations and pedigree links.
 Fixed mutations honor each type's conversion policy. The recorder retains
@@ -122,7 +177,12 @@ Use a writable directory for the cache.
 ```sh
 python3 "$tests/fuzz_wf.py" "$stock" "$gpu" "$work/check" --suite spatial \
     --stock-cache "$d/.stock-cache"
+python3 "$tests/fuzz_wf.py" "$stock" "$gpu" "$work/check-sex" --suite sex \
+    --stock-cache "$d/.stock-cache"
 python3 "$tests/check_spatial_queries.py" "$stock" "$gpu" --stress
+python3 "$d/spatial_benchmark.py" "$stock" "$gpu" "$work/sexual.csv" \
+    --sexual --cpu 20 --population 1000 10000 100000 --seeds 41 42 \
+    --save-stock "$work/stock-sex"
 python3 "$d/spatial_benchmark.py" "$stock" "$gpu" "$work/single.csv" \
     --cpu 20 --population 100 1000 10000 100000 --seeds 41 42 \
     --save-stock "$work/stock"
@@ -178,3 +238,8 @@ overlapped work, so their sum can exceed wall time. The spatial suite
 checks 28 models with both tree settings in fast and audit modes. It
 requires the expected path for each model, including deliberate handoffs
 and an unsupported reproduction block.
+
+For separate sexes, `SPATIAL_SEX` reports tick, female adults before
+reproduction, daughters born, surviving females, whether the sparse
+draw path ran and whether CUDA shuffled callback order. `SPATIAL_TIES`
+reports the tick and number of ambiguous mate choices resolved by SLiM.

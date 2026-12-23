@@ -30,10 +30,12 @@ DIAGNOSTIC_FIELDS = (
 )
 
 
-def trial_for_size(script, n, seed, ticks):
+def trial_for_size(script, n, seed, ticks, *, sexual=False):
     # The comparison suite varies genetic rates and simplification intervals
     # with N. Use the model defaults at every size for a scaling experiment.
     case = Case("spatial_2d", seed, 2, ticks, script, (f"FINAL_TICK={ticks}",))
+    if sexual:
+        return Trial("spatial", n, seed, 0, case, spatial_path="resident", sex_path="sparse")
     return Trial("spatial", n, seed, 0, case)
 
 
@@ -152,6 +154,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--first-repeat", type=int, default=1)
     parser.add_argument("--record", choices=("both", "on", "off"), default="both")
+    parser.add_argument("--sexual", action="store_true",
+                        help="use nearest-male mating and sex-specific offspring dispersal")
     parser.add_argument("--diagnostics", action="store_true",
                         help="trace CUDA coverage separately from the timed comparison")
     parser.add_argument("--initialize-z", action="store_true",
@@ -173,7 +177,7 @@ def main():
     if args.batch and (args.diagnostics or args.gpu.is_dir()):
         parser.error("Batch timing requires a runtime-size executable without diagnostics")
     args.stock, args.gpu = args.stock.resolve(), args.gpu.resolve()
-    script = MODEL.read_text()
+    script = (MODEL.with_name("nonwf_sexual.slim") if args.sexual else MODEL).read_text()
     if args.initialize_z:
         if script.count(FINAL_EXPORT) != 1:
             parser.error("Missing unique tree export in the spatial model")
@@ -182,7 +186,7 @@ def main():
     with args.out.open("x", newline="") as stream:
         writer = None
         for rep, n in itertools.product(repeats, args.population):
-            trials = [trial_for_size(script, n, s, args.steps) for s in args.seeds]
+            trials = [trial_for_size(script, n, s, args.steps, sexual=args.sexual) for s in args.seeds]
             groups = [trials] if args.batch else [[t] for t in trials]
             for group in groups:
                 for record in group[0].records(args.record):
@@ -194,6 +198,9 @@ def main():
                     if args.initialize_z:
                         for row in rows:
                             row["initialize_z"] = 1
+                    if args.sexual:
+                        for row in rows:
+                            row["control"] = "sexual-explicit-z" if args.initialize_z else "sexual"
                     if writer is None:
                         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
                         writer.writeheader()

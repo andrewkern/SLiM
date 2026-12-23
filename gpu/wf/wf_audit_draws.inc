@@ -11,7 +11,7 @@ auto require = [&](bool ok) {
 };
 for (int i=0;i<wfN();++i) {
     WFSpan span{PairEngine(rng).checkpoint(),0,i,1};
-    rng(); rng();
+    if (!loop.uniform) { rng(); rng(); }
     for (int side=0;side<2;++side) {
         span.bits |= uint64_t(Eidos_RandomBool(rng_state))<<side;
         int mutations, breaks;

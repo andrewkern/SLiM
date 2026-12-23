@@ -9,10 +9,11 @@ does not include these headers.
 | --- | --- |
 | [main.cpp](../../core/main.cpp) | `main` handles the optional [spatial replicate stream](../spatial/spatial_replicates.h). |
 | [community.cpp](../../core/community.cpp) | `_RunOneTickWF` [restores deferred state](state.h) before script events. `_RunOneTickNonWF` asks a [spatial tick](community.h) to handle stages 1 through 5. |
-| [population.cpp](../../core/population.cpp) | [Parent draws](../wf/parents.inc) select the inheritance path. `HaplosomeCrossed` and the [tally hooks](population.h) handle unedited sources, reference counts and fallback. |
+| [population.cpp](../../core/population.cpp) | [Resident WF entry](../wf/resident.inc) handles a complete cohort before the per-sex loop. [Parent draws](../wf/parents.inc), `HaplosomeCrossed` and the [tally hooks](population.h) handle ordinary generation paths. |
 | [individual.cpp](../../core/individual.cpp) | `DemandPhenotype_SUBPOP` dispatches the [diploid merge](../fitness/hook.inc) after SLiM determines which values are stale. |
 | [subpopulation.cpp](../../core/subpopulation.cpp) | `UpdateFitness` and `UpdateWFFitnessBuffers` consume [device fitness](../fitness/direct.inc) and [prepare the parent table](parent_table.h). `ReproduceSubpopulation` can batch [spatial reproduction](../spatial/spatial_reproduce.inc). |
 | [interaction_type.cpp](../../core/interaction_type.cpp) | Spatial queries reuse a [neighbor snapshot](../spatial/spatial.h) until SLiM invalidates the interaction. [Audit helpers](interaction.h) check CPU answers. |
+| [interaction_type.h](../../core/interaction_type.h) | The [spatial schedule](../spatial/spatial_schedule.h) reads the mating and density constraints and calls SLiM's k-d tree routines for exact nearest-male ties. |
 | [species.cpp](../../core/species.cpp) | The [recorder dispatch](simplify.inc) and [table helpers](trees.h) handle sorting, simplified ancestry, deferred row counts and output. |
 
 ## State ownership

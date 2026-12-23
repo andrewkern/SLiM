@@ -16,6 +16,9 @@ cmake -S . -B build/gpu -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SLIM_GPU=ON -DCMAKE_CUDA_ARCHITECTURES=80
 cmake --build build/gpu --target slim slim_gpu -j 12
 python3 gpu/wf_loop.py build/gpu/slim_gpu -s 41 -d N=1000 gpu/wf_example.slim
+python3 gpu/wf_loop.py build/gpu/slim_gpu -s 41 -d N=1000 tests/gpu/wf_sexual.slim
+python3 gpu/wf_loop.py build/gpu/slim_gpu -s 41 -d N=10000 \
+    -d DAUGHTER_SD=0.002 -d SON_SD=0.008 tests/gpu/nonwf_sexual.slim
 ```
 
 Use `-DCMAKE_CUDA_COMPILER=/path/to/nvcc` when the toolkit is outside
@@ -25,7 +28,7 @@ toolkit and produces the ordinary CPU executables. In a combined build,
 `slim` keeps its original class layouts and link dependencies.
 
 `cmake --install build/gpu --prefix "$prefix"` installs the executables
-under `bin` and the launchers and WF example under `share/slim/gpu`.
+under `bin` and the launchers and all three examples under `share/slim/gpu`.
 To install just the comparison tools, see the
 [optional component](../tests/gpu/WF_EQUIVALENCE.md#optional-installation-and-tests).
 
@@ -72,6 +75,11 @@ are more restrictive. Use `--trace-batches` and `--tree-timing` before
 the executable path to inspect what ran on the device. Run timing
 comparisons without tracing.
 
+The WF loop supports [separate parent pools](WF_LOOP.md#separate-sexes)
+for both fitness-weighted and neutral autosomal models. The periodic
+nonWF loop supports [sex-specific offspring dispersal](SPATIAL.md#daughters-and-sons).
+See the [paired checks and timings](../benchmarks/gpu/results/gpu_sexes/README.md).
+
 ## Check a change
 
 Supply a serial stock executable in `$stock` and install the
@@ -84,6 +92,13 @@ tests/gpu/slim-wf-compare "$stock" build/gpu/slim_gpu "$(mktemp -d)/fast" --fast
 The [comparison harness](../tests/gpu/WF_EQUIVALENCE.md) runs 12 quick
 cases. Use `--suite full` for the larger WF matrix, `--suite runtime`
 for resizing and `--suite spatial` for spatial generations and handoffs.
+Use `--suite sex` to check both separate-sex loops, including realized
+displacements, tree tables and the CUDA paths taken.
+The [manual recipe suites](../tests/gpu/RECIPES.md) compare stock and GPU
+output files and elapsed time for 16 short examples, 123 standalone
+simulations or the full catalog.
+The [stdpopsim suites](../tests/gpu/STDPOPSIM.md) compare generated Eidos,
+raw SLiM output and postprocessed trees for 14 species.
 See [benchmarking](../benchmarks/gpu/README.md) for timing and profiling.
 The [paired figure](../benchmarks/gpu/results/gpu_wf_current/wf_spatial_speedup.svg)
 shows the measured speedups for both models with tree recording off and on.

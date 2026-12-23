@@ -59,9 +59,26 @@ void dispatch(Storage &s,int end) {
         for (int i=0;i<length;++i) {
             Step *op = reinterpret_cast<Step *>(s.input)+i;
             fillShifts<<<(g.edits+4)/4,threads,0,stream>>>(op,2*n);
-            select<<<(g.spans+3)/4,threads,0,stream>>>(op,s.sampler.table,s.sampler.work,s.totals.device,weights,n);
-            update<<<(g.added+threads-1)/threads,threads,0,stream>>>(op);
+            if (s.equal) {
+                s.uniform.prepare(n,s.totals.device,stream);
+                select<true,true><<<(g.spans+3)/4,threads,0,stream>>>(op,nullptr,nullptr,
+                    nullptr,nullptr,s.totals.device,nullptr,n,s.females,s.uniform.view);
+            } else if (s.females)
+                select<true><<<(g.spans+3)/4,threads,0,stream>>>(op,s.sampler.table,s.sampler.work,
+                    s.males.table,s.males.work,s.totals.device,weights,n,s.females,{});
+            else
+                select<false><<<(g.spans+3)/4,threads,0,stream>>>(op,s.sampler.table,s.sampler.work,
+                    nullptr,nullptr,s.totals.device,weights,n,0,{});
+            if (!s.empty) update<<<(g.added+threads-1)/threads,threads,0,stream>>>(op);
             edit<<<(g.edits+3)/4,threads,0,stream>>>(op,s.totals.device);
+            if (s.empty) continue;
+            if (s.equal) {
+                histogram<<<blocks,threads,0,stream>>>(op,2*n);
+                tallyAlleles<<<blocks,threads,0,stream>>>(op);
+                recordFates<<<(g.high+threads-1)/threads,threads,0,stream>>>(op,s.totals.device,2*n);
+                compactRegistry<<<1,registryThreads,0,stream>>>(op);
+                continue;
+            }
             // Compute provisional products while counting copies. Wait for
             // all reads of the old effects before neutralizing fixations.
             check(cudaEventRecord(s.branch,stream));
@@ -81,7 +98,7 @@ void dispatch(Storage &s,int end) {
             // If any selected allele fixed in this group, recompute from
             // scratch in stock order before using the weights anywhere.
             evaluate<<<(n+threads-1)/threads,threads,0,stream>>>(op,weights,n,s.totals.device);
-            wf_alias::prepare(weights,s.sampler.work,s.sampler.table,n,stream);
+            s.prepare(stream);
             check(cudaStreamWaitEvent(stream,s.join));
         }
         cudaGraph_t graph;

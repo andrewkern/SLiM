@@ -7,7 +7,18 @@ auto &chrom = *species_.Chromosomes()[0];
 auto &window = treeWindow();
 WFTotals status;
 group.fates = wfFinish(group.pending,status);
+if (status.invalid==2)
+    EIDOS_TERMINATION << "ERROR (Subpopulation::UpdateFitness): total fitness of males is <= 0.0." << EidosTerminate(nullptr);
+if (status.invalid==3)
+    EIDOS_TERMINATION << "ERROR (Subpopulation::UpdateFitness): total fitness of females is <= 0.0." << EidosTerminate(nullptr);
+if (status.invalid==4)
+    EIDOS_TERMINATION << "ERROR (Subpopulation::UpdateFitness): total fitness of subpopulation is not finite; numerical error will prevent accurate simulation." << EidosTerminate(nullptr);
 if (status.invalid) EIDOS_TERMINATION << "Invalid total fitness in GPU WF population." << EidosTerminate();
+// PCG32 is independent of gamete draws and unused by the host inside
+// this interval. Advance it once, including all rejected parent draws.
+auto &parents32 = EIDOS_32BIT_RNG(0);
+auto audit32 = parents32;
+if (group.uniform) parents32.advance(status.parentDraws);
 group.serial += status.serial;
 group.launches += status.launches;
 group.longestGraph = std::max(group.longestGraph,status.longestGraph);
@@ -61,6 +72,8 @@ for (int i=0;i<group.pending;++i) {
     }
 }
 if (group.queue[0].verify.size()) {
+    if (group.uniform && audit32!=parents32)
+        EIDOS_TERMINATION << "GPU WF uniform parent stream mismatch at tick " << group.tick << EidosTerminate();
     int size;
     const auto *liveIDs = chrom.MutationRegistry(&size);
     if (wfPool().active()) {

@@ -6,6 +6,8 @@
 namespace spatial {
 struct Point { double x, y; };
 struct Member {
+    // A negative original denotes a birth since the last upload.
+    static constexpr int Newborn = -1, Son = -2;
     double phenotype, fitness;
     int birth, original;
     float meanParentAge;
@@ -21,8 +23,9 @@ struct History {
     bool mutations;
 };
 struct Birth {
-    double dx, dy;
+    double dx, dy; // standard normal deviates before applying the child's scale
     int first, second; // parental haplosome indices, including the strand
+    bool male;
 };
 // Low bits of WFCandidate::type reflect both possible uses of the
 // same draw. The upper bits are a one-based mutation-type index.
@@ -41,7 +44,7 @@ struct ScheduleDraws {
     ParentSeed seed;
     uint64_t bits;
     int remaining, changes;
-    double sigma;
+    double sigma, sonSigma;
 };
 struct Demography {
     int tick, adults, births;
@@ -54,6 +57,7 @@ struct Demography {
 };
 struct Summary {
     int survivors, draws, wrapped, fixed;
+    int candidateFemales, females;
     WFTotals arena;
 };
 struct Arrival {
@@ -93,6 +97,7 @@ struct TableColumns {
 TableColumns readTables(int nodes,int edges,int length,int live,bool sorted);
 bool reduceTrees(History &h, int n, int mutations, WFMutation *sites, int *order);
 const GPUNeighbors *mates(int n, const SpatialGridInfo &grid);
+GPUNeighbors *tieSnapshot(int n, Point *points);
 Birth *birthBuffer(int size);
 struct ShuffleResult { int draws, births, ties; };
 void queueShuffle(int n,uint64_t seed,const int *original,bool reuse,const GPUNeighbors *initial,
@@ -120,6 +125,6 @@ struct ReadColumn {
     size_t position; // offset among the non-column bytes of the statement
     int start, bytes;
 };
-const char *formatColumns(ReadColumn *columns,int count,int tick,int deme);
+const char *formatColumns(ReadColumn *columns,int count,int tick,int deme,int females);
 const Arrival *download(int n,std::vector<int> *raw=nullptr);
 }

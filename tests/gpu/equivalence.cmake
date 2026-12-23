@@ -7,16 +7,27 @@ install(FILES tests/gpu/WF_EQUIVALENCE.md tests/gpu/requirements-wf.txt
               tests/gpu/fuzz_wf.py tests/gpu/wf_suites.py tests/gpu/wf_fuzz_models.py
               tests/gpu/wf_fluctuating.slim tests/gpu/wf_two_pop.slim tests/gpu/wf_multi_pop.slim
               tests/gpu/nonwf_overlap.slim tests/gpu/nonwf_spatial.slim tests/gpu/wf_transitions.slim
+              tests/gpu/nonwf_sexual.slim tests/gpu/wf_sexual.slim tests/gpu/sex_cases.py
+              tests/gpu/check_sex_boundaries.py
               tests/gpu/spatial_queries.slim tests/gpu/check_spatial_queries.py
               tests/gpu/spatial_cases.py tests/gpu/check_wf_models.py tests/gpu/stock_cache.py
               tests/gpu/validate_merge.py tests/gpu/verify_gametes.py
               tests/gpu/verify_parents.py tests/gpu/verify_resident.py
+              tests/gpu/catalog_common.py tests/gpu/tree_compare.py
+              tests/gpu/recipe_suite.py tests/gpu/recipe_python.py tests/gpu/recipe_inputs.py
+              tests/gpu/requirements-recipes.txt tests/gpu/RECIPES.md
+              tests/gpu/stdpopsim_suite.py tests/gpu/stdpopsim_cases.py tests/gpu/stdpopsim_worker.py
+              tests/gpu/configure_stdpopsim.py tests/gpu/stdpopsim_slim6.patch
+              tests/gpu/requirements-stdpopsim.txt tests/gpu/STDPOPSIM.md
         DESTINATION "${WF_TOOL_DIR}/tests/gpu" COMPONENT wf-equivalence EXCLUDE_FROM_ALL)
+install(DIRECTORY QtSLiM/recipes
+        DESTINATION "${WF_TOOL_DIR}/QtSLiM" COMPONENT wf-equivalence EXCLUDE_FROM_ALL
+        FILES_MATCHING PATTERN "*.txt" PATTERN "*.py")
 install(FILES gpu/wf_loop.py gpu/spatial_replicates.py gpu/wf_example.slim gpu/SPATIAL.md gpu/WF_LOOP.md
         DESTINATION "${WF_TOOL_DIR}/gpu" COMPONENT wf-equivalence EXCLUDE_FROM_ALL)
 install(FILES benchmarks/gpu/selection.slim benchmarks/gpu/end_to_end.py
               benchmarks/gpu/spatial_benchmark.py benchmarks/gpu/spatial_summary.py
-              benchmarks/gpu/compare_gpu_timings.py
+              benchmarks/gpu/compare_gpu_timings.py benchmarks/gpu/recipe_census.py
         DESTINATION "${WF_TOOL_DIR}/benchmarks/gpu" COMPONENT wf-equivalence EXCLUDE_FROM_ALL)
 
 option(TEST_WF_EQUIVALENCE "Register the WF comparison harness tests with CTest" OFF)
@@ -26,6 +37,8 @@ if(TEST_WF_EQUIVALENCE)
     message(FATAL_ERROR "TEST_WF_EQUIVALENCE requires Python 3")
   endif()
   add_test(NAME testWFEquivalence COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/test_wf_equivalence.py")
+  add_test(NAME testRecipeEquivalence COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/test_recipe_suite.py")
+  add_test(NAME testStdpopsimEquivalence COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/test_stdpopsim_suite.py")
   add_test(NAME testSpatialLoop COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/test_spatial_loop.py")
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_VERSION VERSION_LESS "3.15")
     add_test(NAME testWFInstall COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/check_install.py"
@@ -45,5 +58,10 @@ if(BUILD_SLIM_GPU)
     endforeach()
     add_test(NAME testGPUSpatialFormat COMMAND slim_gpu_check_spatial_format)
     set_tests_properties(testGPUSpatialFormat PROPERTIES LABELS gpu RESOURCE_LOCK cuda_device)
+    if(TEST_WF_EQUIVALENCE AND NOT SLIM_GPU_TIMING AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+      add_test(NAME testGPUSexBoundaries COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/check_sex_boundaries.py"
+               "$<TARGET_FILE:${TARGET_NAME_SLIM}>" "$<TARGET_FILE:slim_gpu>")
+      set_tests_properties(testGPUSexBoundaries PROPERTIES LABELS gpu RESOURCE_LOCK cuda_device)
+    endif()
   endif()
 endif()

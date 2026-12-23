@@ -24,20 +24,23 @@ __device__ ParentSeed advance(const WFTimeline &t,int steps) {
     }
     return seed;
 }
+template<bool uniform>
 __device__ uint64_t refill(const Step *op,int j,int prior) {
-    // A refill immediately precedes a count, after two parent draws for
-    // the whole pair. The first gamete's extra draws can shift the second.
-    auto state = advance(op->timeline,j+(j&~1)+2+prior+op->shifts[j]);
+    // Weighted pairs consume two PCG64 parent draws. Equal-probability
+    // pairs draw on PCG32 instead, leaving PCG64 for gamete draws alone.
+    int parentDraws = uniform ? 0 : (j&~1)+2;
+    auto state = advance(op->timeline,j+parentDraws+prior+op->shifts[j]);
     return wf_events::next(state);
 }
+template<bool uniform>
 __device__ void fromTimeline(const Step *op,int j,ParentSeed &seed,uint64_t &bits) {
     const auto &t = op->timeline;
     int before = (j+62-t.remaining)/63;
-    seed = advance(t,2*j+before+op->shifts[j]);
+    if (!uniform) seed = advance(t,2*j+before+op->shifts[j]);
     int first = t.remaining+(before-1)*63;
-    if (j==first+63) bits = refill(op,j,before);
+    if (j==first+63) bits = refill<uniform>(op,j,before);
     else {
-        bits = before ? refill(op,first,before-1)>>(j-first) : t.bits>>j;
-        if (j==first+62) bits = (bits&1) | (refill(op,j+1,before)<<1);
+        bits = before ? refill<uniform>(op,first,before-1)>>(j-first) : t.bits>>j;
+        if (j==first+62) bits = (bits&1) | (refill<uniform>(op,j+1,before)<<1);
     }
 }

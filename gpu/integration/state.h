@@ -20,7 +20,10 @@ inline void restoreWF() {
 
 inline void beforeReproduction(int tick, bool allowLoop) {
     generationLoop().allowed = allowLoop;
-    if (!allowLoop || inheritance().tick != tick-1 || !parentState().table) {
+    // Separate-sex parents use their own two samplers. They never populate
+    // the single-table cache used by the hermaphrodite path.
+    if (!allowLoop || inheritance().tick != tick-1 ||
+        (!parentState().table && !(generationLoop().active && generationLoop().females))) {
         generationLoop().flush();
         flatGeneration().flush();
     }

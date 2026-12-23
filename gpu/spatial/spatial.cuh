@@ -37,7 +37,7 @@ bool gpuFindNeighbors(const double *positions,int n,double width,double height,
         points.host[i] = {x,y};
     }
     check(cudaMemcpyAsync(points.device,points.host,n*sizeof(double2),cudaMemcpyHostToDevice));
-    SpatialGridInfo info{radius,radiusSquared,width,height,true};
+    SpatialGridInfo info{radius,radiusSquared,width,height,true,-1};
     spatial::search<true>(info,points.device,n,true,lists,neighbors);
     check(cudaGetLastError());
     check(cudaMemcpy(output,neighbors.device,n*sizeof(GPUNeighbors),cudaMemcpyDeviceToHost));

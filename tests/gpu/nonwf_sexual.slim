@@ -1,0 +1,89 @@
+// Periodic 2D nonWF model. Each female mates with her nearest male.
+// Daughters and sons disperse from their mother before density regulation.
+// Both standard deviations are in spatial units per coordinate.
+initialize() {
+    if (!exists("N")) defineConstant("N", 1000);
+    if (!exists("RECORD")) defineConstant("RECORD", F);
+    if (!exists("FINAL_TICK")) defineConstant("FINAL_TICK", 140);
+    if (!exists("MU")) defineConstant("MU", 2e-8);
+    if (!exists("RR")) defineConstant("RR", 1e-8);
+    if (!exists("INTERVAL")) defineConstant("INTERVAL", 17);
+    initializeSLiMModelType("nonWF");
+    initializeSLiMOptions(dimensionality="xy", periodicity="xy", doMutationRunExperiments=F);
+    initializeSex();
+    if (RECORD) initializeTreeSeq(simplificationInterval=INTERVAL);
+    initializeMutationRate(MU);
+    initializeRecombinationRate(RR);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeMutationType("m2", 0.35, "g", -0.02, 0.25);
+    initializeMutationType("m3", 0.2, "f", 0.08);
+    initializeGenomicElementType("g1", c(m1, m2, m3), c(0.7, 0.29, 0.01));
+    initializeGenomicElement(g1, 0, 999999);
+    defineConstant("RADIUS", min(0.45, 2.0 / sqrt(N)));
+    if (!exists("DAUGHTER_SD")) defineConstant("DAUGHTER_SD", RADIUS / 8);
+    if (!exists("SON_SD")) defineConstant("SON_SD", RADIUS / 2);
+    if (!exists("MATE_RADIUS")) defineConstant("MATE_RADIUS", RADIUS);
+    initializeInteractionType(1, "xy", reciprocal=T, maxDistance=RADIUS);
+    initializeInteractionType(2, "xy", maxDistance=MATE_RADIUS);
+    i2.setConstraints("receiver", sex="F");
+    i2.setConstraints("exerter", sex="M");
+}
+
+1 early() {
+    sim.addSubpop("p1", N);
+    p1.individuals.setSpatialPosition(p1.pointUniform(N));
+    p1.tag = 0;
+    p1.haplosomes[seq(0, 2*N-2, by=4)].addNewMutation(m2, -0.04, 500000);
+}
+
+// Only surviving adults are potential mates. Isolated parents skip this tick.
+2: first() { i2.evaluate(p1); }
+reproduction(NULL, "F") {
+    mate = i2.nearestInteractingNeighbors(individual, 1);
+    if (!size(mate)) return;
+    offspring = subpop.addCrossed(individual, mate);
+    sigma = (offspring.sex == "F") ? DAUGHTER_SD else SON_SD;
+    pos = individual.spatialPosition + rnorm(2, 0.0, sigma);
+    if (!subpop.pointInBounds(pos)) subpop.tag = subpop.tag + 1;
+    offspring.setSpatialPosition(subpop.pointPeriodic(pos));
+}
+
+early() {
+    if (p1.individualCount == 0) stop("Population went extinct.");
+    catn("CANDIDATES " + community.tick + " " + p1.individualCount);
+    // Rebuild the neighborhood after dispersal so newborns also compete.
+    i1.evaluate(p1);
+    inds = p1.individuals;
+    density = (1.0 + i1.totalOfNeighborStrengths(inds)) / (PI * RADIUS^2);
+    inds.fitnessScaling = N / density;
+}
+
+function (void) inspectSurvivors(void) {
+    inds = p1.individuals;
+    ages = inds.age;
+    catn("SURVIVORS " + community.tick + " " + size(ages) + " " + sum(ages == 0) + " " + max(ages));
+    catn("FEMALES " + p1.firstMaleIndex);
+    catn("XY " + community.tick + " " + paste(format("%.17g", inds.spatialPosition)));
+    sim.outputFull();
+    catn(ages);
+    catn(sim.mutations.id);
+    catn(sim.mutationCounts(NULL));
+    if (size(sim.mutations))
+        catn(format("%.17g", sim.mutations.effectSizeForTrait()));
+    catn(sim.substitutions.id);
+    catn(sim.substitutions.fixationTick);
+    catn(format("%.17g", p1.cachedFitness(NULL)));
+}
+
+24 late() { inspectSurvivors(); }
+50 late() { inspectSurvivors(); }
+86 late() { inspectSurvivors(); }
+FINAL_TICK late() {
+    inspectSurvivors();
+    catn("WRAPPED_BIRTHS " + p1.tag);
+    catn(format("%.17g", runif(64)));
+    catn(rdunif(32, max=1000003));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    catn("COMPLETE");
+    sim.simulationFinished();
+}

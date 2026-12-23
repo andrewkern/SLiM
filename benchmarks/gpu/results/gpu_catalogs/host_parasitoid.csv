@@ -1,0 +1,6 @@
+setting,arm,repeat,seed,cpu,log_differences,first_log_difference,count_differences,first_count_difference,final_hosts,final_parasitoids,sha256
+default,stock,4,41,87,0,,0,,21908,8880,8be37aca42dc411f73c475586f6458beb5801e03cd78b2ee55a5cc3fec771fac
+default,gpu,4,41,87,3024,249,3001,7000,19739,888,a47b7fb0aff3936afdf8cd49428eabc462616ff2a1ff300f686093dbe4783020
+default,stock,6,41,61,11,671,0,,21908,8880,030c8e6652daaf4da2a7d98d23b7ab4b800e0f65cef4a001ac944f5b0f411887
+fixed,stock,4,41,86,0,,0,,21908,8880,64c676457f9c9f13d15ec0090ce5b5aedf92a56a0a6b91de7e6d75bbedc4a219
+fixed,gpu,4,41,86,0,,0,,21908,8880,64c676457f9c9f13d15ec0090ce5b5aedf92a56a0a6b91de7e6d75bbedc4a219

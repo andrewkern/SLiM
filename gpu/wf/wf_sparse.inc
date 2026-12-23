@@ -1,10 +1,10 @@
-// Drop the two parent draws and the periodic strand draws by inverting
-// the 254-draw schedule. Each accepted event moves the remaining schedule
-// by exactly the number of extra draws consumed by the stock samplers.
+// Recover the count slots between strand refills and weighted parent
+// draws. Each event shifts the remaining schedule by the number of
+// extra draws consumed by the stock samplers.
 const int remaining = 63-__builtin_clzll(bits);
 const int total = wfHaplosomes();
 const int refills = (total+62-remaining)/63;
-const int regular = 2*total+refills;
+const int regular = (loop.uniform ? total : 2*total)+refills;
 auto *ordinal = scan.ordinal[remaining];
 const PairEngine origin(initial);
 auto at = [&](int steps) {
@@ -34,9 +34,17 @@ int extra = 0, last = -1;
 auto accept = [&](int raw,unsigned single,int choice) {
     int v = raw-extra;
     if (v<=last || v>=regular) return;
-    int h = ordinal[v%254];
-    if (h<0) return;
-    int j = (v/254)*126+h;
+    int j;
+    if (loop.uniform) {
+        // Each 64-draw period is 63 counts and one strand refill.
+        int phase = v%64;
+        if (phase==remaining) return;
+        j = (v/64)*63+phase-int(phase>remaining);
+    } else {
+        int h = ordinal[v%254];
+        if (h<0) return;
+        j = (v/254)*126+h;
+    }
     last = v;
     if (single) {
         bool mut = single>>31;
@@ -115,7 +123,7 @@ if (refills) {
     int j = remaining+63*(refills-1);
     auto i = changes.size();
     while (i && changes[i-1].child>=j) --i;
-    int offset = j+(j&~1)+2+refills-1+(i ? changes[i-1].draws : 0);
+    int offset = j+(loop.uniform ? 0 : (j&~1)+2)+refills-1+(i ? changes[i-1].draws : 0);
     auto source = at(offset);
     bits = (source() | (uint64_t(1)<<63))>>(total-j);
 } else {

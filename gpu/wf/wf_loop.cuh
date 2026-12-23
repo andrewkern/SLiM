@@ -9,6 +9,7 @@ constexpr int threads = 128;
 // stripeLimit in a graph, no new ID can alias a prior fixed allele's count.
 constexpr int stripes = 8;
 constexpr int extraCounters = (stripes-1)*stripeLimit;
+#include "gpu/wf/wf_uniform.cuh"
 
 struct Arena {
     int *raw = nullptr, *selected = nullptr, *copies = nullptr;
@@ -94,7 +95,7 @@ struct Request {
 struct Storage {
     Arena arena, spare;
     // Active dimensions are exact. Capacity can cover many cohorts.
-    int n = 0;
+    int n = 0, females = 0;
     size_t allocated = 0;
     int blocks() const { return (2*n+threads-1)/threads; }
     WFRun *current = nullptr, *next = nullptr;
@@ -103,7 +104,14 @@ struct Storage {
     Entry *entries = nullptr;
     int capacity = 0;
     Registry registry{};
-    wf_alias::Tables sampler;
+    wf_alias::Tables sampler, males;
+    UniformStorage uniform;
+    bool equal = false, empty = false;
+    void prepare(cudaStream_t stream = nullptr) {
+        wf_alias::prepare(weights,sampler.work,sampler.table,females ? females : n,stream);
+        if (females)
+            wf_alias::prepare(weights+females,males.work,males.table,n-females,stream);
+    }
     struct Command {
         Request input;
         GPUTransfer<unsigned char> output;
@@ -160,12 +168,20 @@ struct Storage {
             g.spans = g.added = g.edits = g.high = 0;
         }
     }
-    void resize(int count) {
-        if (count==n) return;
+    void resize(int count,int firstMale,const WFNeutralSeed *neutral) {
+        if (count==n && firstMale==females && equal==bool(neutral) &&
+            empty==bool(neutral && neutral->empty)) return;
         // The captured grid, sampler constants and some pointers belong
         // to the previous shape, even when the allocation need not grow.
         invalidateGraphs();
         n = count;
+        females = firstMale;
+        equal = neutral!=nullptr;
+        empty = neutral && neutral->empty;
+        if (!equal) {
+            sampler.reserve(females ? females : n);
+            if (females) males.reserve(n-females);
+        }
         if (size_t(n)<=allocated) return;
         allocated = gpuGrowth(allocated,n);
         cudaFree(current);
@@ -176,7 +192,6 @@ struct Storage {
         check(cudaMalloc(&next,2*allocated*sizeof(WFRun)));
         check(cudaMalloc(&shifts,2*allocated*sizeof(int)));
         check(cudaMalloc(&weights,allocated*sizeof(double)));
-        sampler.reserve(allocated);
     }
     void grow(int count) {
         if (count<=capacity) return;
@@ -252,8 +267,10 @@ __global__ void forward(WFRun *runs,int haplosomes,const int *addresses,int fixe
 
 __constant__ ParentSeed powers[32];
 #include "gpu/wf/wf_timeline.cuh"
-__global__ void select(const Step *op,const wf_alias::Table *table,
-                       const wf_alias::Work *work,WFTotals *totals,const double *weights,int n) {
+template<bool separate,bool equal=false>
+__global__ void select(const Step *op,const wf_alias::Table *table,const wf_alias::Work *work,
+                       const wf_alias::Table *maleTable,const wf_alias::Work *maleWork,
+                       WFTotals *totals,const double *weights,int n,int females,UniformDraws uniform) {
     int index = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     int lane = threadIdx.x%32;
     int pair;
@@ -262,33 +279,53 @@ __global__ void select(const Step *op,const wf_alias::Table *table,
     if (op->timeline.powers) {
         pair = 32*index+lane;
         if (pair>=n) return;
-        fromTimeline(op,2*pair,seed,bits);
+        fromTimeline<equal>(op,2*pair,seed,bits);
     } else {
         if (index>=op->spanCount) return;
         WFSpan span = op->spans[index];
         if (lane>=span.pairs) return;
         pair = span.first+lane;
         bits = span.bits>>(2*lane);
-        seed = wf_events::multiply(span.seed,powers[lane]);
+        if (!equal) seed = wf_events::multiply(span.seed,powers[lane]);
     }
-    if (!index && !lane) {
-        if (!(work->total>0.) || !isfinite(work->total)) totals->invalid = 1;
-        totals->serial += work->serial;
+    if (!equal && !index && !lane) {
+        // A graph can finish several generations before the host sees
+        // the error. Preserve the first failing sex in stock check order.
+        if (separate && !totals->invalid) {
+            if (maleWork->total<=0.) totals->invalid = 2;
+            else if (work->total<=0.) totals->invalid = 3;
+            else if (!isfinite(work->total+maleWork->total)) totals->invalid = 4;
+        } else if (!separate && (!(work->total>0.) || !isfinite(work->total))) totals->invalid = 1;
+        totals->serial += work->serial + (separate ? maleWork->serial : 0);
     }
     if (op->proof) {
         auto &p = op->proof[pair];
-        p.total = work->total;
-        p.weight = weights[pair];
-        p.threshold = table->threshold[pair];
-        p.alias = table->alias[pair];
+        bool male = separate && pair>=females;
+        int col = male ? pair-females : pair;
+        const auto *t = male ? maleTable : table;
+        p.total = equal ? 0. : (male ? maleWork->total : work->total);
+        p.weight = equal ? 1. : weights[pair];
+        p.threshold = equal ? 0. : t->threshold[col];
+        p.alias = equal ? 0 : t->alias[col];
         p.n = n;
     }
 #pragma unroll
     for (int h=0;h<2;++h) {
         int j = 2*pair+h;
-        double u = replayUniform(seed,h);
-        int c = int(u*n);
-        int src = 2*(u<table->threshold[c] ? c : table->alias[c])+int((bits>>h)&1);
+        int base = separate && h ? females : 0;
+        int parent;
+        if (equal) {
+            parent = uniform.draw(j);
+        } else {
+            // GSL thresholds include the column offset *within* a table.
+            // Resolve the local draw before adding the male cohort offset.
+            double u = replayUniform(seed,h);
+            const auto *t = separate && h ? maleTable : table;
+            int count = separate ? (h ? n-females : females) : n;
+            int c = int(u*count);
+            parent = u<t->threshold[c] ? c : t->alias[c];
+        }
+        int src = 2*(base+parent)+int((bits>>h)&1);
         op->sources[j] = src;
         op->children[j] = op->parents[src];
         if (op->windowCuts) op->windowCuts[j] = -1;
@@ -343,27 +380,40 @@ __global__ void evaluate(const Step *op,double *weights,int n,const WFTotals *re
 #include "gpu/wf/wf_graph.cuh"
 } // namespace wf_loop
 
-void wfStart(int n,int map,int used,int longest,int entries,const ParentSeed *jumps,
-             const int *registry,int registered,const double *initialFitness) {
+void wfStart(int n,int females,int map,int used,int longest,int entries,const ParentSeed *jumps,
+             const int *registry,int registered,const double *initialFitness,const WFNeutralSeed *neutral) {
     using namespace wf_loop;
     auto &s = storage();
     auto &b = buffers();
-    s.resize(n);
+    s.resize(n,females,neutral);
     check(cudaMemcpyToSymbol(powers,jumps,sizeof(powers)));
     s.grow(std::max(1,entries));
     check(cudaMemcpy(s.registry.size,&registered,sizeof(int),cudaMemcpyHostToDevice));
     if (registered) check(cudaMemcpy(s.registry.ids,registry,registered*sizeof(int),cudaMemcpyHostToDevice));
-    s.arena.reserve(std::max(used,std::max(1<<22,512*std::min(n,262144))));
-    if (entries) check(cudaMemcpyAsync(s.entries,b.device.entries,entries*sizeof(Entry),cudaMemcpyDeviceToDevice));
-    *s.totals.host = {used,longest,0,0,0,0,0,0};
+    // With an empty registry and a zero mutation rate crossovers only
+    // need tree edges. Avoid reserving two full arenas for empty runs.
+    s.arena.reserve(s.empty ? 1 : std::max(used,std::max(1<<22,512*std::min(n,262144))));
+    *s.totals.host = {used,longest,0,0,0,0,0,0,0};
     s.resetBounds();
     check(cudaMemcpyAsync(s.totals.device,s.totals.host,sizeof(WFTotals),cudaMemcpyHostToDevice));
+    if (neutral) {
+        s.uniform.start(n,females,neutral->seed);
+        if (used) {
+            check(cudaMemcpy(s.current,neutral->runs,2*n*sizeof(WFRun),cudaMemcpyHostToDevice));
+            check(cudaMemcpy(s.arena.raw,neutral->raw,used*sizeof(int),cudaMemcpyHostToDevice));
+            check(cudaMemcpy(s.entries,neutral->entries,entries*sizeof(Entry),cudaMemcpyHostToDevice));
+        } else {
+            check(cudaMemsetAsync(s.current,0,2*n*sizeof(WFRun)));
+        }
+        return;
+    }
+    if (entries) check(cudaMemcpyAsync(s.entries,b.device.entries,entries*sizeof(Entry),cudaMemcpyDeviceToDevice));
     importRuns<<<s.blocks(),threads>>>(b.device,2*n,map,s.current,s.arena,tallyBuffers().resident,b.resident);
     if (used) check(cudaMemsetAsync(s.arena.copies,0,used*sizeof(int)));
     // The seed batch computed phenotypes. SLiM may have subsequently
     // scaled them and reset the scaling flags before this reproduction.
     check(cudaMemcpy(s.weights,initialFitness,n*sizeof(double),cudaMemcpyHostToDevice));
-    wf_alias::prepare(s.weights,s.sampler.work,s.sampler.table,n);
+    s.prepare();
 }
 
 int wfCompact() {
@@ -432,7 +482,7 @@ void wfEnqueue(int slot,int generation,bool states,bool audit,const WFSpan *span
     q.output.reserve(std::max(size_t(1),q.replies));
     auto *stacks = q.stackBytes ? reinterpret_cast<WFStack *>(q.output.device) : nullptr;
     auto *removed = reinterpret_cast<uint32_t *>(q.output.device+q.stackBytes);
-    HaploIndex *sources = buffers().device.slots;
+    HaploIndex *sources = s.equal ? s.uniform.sources.data : buffers().device.slots;
     int *windowCuts = nullptr;
     if (generation>=0) {
         auto &w = windowStorage();

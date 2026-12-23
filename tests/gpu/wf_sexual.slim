@@ -1,0 +1,48 @@
+// Diploid autosomes with separate sexes. Observe both random streams,
+// the female/male boundary, fitness and all inherited haplosomes.
+initialize() {
+    if (!exists("N")) defineConstant("N", 1000);
+    if (!exists("RECORD")) defineConstant("RECORD", F);
+    if (!exists("FINAL_TICK")) defineConstant("FINAL_TICK", 104);
+    if (!exists("NEUTRAL")) defineConstant("NEUTRAL", F);
+    if (!exists("MALE_FRACTION")) defineConstant("MALE_FRACTION", 0.5);
+    if (!exists("MU")) defineConstant("MU", 1e-8);
+    if (!exists("RR")) defineConstant("RR", 1e-8);
+    if (!exists("LEVEL")) defineConstant("LEVEL", 0);
+    initializeSLiMModelType("WF");
+    initializeSLiMOptions(doMutationRunExperiments=F);
+    initializeSex();
+    if (RECORD) initializeTreeSeq(simplificationInterval=11);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    if (NEUTRAL)
+        initializeMutationType("m2", 0.5, "f", 0.0);
+    else
+        initializeMutationType("m2", 0.35, "g", -0.02, 0.25);
+    initializeGenomicElementType("g1", c(m1, m2), c(0.7, 0.3));
+    initializeGenomicElement(g1, 0, 999999);
+    initializeMutationRate(MU);
+    initializeRecombinationRate(RR);
+}
+
+1 early() { sim.addSubpop("p1", N, sexRatio=MALE_FRACTION); }
+
+// stdpopsim emits optional per-tick output guarded by a verbosity level.
+1:(FINAL_TICK-1) late() {
+    if (LEVEL >= 3)
+        catn(p1.individuals.sex);
+}
+
+FINAL_TICK first() {
+    catn("FEMALES " + p1.firstMaleIndex);
+    catn(format("%.17g", p1.cachedFitness(NULL)));
+    catn(sim.mutations.id);
+    catn(sim.mutationCounts(NULL));
+    catn(sim.substitutions.id);
+    catn(sim.substitutions.fixationTick);
+    sim.outputFull();
+    catn(format("%.17g", runif(64)));
+    catn(rdunif(64, max=1000003));
+    if (RECORD) sim.treeSeqOutput("final.trees");
+    catn("COMPLETE");
+    sim.simulationFinished();
+}

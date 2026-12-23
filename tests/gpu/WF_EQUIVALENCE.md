@@ -40,6 +40,18 @@ executables run on the first available CPU by default. Override it with
 
 ## Choose coverage
 
+For the bundled manual examples, see the separate [recipe guide](RECIPES.md).
+`--suite recipes-fast` runs 16 examples. `--suite recipes-standard`
+expands coverage to 123 examples. `--suite recipes` includes the
+entire catalog, with per-recipe timings, output files and Python analyses.
+These examples use their own model settings and selection options.
+
+The [stdpopsim catalog](STDPOPSIM.md) adds 35 demographic histories and
+12 selection cases. Follow the separate virtual environment setup to run
+`--suite stdpopsim-fast`, `--suite stdpopsim-standard` or `--suite stdpopsim`.
+Each case compares both the SLiM output and the tree sequence returned
+by the Python API. All catalog plans support `--list` without installation.
+
 | Option | GPU comparisons | Starting N per deme | Coverage |
 |---|---:|---|---|
 | `--fast` or `--suite fast` | 12 | 1,000 | 12 distinct models, one recording setting each |
@@ -50,6 +62,7 @@ executables run on the first available CPU by default. Override it with
 | `--suite full` | 2,866 + 80 padded | 24 sizes | The WF matrix, including `demes`, three more histories at N = 10,000, 5,000-tick runs and short chromosomes |
 | `--suite nonwf` | 24 | 1,000 | Two nonspatial models and a 2D spatial model, two seeds each, both recording settings and GPU modes |
 | `--suite spatial` | 112 | 127–1,025 | 28 periodic nonWF models, both recording settings, fast and audit |
+| `--suite sex` | 120 | 2–65,537 | 17 separate-sex WF models and 13 periodic nonWF models, both recording settings, fast and audit |
 
 The fast set covers strong selection, hotspots, mutation stacking,
 high crossover rates, forced fixation, fitness scaling, changing maps,
@@ -78,6 +91,42 @@ Those use stock's default mutation-run padding to avoid a known stock
 crash with padding disabled. The GPU executable runs the unpadded model.
 The full plan uses audit-only runs for the short tests and benchmark,
 matching the original study. Standalone GSL sampler tests are separate.
+
+## Separate sexes
+
+```sh
+python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/sex" \
+    --suite sex --stock-cache "$d/.stock-cache"
+```
+
+[sex_cases.py](sex_cases.py) varies the [WF](wf_sexual.slim) and
+[2D nonWF](nonwf_sexual.slim) examples. In addition to comparing stdout,
+random draws and recorded tables, the suite checks the sex partition at
+each census. A match on the wrong execution path fails the test.
+
+* WF cases exercise weighted and uniform parent draws, a single mother
+  or father, skewed ratios, dense maps, resizing, changing ratios,
+  active observations and re-entry after host execution. Sex-specific
+  genetic maps, cloning and an X chromosome must stay out of the loop.
+* Spatial cases cover either sex dispersing farther, equal scales,
+  zero displacement, tied mates, different mating and density radii,
+  callback order and changing positions on the host. Testing the
+  mother's sex or filtering mates by age must hand control to Eidos.
+* The two-tick `dispersal_distances` case keeps all founders and newborns
+  alive. With recording enabled it checks parent identities and measures
+  the shortest periodic displacement from each mother. The CSV gives
+  counts and per-axis RMS for daughters and sons. A 6% tolerance applies
+  only to this sampling check. The stock comparison still requires exact
+  positions and table entries.
+
+[check_sex_boundaries.py](check_sex_boundaries.py) checks the error
+stock raises when either sex loses all fitness on the last WF tick or
+inside a batch. It also tests single-sex nonWF populations with zero
+births. Run it with the same two executable paths. CTest includes it
+when both test options are enabled in a release build with resident loops.
+Add `--stress` to audit six neutral generations with singleton parent
+pools and a large case at 1,000,001 diploids. The large case omits the
+full population dump and checks each parent choice and both RNG streams.
 
 ## Testing runtime sizes
 
@@ -300,7 +349,7 @@ The CTest checks run without CUDA. They verify the generated stock
 inputs against the published keys, exercise comparison and archive
 failures, and check the spatial batch and streaming protocols.
 On Linux with CMake 3.15 or newer, `testWFInstall` installs into a
-temporary directory and compares five installed plans with the source
+temporary directory and compares the installed plans with the source
 plans from outside the checkout. The
 tree-specific checks require tskit. Run `python3 "$g/test_wf_equivalence.py"`
 and `python3 "$g/test_spatial_loop.py"` for the same checks directly.
@@ -311,13 +360,15 @@ add a distinct case or generator version for new behavior.
 
 The optional GPU CTest group checks the GSL parent sampler at four
 population sizes and the spatial output formatter at three precisions.
+With both options below it also checks separate-sex boundaries and
+error handling against the serial build.
 Configure on a machine with the CUDA toolkit and run CTest with a GPU.
-The two checks share a CTest resource lock.
+The device tests share a CTest resource lock.
 
 ```sh
-cmake -S . -B build/gpu -DBUILD_SLIM_GPU=ON -DTEST_SLIM_GPU=ON \
+cmake -S . -B build/gpu -DBUILD_SLIM_GPU=ON -DTEST_SLIM_GPU=ON -DTEST_WF_EQUIVALENCE=ON \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=80
-cmake --build build/gpu --target slim_gpu_check_alias slim_gpu_check_spatial_format -j 2
+cmake --build build/gpu --target slim slim_gpu slim_gpu_check_alias slim_gpu_check_spatial_format -j 12
 ctest --test-dir build/gpu -L gpu --output-on-failure
 ```
 

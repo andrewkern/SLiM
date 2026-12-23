@@ -21,6 +21,10 @@ struct Residents {
     InteractionType *interaction = nullptr;
 #include "gpu/spatial/spatial_records.inc"
     int size = 0, steps = 0, compactAt = 0;
+    IndividualSex sexAt(int i) const {
+        return grid.females<0 ? IndividualSex::kHermaphrodite :
+            (i<grid.females ? IndividualSex::kFemale : IndividualSex::kMale);
+    }
     bool allowSubstitutions = false;
     bool trace = std::getenv("SLIM_GPU_TRACE_BATCHES")!=nullptr;
     std::vector<Allele> alleleCache;
@@ -64,7 +68,8 @@ struct Residents {
     static bool safe(const Schedule &plan, const SpatialGridInfo &bounds,int n) {
         auto &p = *plan.deme;
         return n>=2 && n<=INT_MAX/18 && bounds.density && bounds.width==p.bounds_x1_ &&
-            bounds.height==p.bounds_y1_ && plan.mating.sd<=std::min(bounds.width,bounds.height) &&
+            bounds.height==p.bounds_y1_ &&
+            std::max(plan.mating.sd,plan.mating.sonSD)<=std::min(bounds.width,bounds.height) &&
             (!plan.mating.countWraps || (p.tag_value_!=SLIM_TAG_UNSET_VALUE && p.tag_value_<=INT64_MAX-n));
     }
     static bool unique(const GPUNeighbors *answers,int n) {
@@ -82,7 +87,7 @@ struct Residents {
             if (!deviceShuffle(plan,scheduled)) return false;
         } else {
             plan.neighbors = mates(size,grid);
-            if (!unique(plan.neighbors,size)) return false;
+            if (!unique(plan.neighbors,size) && !plan.resolveTies(size,grid)) return false;
         }
         if (trace) std::fprintf(stderr,"SPATIAL_GRID nearest %d\n",size);
         return true;
@@ -92,8 +97,15 @@ struct Residents {
         auto &p = *plan.deme;
         int n = p.parent_subpop_size_;
         if (n<2) return false;
-        plan.neighbors = spatialMates(plan.mating.interaction,&p,n,grid);
-        if (!unique(plan.neighbors,n) || !safe(plan,grid,n)) return false;
+        if (plan.sexual) {
+            grid = plan.matingGrid;
+            grid.females = p.parent_first_male_index_;
+            if (grid.females<0 || grid.females>n) return false;
+        } else {
+            plan.neighbors = spatialMates(plan.mating.interaction,&p,n,grid);
+            if (!unique(plan.neighbors,n)) return false;
+        }
+        if (!safe(plan,grid,n)) return false;
         auto &block = *p.population_.mutation_block_;
         auto &chr = *p.species_.Chromosomes()[0];
         int count, slots = block.last_used_index_+1;
@@ -112,6 +124,8 @@ struct Residents {
             if (ind.trait_info_[0].offset_!=1. || std::isnan(ind.trait_info_[0].phenotype_) ||
                 ind.age_<0 || ind.age_>INT_MAX/2) return false;
             a.point = {ind.spatial_x_,ind.spatial_y_};
+            if (plan.sexual && (ind.sex_!=sexAt(i) ||
+                !(a.point.x>=0. && a.point.x<=grid.width && a.point.y>=0. && a.point.y<=grid.height))) return false;
             a.member = {ind.trait_info_[0].phenotype_,ind.cached_fitness_UNSAFE_,
                         tick-ind.age_,i,ind.mean_parent_age_,p.species_.RecordingTreeSequence() ? ind.TskitNodeIdBase() : 0};
             for (int j=0;j<2;++j) {
@@ -138,6 +152,13 @@ struct Residents {
             }
         }
         upload(n,int(raw.size()),longest,raw.data(),selected.data(),slots,entries.data());
+        if (plan.sexual) {
+            // The ordinary snapshot includes all neighbors. Build the
+            // male-only grid before consuming the callback shuffle.
+            plan.neighbors = mates(n,grid);
+            if (!unique(plan.neighbors,n) && !plan.resolveTies(n,grid)) return false;
+            if (trace) std::fprintf(stderr,"SPATIAL_GRID nearest %d\n",n);
+        }
         if (!loadRecords(p,n)) return false;
         sub = &p;
         interaction = plan.mating.interaction;
@@ -194,11 +215,17 @@ struct Residents {
         queueShuffle(size,seed32,original,shuffled==size,initial,grid,pagesReady,seed64,spec);
         pendingShuffle = true;
     }
-    bool deviceShuffle(const Schedule &plan,int &births) {
+    bool deviceShuffle(Schedule &plan,int &births) {
         auto &engine = EIDOS_32BIT_RNG(0);
         if (!pendingShuffle || seed32!=ShuffleEngine(engine).state() || !(PairEngine(seed64)==EIDOS_64BIT_RNG(0)))
             enqueue(steps==0 ? plan.neighbors : nullptr);
         auto result = finishShuffle(scanned);
+        if (result.ties && plan.resolveTies(size,grid)) {
+            // A rejected permutation has not advanced either stream.
+            // Replay it with just the ambiguous mate indices corrected.
+            enqueue(plan.neighbors);
+            result = finishShuffle(scanned);
+        }
         pendingShuffle = false;
         if (result.draws<0 || result.ties) { scanned = nullptr; return false; }
         engine.advance(result.draws);
@@ -233,20 +260,23 @@ struct Residents {
         }
         auto &parents = p.parent_individuals_;
         std::unordered_map<int,MutationRun *> runs;
-        // Old survivors remain an ordered prefix. Keep their objects and
-        // any attached metadata. Release the rest before allocating births.
-        int k = 0;
-        for (int i=0;i<p.parent_subpop_size_;++i) {
-            if (k<size && cohort[k].member.original==i) {
-                parents[k++] = parents[i];
-            } else p.FreeSubpopIndividual(parents[i]);
+        // Daughters can precede surviving adult males. Keep all original
+        // objects and their attached metadata at their new indices.
+        std::vector<Individual *> survivors(size,nullptr);
+        for (int i=0;i<size;++i) {
+            int k = cohort[i].member.original;
+            if (k>=0) {
+                survivors[i] = parents[k];
+                parents[k] = nullptr;
+            }
         }
-        parents.resize(size);
+        for (auto *ind : parents) if (ind) p.FreeSubpopIndividual(ind);
+        parents.swap(survivors);
         for (int i=0;i<size;++i) {
             const auto &a = cohort[i];
             int age = tick-a.member.birth;
-            if (i>=k) {
-                auto *child = p.NewSubpopIndividual(i,IndividualSex::kHermaphrodite,age,
+            if (!parents[i]) {
+                auto *child = p.NewSubpopIndividual(i,sexAt(i),age,
                                                    a.member.fitness,a.member.meanParentAge);
                 for (int j=0;j<2;++j) child->AddHaplosomeAtIndex(chr.NewHaplosome_NONNULL(child,j),j);
                 parents[i] = child;
@@ -273,6 +303,7 @@ struct Residents {
         }
         p.cached_parent_individuals_value_.reset();
         p.parent_subpop_size_ = size;
+        if (grid.females>=0) p.parent_first_male_index_ = grid.females;
         auto &pop = p.population_;
         tallyArena().reset();
         pop.TallyMutationRunReferencesForPopulationForChromosome(&chr);
@@ -282,10 +313,10 @@ struct Residents {
         sub = nullptr;
     }
 
-    // The only operations consuming PCG64 during reproduction are strand
-    // refills, gamete edits and the displacement pair. Preserve this order,
+    // PCG64 supplies sex and strand bit refills, gamete edits and
+    // the displacement pair. Preserve this order,
     // including all rejection draws and empty neighborhoods.
-    int draws(const Schedule &plan,int tick) {
+    int draws(Schedule &plan,int tick) {
         TreeClock timer("spatial_draws");
         auto &p = *sub;
         auto &chr = *p.species_.Chromosomes()[0];
@@ -339,6 +370,8 @@ struct Residents {
         deviceOrder = scheduled>=0;
         drawPlan = {};
         drawPlan.remaining = -1;
+        drawPlan.sigma = plan.mating.sd;
+        drawPlan.sonSigma = plan.mating.sonSD;
         const int *order = nullptr;
         if (!deviceOrder && p.species_.RandomizingCallbackOrder()) {
             TreeClock timerOrder("spatial_shuffle");
@@ -353,14 +386,17 @@ struct Residents {
             int j = plan.neighbors[i].nearest;
             if (j<0) continue;
             if (sparse) {
-                births[count++] = {0.,0.,2*i,2*j};
+                births[count++] = {0.,0.,2*i,2*j,false};
                 continue;
             }
+            bool male = plan.sexual && Eidos_RandomBool(rng);
             int a = gamete(2*count,i);
             int b = gamete(2*count+1,j);
-            double x = gsl_ran_gaussian_ziggurat(gsl,plan.mating.sd)+0.;
-            double y = gsl_ran_gaussian_ziggurat(gsl,plan.mating.sd)+0.;
-            births[count++] = {x,y,a,b};
+            // GSL applies the scale after acceptance. Even on the dense
+            // draw path the GPU chooses the child's scale and position.
+            double x = gsl_ran_gaussian_ziggurat(gsl,1.);
+            double y = gsl_ran_gaussian_ziggurat(gsl,1.);
+            births[count++] = {x,y,a,b,male};
         }
         if (order) p.species_.ReturnShuffleBuffer();
         if (sparse && count) {
@@ -400,7 +436,9 @@ struct Residents {
         auto *registry = registryFor(chr,length);
         int slots = pop.mutation_block_->last_used_index_+1;
         if (history.length) birthNodes(births);
-        Demography d{tick,size,births,plan.capacity,plan.area,grid,PairEngine(rng).checkpoint(),history,drawPlan,deviceOrder,allowSubstitutions};
+        auto competition = plan.sexual ? plan.densityGrid : grid;
+        competition.females = grid.females;
+        Demography d{tick,size,births,plan.capacity,plan.area,competition,PairEngine(rng).checkpoint(),history,drawPlan,deviceOrder,allowSubstitutions};
         Result result;
         {
             TreeClock timer("spatial_device");
@@ -413,11 +451,16 @@ struct Residents {
             std::fprintf(stderr,"FITNESS_BATCH %d %d %d\n",tick,candidates,births);
             std::fprintf(stderr,"SPATIAL_STEP %d %d %d %d %d %d %d\n",tick,size,births,
                          result.summary.survivors,result.summary.draws,int(added.size()),int(cuts.size()));
+            if (plan.sexual)
+                std::fprintf(stderr,"SPATIAL_SEX %d %d %d %d %d %d\n",tick,grid.females,
+                             result.summary.candidateFemales-grid.females,result.summary.females,
+                             int(sparse),int(deviceOrder));
         }
         bool convert = willSubstitute(result,registry,length);
         rng.advance(result.summary.draws);
         if (plan.mating.countWraps) p.tag_value_ += result.summary.wrapped;
         size = result.summary.survivors;
+        if (plan.sexual) grid.females = result.summary.females;
         ++steps;
         // While the CPU records mutations and retires extinct alleles,
         // the GPU can search the new cohort without touching either RNG.

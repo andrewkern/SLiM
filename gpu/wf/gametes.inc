@@ -1,20 +1,7 @@
 // Only call from the specialized, fixed-size one-autosome loop. Do not
 // leave a deferred generation visible to arbitrary user callbacks.
 auto &view = flatGeneration();
-bool eligible = (flatEnabled() || editsEnabled()) && chr.last_position_ < INT32_MAX &&
-    !source_subpop.selfing_fraction_ && !source_subpop.female_clone_fraction_ &&
-    source_subpop.migrant_fractions_.empty() && !source_subpop.CouldContainNullHaplosomes();
-if (eligible) {
-    for (auto *block : community_.AllScriptBlocks())
-        if (block->type_ > SLiMEidosBlockType::SLiMEidosInitializeCallback &&
-            block->type_ != SLiMEidosBlockType::SLiMEidosUserDefinedFunction)
-            eligible = false;
-    for (auto *type : species_.MutationTypes()) {
-        if (type->stack_policy_ != MutationStackPolicy::kStack) eligible = false;
-        for (const auto &dist : type->effect_size_distributions_)
-            if (dist.DES_type_ == DESType::kScript) eligible = false;
-    }
-}
+bool eligible = (flatEnabled() || editsEnabled()) && canDeferGametes(source_subpop,chr);
 if (!eligible) view.flush();
 bool defer = eligible && flatEnabled();
 EditBatch *edits = eligible && editsEnabled() ? editBatch() : nullptr;

@@ -94,25 +94,29 @@ __device__ uint64_t draw(const WFTimeline &t,int at) {
     auto state = wf_loop::advance(t,at);
     return wf_events::next(state);
 }
-__device__ int strand(const WFTimeline &t,int h,const int2 *offsets) {
+template<int perBirth>
+__device__ int bit(const WFTimeline &t,int h,const int2 *offsets) {
     if (h<t.remaining) return (t.bits>>h)&1;
     int prior = (h-t.remaining)/63;
     int refill = t.remaining+prior*63;
-    int j = refill+(refill&~1);
+    int j = 4*(refill/perBirth)+(refill%perBirth==perBirth-1);
     return (draw(t,j+prior+offsets[j].x)>>(h-refill))&1;
 }
-__device__ double gaussian(const WFTimeline &t,int at,int2 offset,double sigma,const Shift *shifts) {
+__device__ double gaussian(const WFTimeline &t,int at,int2 offset,const Shift *shifts) {
     if (offset.y>=0) return shifts[offset.y].gaussian;
     unsigned v = draw(t,at+offset.x);
     double x = __dmul_rn(double(v>>8),wtab[v&127]);
-    return __dadd_rn(0.,__dmul_rn(v&128 ? sigma : -sigma,x));
+    return v&128 ? x : -x;
 }
-__device__ void displace(int i,Birth &b,WFTimeline t,const int2 *offsets,const Shift *shifts,double sigma) {
-    b.first += strand(t,2*i,offsets);
-    b.second += strand(t,2*i+1,offsets);
-    int x = 4*i+2+(2*i+1+63-t.remaining)/63;
-    b.dx = gaussian(t,x,offsets[4*i+2],sigma,shifts);
-    b.dy = gaussian(t,x+1,offsets[4*i+3],sigma,shifts);
+template<int perBirth>
+__device__ void birthDraws(int i,Birth &b,WFTimeline t,const int2 *offsets,const Shift *shifts) {
+    int last = perBirth*i+perBirth-1;
+    b.male = perBirth==3 && bit<perBirth>(t,last-2,offsets);
+    b.first += bit<perBirth>(t,last-1,offsets);
+    b.second += bit<perBirth>(t,last,offsets);
+    int x = 4*i+2+(last+63-t.remaining)/63;
+    b.dx = gaussian(t,x,offsets[4*i+2],shifts);
+    b.dy = gaussian(t,x+1,offsets[4*i+3],shifts);
 }
 void expandDraws(Storage &s,const Demography &d,const Shift *shifts) {
     auto &a = d.draws;

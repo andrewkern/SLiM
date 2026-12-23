@@ -21,12 +21,16 @@ class Case:
     defines: tuple = ()
 
 
-def benchmark_script(ticks):
+def benchmark_script(ticks, *, sexual=None):
     """The original end-to-end benchmark, including its output and RNG probes."""
     setup = (Path(__file__).resolve().parents[2] / "benchmarks/gpu/selection.slim").read_text().split("1 early()")[0]
     setup = setup.replace('initializeSLiMModelType("WF");', '''initializeSLiMModelType("WF");
     initializeSLiMOptions(doMutationRunExperiments=F);
     if (RECORD) initializeTreeSeq();''')
+    if sexual:
+        setup = setup.replace("    if (RECORD)", "    initializeSex();\n    if (RECORD)")
+        if sexual == "neutral":
+            setup = setup.replace('"g", -0.01, 0.2', '"f", 0.0')
     return setup + f'''
 1 early() {{ sim.addSubpop("p1", N); }}
 {ticks+1} first() {{

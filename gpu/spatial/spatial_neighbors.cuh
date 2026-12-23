@@ -2,9 +2,9 @@
 // offsets to eliminate most dependent loads. A separate linked list
 // per lane handles arbitrarily crowded bins without dropping neighbors.
 constexpr int listsPerBin = 3, rowsPerBin = 6;
-__global__ void stripePoints(Grid g,int n) {
+__global__ void stripePoints(Grid g,int n,int females) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
-    if (i>=n) return;
+    if (i>=n || i<females) return;
     int2 c = g.cell(g.points[i]);
     int bin = c.y*g.nx+c.x;
     int pos = atomicAdd(g.heads+bin,1);
@@ -16,11 +16,15 @@ __global__ void stripePoints(Grid g,int n) {
     }
 }
 template<bool nearest,bool both>
-__global__ void warpSearch(Grid g,int n,GPUNeighbors *output) {
+__global__ void warpSearch(Grid g,int n,int females,GPUNeighbors *output) {
     int i = (blockIdx.x*blockDim.x+threadIdx.x)/32;
     if (i>=n) return;
     constexpr unsigned all = 0xffffffffu;
     int lane = threadIdx.x%32;
+    if (nearest && females>=0 && i>=females) {
+        if (!lane) output[i] = {0,GPUNeighbors::None};
+        return;
+    }
     int answer = GPUNeighbors::None, count = 0;
     double best = INFINITY;
     if (lane<9*listsPerBin) {
@@ -92,8 +96,9 @@ void search(const SpatialGridInfo &info,double2 *xy,int n,bool nearest,
     answers.reserve(n);
     Grid g{nx,ny,stride,info.width,info.height,info.squared,xy,cells.data,cells.data+heads};
     check(cudaMemsetAsync(g.heads,0,heads*sizeof(int)));
-    stripePoints<<<blocks(n),threads>>>(g,n);
+    int females = nearest ? info.females : -1;
+    stripePoints<<<blocks(n),threads>>>(g,n,females);
     int warps = (n+threads/32-1)/(threads/32);
-    if (nearest) warpSearch<true,both><<<warps,threads>>>(g,n,answers.device);
-    else warpSearch<false,both><<<warps,threads>>>(g,n,answers.device);
+    if (nearest) warpSearch<true,both><<<warps,threads>>>(g,n,females,answers.device);
+    else warpSearch<false,both><<<warps,threads>>>(g,n,-1,answers.device);
 }

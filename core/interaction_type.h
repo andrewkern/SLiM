@@ -45,6 +45,9 @@
 class Species;
 class Subpopulation;
 class Individual;
+#ifdef SLIM_USE_CUDA
+namespace spatial { struct Schedule; }
+#endif
 
 
 class InteractionType_Class;
@@ -161,6 +164,9 @@ private:
 
 	static void _WarmUp(void);					// called internally at startup, do not call
 	friend InteractionType_Class;				// so it can call _WarmUp() for us
+#ifdef SLIM_USE_CUDA
+	friend struct spatial::Schedule;
+#endif
 	
 #ifdef SLIMGUI
 public:

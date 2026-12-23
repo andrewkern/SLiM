@@ -17,12 +17,13 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gpu"))
 
 import stock_cache
+from tree_compare import raw_tables
 import wf_loop
 import wf_suites
+import sex_cases
 from wf_fuzz_models import MULTI_DEMES, NONWF, RESIZE_PATHS, RESIZE_PERIOD
 
 try:
-    import _tskit
     import tskit
     TREE_ERRORS = (OSError, ValueError, tskit.FileFormatError, tskit.LibraryError)
 except ImportError:
@@ -30,11 +31,7 @@ except ImportError:
 
 
 def tables(path):
-    # Compare metadata as encoded by SLiM, including codecs unknown to Python.
-    ts = tskit.load(path)
-    result = _tskit.TableCollection(ts.sequence_length)
-    ts._ll_tree_sequence.dump_tables(result)
-    return result
+    return raw_tables(tskit.load(path))
 
 
 def tree_difference(expected, actual):
@@ -80,13 +77,13 @@ def spatial_grids(stderr):
             re.findall(r"^SPATIAL_GRID (counts|nearest) (\d+)$", stderr, re.M)]
 
 
-def grid_coverage(candidates, stderr):
+def grid_coverage(candidates, stderr, mate_ticks=None):
     """The periodic model evaluates adults first, then adults and their offspring."""
     grids = iter(spatial_grids(stderr))
     for tick, n in candidates:
         if n <= 1:
             continue
-        if tick > 1:
+        if tick > 1 and (mate_ticks is None or tick in mate_ticks):
             kind, adults = next(grids, (None, 0))
             # Each adult produces at most one child. Isolated adults skip reproduction.
             if kind != "nearest" or not adults <= n <= 2 * adults:
@@ -159,8 +156,12 @@ def size_observations(stdout, label):
 
 def observations(trial, stdout):
     """Validate the demographic events independently of matching stdout."""
+    if trial.sex_path:
+        sex_cases.check_censuses(stdout)
     ticks = [24, 50, 86, trial.case.ticks if trial.is_nonwf else trial.case.ticks + 1]
     if trial.is_nonwf:
+        if trial.case.family == sex_cases.DISTANCE_PROBE:
+            ticks = [trial.case.ticks]
         candidates = re.findall(r"^CANDIDATES (\d+) (\d+)$", stdout, re.M)
         if [int(t) for t, size in candidates] != list(range(1, trial.case.ticks + 1)):
             raise ValueError("Missing pre-selection population counts")
@@ -233,11 +234,17 @@ def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
                     if active != recompute:
                         return f"Expected {recompute} active phenotypes at tick {tick}, saw {active}"
             if trial.scenario == "spatial":
-                problem = grid_coverage(expected, stderr)
-                if problem or not trial.spatial_path:
-                    return problem
                 steps = [int(t) for t in re.findall(r"^SPATIAL_STEP (\d+) ", stderr, re.M)]
                 restored = [int(t) for t in re.findall(r"^SPATIAL_RESTORE (\d+) ", stderr, re.M)]
+                # Constrained nearest-male queries are executed by stock
+                # whenever the resident loop declines the callback.
+                problem = grid_coverage(expected, stderr, set(steps) if trial.sex_path else None)
+                if problem or not trial.spatial_path:
+                    return problem
+                if trial.sex_path:
+                    problem = sex_cases.spatial_coverage(trial, mode, steps, restored, stderr)
+                    if problem:
+                        return problem
                 if steps != sorted(set(steps)) or any(t < 2 or t > case.ticks for t in steps):
                     return "Duplicate, unordered or out-of-range resident tick"
                 if trial.spatial_path == "resident":
@@ -259,6 +266,8 @@ def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
     steps = result["steps"]
     if result["verified"] != (steps if mode == "audit" else 0):
         return "Incomplete resident audit"
+    if trial.sex_path:
+        return sex_cases.wf_coverage(trial, result, stderr)
     if trial.scenario in ("runtime", "fluctuating"):
         if trial.scenario == "fluctuating":
             # The last first() observation at tick 33 invalidates the
@@ -316,7 +325,8 @@ def invoke(args, gpu, trial, record, mode, path):
     audit = mode == "audit"
     env = ({k: v for k, v in os.environ.items() if not k.startswith("SLIM_GPU")} if stock
            else wf_loop.environment(check=audit, check_trees=audit, depth=case.depth, tree_timing=trial.is_nonwf,
-                                    trace_batches=trial.is_nonwf or trial.scenario in ("runtime", "fluctuating")))
+                                    trace_batches=trial.is_nonwf or bool(trial.sex_path) or
+                                    trial.scenario in ("runtime", "fluctuating")))
     if not stock and trial.is_nonwf:
         env["SLIM_GPU_TRACE_FALLBACK"] = "1"
     if audit and trial.spatial_path:
@@ -408,6 +418,10 @@ def compare(args, gpu, trial, record, directory):
     if record:
         try:
             expected = tables(directory / "stock/final.trees")
+            if case.family == sex_cases.DISTANCE_PROBE:
+                # The full table comparison below requires every one of
+                # the same locations and parent links in the GPU result.
+                row.update(sex_cases.distances(directory / "stock/final.trees", trial.n))
         except TREE_ERRORS as exc:
             row["result"] = "stock_invalid_trees"
             save_failure(directory, args.out, trial, {"stock": ref}, row, str(exc))
@@ -493,30 +507,56 @@ def main(argv=None):
     parser.add_argument("gpu", type=Path, nargs="?", help="one slim_gpu executable for all sizes, or a legacy <N>/slim_gpu directory")
     parser.add_argument("out", type=Path, nargs="?", help="new directory for results and failure artifacts")
     preset = parser.add_mutually_exclusive_group()
-    preset.add_argument("--suite", choices=wf_suites.SUITES,
-                        help="runtime tests resizing, full covers WF, nonwf includes 2D models, spatial tests resident nonWF")
+    preset.add_argument("--suite", choices=(*wf_suites.SUITES, "recipes", "recipes-fast", "recipes-standard",
+                                            "stdpopsim", "stdpopsim-fast", "stdpopsim-standard"),
+                        help="WF and spatial models, manual recipes or the stdpopsim catalog")
     preset.add_argument("--fast", dest="suite", action="store_const", const="fast",
                         help="12 diverse short comparisons at N=1000, equivalent to --suite fast")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--list", action="store_true", help="show the plan without running SLiM or requiring binaries")
     preview.add_argument("--list-sizes", action="store_true", help="print just the population sizes in the plan")
-    parser.add_argument("--only", metavar="CASE_ID", help="select a named suite case from results.csv")
+    parser.add_argument("--only", metavar="CASE_ID", help="select a case ID, or comma-separated IDs in catalog suites")
     parser.add_argument("--population", type=int, nargs="+", help="diploids per deme or size filter for --suite")
     parser.add_argument("--cpu", type=int, help="CPU for both binaries (default first available)")
     parser.add_argument("--mode", choices=["both", "fast", "audit"],
                         help="GPU execution mode, fast disables internal audits without reducing the model set")
     parser.add_argument("--record", choices=["both", "off", "on"],
                         help="override the recording settings in the plan")
-    parser.add_argument("--timeout", type=int, help="seconds per process (default 120, full suite 1800)")
+    parser.add_argument("--timeout", type=int,
+                        help="seconds per process (WF default 120, full 1800, catalogs use longer limits)")
     custom = parser.add_argument_group("custom models without --suite")
-    custom.add_argument("--seed", type=int, help="generator seed (default 7301)")
+    custom.add_argument("--seed", type=int, help="generator seed (default 7301), or catalog seed (default 41)")
     custom.add_argument("--start", type=int, help="first case index (default 0)")
     custom.add_argument("--cases", type=int, help="case count per population (default 16)")
     custom.add_argument("--scenario", choices=("resident", *wf_suites.HISTORIES, *MULTI_DEMES, *NONWF),
                         help="single deme (default), migrating demes, or nonWF with or without 2D space")
     custom.add_argument("--steps", type=int, help="duration of demographic models in ticks (default 140)")
     stock_cache.add_options(parser, incremental=True)
+    recipes = parser.add_argument_group("manual examples with --suite recipes")
+    recipes.add_argument("--recipe-data", type=Path, help="directory prepared by recipe_inputs.py")
+    recipes.add_argument("--recipe-headless", action="store_true", help="skip unguarded SLiMgui plotting calls")
+    recipes.add_argument("--recipe-extended", action="store_true", help="run 18.1 for 20000 ticks for 18.2's single-root assertion")
+    recipes.add_argument("--recipe-state", action="store_true",
+                         help="instrument selected SLiM recipes for terminal populations and random draws")
+    recipes.add_argument("--recipe-fixed-runs", action="store_true",
+                         help="disable timing-based mutation-run tuning in initializeTrait() models")
+    catalog = parser.add_argument_group("stdpopsim catalog settings")
+    catalog.add_argument("--stdpopsim-scale", type=int, help="override each model's SLiM rescaling factor")
+    catalog.add_argument("--stdpopsim-length", type=int, help="override the contig length in bases")
+    catalog.add_argument("--stdpopsim-burn-in", type=float, help="override the burn-in in units of N generations")
     args = parser.parse_args(argv)
+    is_stdpopsim = (args.suite or "").startswith("stdpopsim")
+    if not is_stdpopsim and any(v is not None for v in
+                                (args.stdpopsim_scale, args.stdpopsim_length, args.stdpopsim_burn_in)):
+        parser.error("Use --stdpopsim-* options with a stdpopsim suite")
+    if args.suite in ("recipes", "recipes-fast", "recipes-standard"):
+        import recipe_suite
+        return recipe_suite.main(parser, args)
+    if args.recipe_data or args.recipe_headless or args.recipe_extended or args.recipe_state or args.recipe_fixed_runs:
+        parser.error("Use --recipe-* options with --suite recipes")
+    if is_stdpopsim:
+        import stdpopsim_suite
+        return stdpopsim_suite.main(parser, args)
     trials = select_trials(parser, args)
     populations = sorted({trial.n for trial in trials})
     if args.list_sizes:
@@ -594,6 +634,8 @@ def main(argv=None):
                        "first_gpu_fitness_tick first_declined_tick gpu_edge_sorts").split())
     if any(t.scenario == "spatial" for t in trials):
         fields.extend(("xy_positions", "wrapped_births", *GRID_FIELDS))
+    if any(t.case.family == sex_cases.DISTANCE_PROBE for t in trials):
+        fields.extend(sex_cases.DISTANCE_FIELDS)
     counts = Counter()
     passed = Counter()
     with (args.out / "results.csv").open("w", newline="") as out:
@@ -623,4 +665,13 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        status = main()
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # Plan listings are often piped to head.
+        if "--list" not in sys.argv:
+            raise
+        sys.stdout = None
+        status = 0
+    raise SystemExit(status)

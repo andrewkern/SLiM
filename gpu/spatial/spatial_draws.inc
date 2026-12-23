@@ -5,23 +5,29 @@
 auto &engine = rng->pcg64_rng_;
 auto &bits = rng->random_bool_bit_buffer_;
 const int remaining = 63-__builtin_clzll(bits);
-const int refills = (2*count+62-remaining)/63;
+// addCrossed() takes the sex bit immediately before the maternal
+// strand. Both precede the first gamete count, even across a refill.
+const int perBirth = plan.sexual ? 3 : 2;
+const int refills = (perBirth*count+62-remaining)/63;
 const int regular = 4*count+refills;
 const PairEngine origin(engine);
-drawPlan = {origin.checkpoint(),bits,remaining,0,plan.mating.sd};
+drawPlan.seed = origin.checkpoint();
+drawPlan.bits = bits;
+drawPlan.remaining = remaining;
 struct ScheduleIndex {
-    uint16_t ordinal[64][254];
+    uint16_t ordinal[2][64][255];
     decltype(PairEngine::step()) local[4096], group[wfScanTiles];
     ScheduleIndex() {
         std::memset(ordinal,0,sizeof(ordinal));
-        // 63 births use 252 regular draws and two 63-bit refills.
+        // 63 births use 252 regular draws and two or three refills.
+        for (int sex=0;sex<=1;++sex)
         for (int r=0;r<64;++r)
             for (int i=0;i<63;++i)
                 for (int k=0;k<4;++k) {
-                    int h = 2*i+(k>0);
+                    int h = (2+sex)*i+sex+(k>0);
                     // A refill has mask zero. Every other slot accepts
                     // just one of the two possible candidate classes.
-                    ordinal[r][4*i+k+(h+63-r)/63] = ((4*i+k)<<2) | (k<2 ? Change : Slow);
+                    ordinal[sex][r][4*i+k+(h+63-r)/63] = ((4*i+k)<<2) | (k<2 ? Change : Slow);
                 }
         auto m = PairEngine::step();
         local[0] = group[0] = 1;
@@ -31,7 +37,8 @@ struct ScheduleIndex {
     }
 };
 static const ScheduleIndex jumps;
-const auto *ordinal = jumps.ordinal[remaining];
+const auto *ordinal = jumps.ordinal[plan.sexual][remaining];
+const unsigned period = 252+perBirth;
 auto at = [&](int v) {
     if (v<4096*wfScanTiles) return origin.jump(jumps.local[v%4096]*jumps.group[v/4096]);
     auto result = origin;
@@ -55,7 +62,9 @@ int changes = 0, extra = 0, last = -1;
 auto replay = [&](int raw) {
     auto before = at(raw);
     engine = before;
-    double value = gsl_ran_gaussian_ziggurat(gsl,plan.mating.sd)+0.;
+    // GSL applies sigma after rejection. Leave scaling to the GPU,
+    // which has the child's sex even when this draw needs replay.
+    double value = gsl_ran_gaussian_ziggurat(gsl,1.);
     extra += used(before)-1;
     return value;
 };
@@ -105,9 +114,9 @@ auto gameteEdit = [&](int raw,int index,unsigned single,int kind) __attribute__(
 auto accept = [&](int raw,int kind,unsigned single) __attribute__((always_inline)) {
     int v = raw-extra;
     if (v<=last || v>=regular) return;
-    unsigned slot = ordinal[unsigned(v)%254];
+    unsigned slot = ordinal[unsigned(v)%period];
     if (!(slot&kind&3)) return;
-    int index = (unsigned(v)/254)*252+(slot>>2);
+    int index = (unsigned(v)/period)*252+(slot>>2);
     last = v;
     double value = 0.;
     if (slot&Slow) {
@@ -144,7 +153,7 @@ for (int base=0;base<regular+extra;) {
 // Recover the exact sentinel and state at the following survival step.
 if (refills) {
     int h = remaining+63*(refills-1);
-    int j = h+(h&~1);
+    int j = 4*(h/perBirth)+(h%perBirth==perBirth-1);
     int i = changes;
     while (i) {
         int index = shifts[i-1].at;
@@ -152,7 +161,7 @@ if (refills) {
         --i;
     }
     auto source = at(j+refills-1+(i ? shifts[i-1].extra : 0));
-    bits = (source() | (uint64_t(1)<<63))>>(2*count-h);
-} else bits >>= (2*count)%64;
+    bits = (source() | (uint64_t(1)<<63))>>(perBirth*count-h);
+} else bits >>= (perBirth*count)%64;
 engine = at(regular+extra);
 drawPlan.changes = changes;

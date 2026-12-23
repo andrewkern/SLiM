@@ -26,7 +26,7 @@ struct Bindings {
         if (token==Token::kTokenIdentifier && name.compare(0,4,"bind")==0) {
             if (name=="bindLabel" || name=="bindMessage") {
                 if (expr->token_->token_type_!=Token::kTokenString) return false;
-            } else if (name!="bindSigma" && expr->token_->token_type_!=Token::kTokenIdentifier)
+            } else if (name!="bindSigma" && name!="bindValue" && expr->token_->token_type_!=Token::kTokenIdentifier)
                 return false;
             auto bound = names.emplace(name,expr);
             return bound.second || bound.first->second->cached_stringID_==expr->cached_stringID_;
@@ -70,11 +70,16 @@ inline double constant(Node node, EidosSymbolTable &symbols) {
 
 struct Mating {
     InteractionType *interaction = nullptr;
-    double sd = 0.;
+    double sd = 0., sonSD = 0.;
     bool countWraps = false;
-    bool prepare(Community &community, Node body) {
+    static double deviation(Node sigma,EidosSymbolTable &symbols) {
+        if (sigma->token_->token_type_==Token::kTokenDiv)
+            return constant(sigma->children_[0],symbols)/constant(sigma->children_[1],symbols);
+        return constant(sigma,symbols);
+    }
+    bool prepare(Community &community, Node body, bool sexual=false) {
         const auto &statements = body->children_;
-        if (statements.size()!=5 && statements.size()!=6) return false;
+        if (statements.size()<5 || statements.size()>(sexual ? 7u : 6u)) return false;
         // Match the operations and data dependencies, including the
         // empty-result test. Counting wrapped births is optional.
         static const Pattern crossing(R"(
@@ -85,22 +90,45 @@ struct Mating {
             if (!subpop.pointInBounds(bindPos)) subpop.tag = subpop.tag + 1;
             bindChild.setSpatialPosition(subpop.pointPeriodic(bindPos));
         )");
-        countWraps = statements.size()==6;
+        static const Pattern mates("bindMate = bindInteraction.nearestInteractingNeighbors(individual, 1);");
+        static const Pattern local("bindVariable = bindValue;");
+        static const Pattern daughters("bindChild.sex == \"F\";");
+        static const Pattern sons("bindChild.sex == \"M\";");
         Bindings bindings;
-        for (size_t i=0;i<statements.size();++i) {
-            int k = (i==4 && !countWraps) ? 5 : int(i);
-            if (!bindings.match(crossing[k],statements[i])) return false;
+        if (!bindings.match(sexual ? mates[0] : crossing[0],statements[0]) ||
+            !bindings.match(crossing[1],statements[1]) || !bindings.match(crossing[2],statements[2]))
+            return false;
+        size_t pos = 3;
+        // Accept a direct SD expression or a separate local immediately
+        // before the displacement. The local must feed rnorm() unchanged.
+        if (sexual && statements.size()>5 && statements[pos]->children_.size()==2 &&
+            statements[pos]->children_[1]->token_->token_type_==Token::kTokenConditional) {
+            if (!bindings.match(local[0],statements[pos++])) return false;
         }
+        if (!bindings.match(crossing[3],statements[pos++])) return false;
+        countWraps = statements.size()==pos+2;
+        if (countWraps && !bindings.match(crossing[4],statements[pos++])) return false;
+        if (statements.size()!=pos+1 || !bindings.match(crossing[5],statements[pos])) return false;
         auto &symbols = community.SymbolTable();
-        if (!bindings.locals(symbols,{"bindMate","bindChild","bindPos"})) return false;
+        Node sigma = bindings.names.at("bindSigma");
+        if (bindings.names.count("bindVariable")) {
+            if (!bindings.locals(symbols,{"bindMate","bindChild","bindPos","bindVariable"}) ||
+                sigma->token_->token_type_!=Token::kTokenIdentifier ||
+                bindings.names.at("bindVariable")->cached_stringID_!=sigma->cached_stringID_) return false;
+            sigma = bindings.names.at("bindValue");
+        } else if (!bindings.locals(symbols,{"bindMate","bindChild","bindPos"})) return false;
         auto symbol = bindings.names.at("bindInteraction")->cached_stringID_;
         for (auto &entry : community.AllInteractionTypes())
             if (entry.second->SymbolTableEntry().first==symbol) interaction = entry.second;
-        Node sigma = bindings.names.at("bindSigma");
-        if (sigma->token_->token_type_==Token::kTokenDiv)
-            sd = constant(sigma->children_[0],symbols)/constant(sigma->children_[1],symbols);
-        else sd = constant(sigma,symbols);
-        return interaction && sd>=0. && std::isfinite(sd);
+        if (sexual && sigma->token_->token_type_==Token::kTokenConditional) {
+            auto &args = sigma->children_;
+            if (args.size()!=3) return false;
+            bool female = bindings.match(daughters[0],args[0]);
+            if (!female && !bindings.match(sons[0],args[0])) return false;
+            sd = deviation(args[female ? 1 : 2],symbols);
+            sonSD = deviation(args[female ? 2 : 1],symbols);
+        } else sd = sonSD = deviation(sigma,symbols);
+        return interaction && sd>=0. && std::isfinite(sd) && sonSD>=0. && std::isfinite(sonSD);
     }
 };
 

@@ -1,0 +1,9 @@
+# Tested with Python 3.12. Use this file instead of requirements-wf.txt
+# for SLiM 6's json+struct metadata and the manual's Python companions.
+tskit==1.0.4
+msprime==1.4.5
+pyslim==1.2.0
+tspop==0.0.2
+numpy==2.2.6
+pandas==2.2.3
+matplotlib==3.10.3

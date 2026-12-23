@@ -1,5 +1,5 @@
-// Enter on the previous ordinary CUDA fitness batch. The stock lookup
-// remains allocated but is never read for draws while the loop is active.
+// Weighted entry consumes the previous CUDA fitness batch. Uniform
+// entry has no such batch and imports the neutral runs directly.
 #include "gpu/common/pair_engine.inc"
 auto &loop = generationLoop();
 if (!loop.active) {
@@ -11,8 +11,15 @@ if (!loop.active) {
     }
     int registered;
     const auto *registry = chr.MutationRegistry(&registered);
-    wfStart(wfN(),plan.tick&1,tallyArena().offset,plan.longest,mutation_block_->last_used_index_+1,powers,
-            registry,registered,p_subpop.cached_parental_fitness_);
+    loop.females = females;
+    loop.uniform = uniform;
+    int entries = mutation_block_->last_used_index_+1;
+    if (uniform) {
+#include "gpu/wf/wf_neutral_seed.inc"
+    } else {
+        wfStart(wfN(),females,plan.tick&1,tallyArena().offset,plan.longest,entries,powers,
+                registry,registered,p_subpop.cached_parental_fitness_,nullptr);
+    }
     loop.active = true;
     ++loop.starts;
     if (std::getenv("SLIM_GPU_TRACE_BATCHES"))
@@ -123,4 +130,8 @@ if (audit) queued.verify.swap(spans);
 plan.tick = community_.Tick();
 plan.recorded = 0;
 ++loop.steps;
+if (females) {
+    if (uniform) ++loop.uniformSexSteps;
+    else ++loop.weightedSexSteps;
+}
 loop.longest = std::max(loop.longest,++loop.consecutive);

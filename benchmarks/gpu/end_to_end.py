@@ -24,6 +24,8 @@ parser.add_argument("out", type=Path)
 parser.add_argument("--population", type=int, required=True)
 parser.add_argument("--cpu", type=int, required=True)
 parser.add_argument("--steps", type=int, default=5000)
+parser.add_argument("--sexual", choices=("weighted", "neutral"),
+                    help="run the separate-sex WF benchmark with selection or neutral mutations")
 parser.add_argument("--seeds", type=int, nargs="+", default=[41, 42])
 parser.add_argument("--trees", action="store_true", help="enable GPU inheritance with tree recording")
 arms = parser.add_mutually_exclusive_group()
@@ -72,6 +74,10 @@ records.add_argument("--host-records", action="store_true", help="materialize no
 records.add_argument("--require-records", action="store_true", help="require device-resident node and edge simplification")
 stock_cache.add_options(parser)
 args = parser.parse_args()
+if args.sexual:
+    if args.stress or args.window_stress or args.loop_stress or args.loop_transitions:
+        parser.error("--sexual selects the fixed-size WF benchmark and cannot use a stress model")
+    args.resident_loop = True
 if args.loop_transitions:
     if args.population < 32 or args.stress or args.window_stress or args.loop_stress or args.ancestry_only:
         parser.error("--loop-transitions requires N >= 32 and its own model")
@@ -123,7 +129,7 @@ if args.prune:
     args.trees = True
 if args.stress and (not args.record_only or args.steps < 200):
     parser.error("--stress requires --record-only and at least 200 ticks")
-script = benchmark_script(args.steps)
+script = benchmark_script(args.steps, sexual=args.sexual)
 if args.stress:
     script = script.replace("doMutationRunExperiments=F", "keepPedigrees=T, doMutationRunExperiments=F")
     script = script.replace("999999", "99").replace("1e-8", "1e-4")
@@ -180,9 +186,10 @@ loop_fields = [*wf_loop.Report._fields, "resident_simplifications",
 args.out.parent.mkdir(parents=True, exist_ok=True)
 with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(["N","generations","record","seed","order","build","wall_s","mutations","selected",
+    second_type = "m2_count" if args.sexual == "neutral" else "selected"
+    writer.writerow(["N","generations","record","seed","order","build","wall_s","mutations",second_type,
                      "fitness_batches","tally_batches","parent_batches","early_batches","nodes","edges","trees","gpu_simplifications","simplifications",
-                     "stock_source", *loop_fields])
+                     "stock_source", *loop_fields, *(["sexual"] if args.sexual else [])])
     for rep, seed in enumerate(args.seeds):
         for record in ((True,) if args.record_only else (False,) if args.off_only else (False, True)):
             rows, outputs, tables = [], [], []
@@ -265,8 +272,13 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                         raise ValueError(f"Missing WF restart or fixation coverage: {wf_stats}")
                     if args.loop_transitions and (starts<5 or not 30<steps<args.steps-30):
                         raise ValueError(f"Missing loop departures and re-entry: {wf_stats}")
-                    if not (args.stress or args.loop_stress or args.loop_transitions) and (steps!=args.steps-1 or starts!=1):
+                    expected = args.steps if args.sexual == "neutral" else args.steps-1
+                    if not (args.stress or args.loop_stress or args.loop_transitions) and (steps!=expected or starts!=1):
                         raise ValueError(f"Interrupted WF loop: {wf_stats}")
+                    if args.sexual:
+                        match = re.search(r"^WF_SEX (\d+) (\d+)$", result.stderr, re.M)
+                        if not match or int(match[1 if args.sexual == "weighted" else 2]) < steps:
+                            raise ValueError("Missing separate-sex parent selection")
                     if args.check_loop and checks != steps:
                         raise ValueError(f"Resident loop did not run or failed audit: {wf_stats}\n{result.stderr[-600:]}")
                     counts = [ordinary + tables_built, tallies + steps, parents + steps, counts[3]]
@@ -366,6 +378,8 @@ with args.out.open("w") as out, tempfile.TemporaryDirectory() as tmp:
                              mutations,selected,*counts,*sizes,*simplifies])
                 print(*rows[-1],flush=True)
                 rows[-1].extend(["archive" if args.reuse_stock else "live", *wf_stats])
+                if args.sexual:
+                    rows[-1].append(args.sexual)
             if outputs[0] != outputs[1]:
                 mismatch = next((i for i,(a,b) in enumerate(zip(*outputs)) if a!=b), min(map(len, outputs)))
                 raise ValueError(f"Output mismatch at seed {seed}, recording {record}, byte {mismatch}")

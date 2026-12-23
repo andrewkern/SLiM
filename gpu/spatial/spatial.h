@@ -68,7 +68,7 @@ const GPUNeighbors *spatialMates(const InteractionType *interaction, const Subpo
     if (!interaction || v.interaction!=interaction || v.deme!=deme || spatial::verify() ||
         !v.data->evaluated_ || v.data->positions_!=v.positions || v.data->individual_count_!=n)
         return nullptr;
-    info = {v.radius, v.squared, v.data->bounds_x1_, v.data->bounds_y1_, v.density};
+    info = {v.radius, v.squared, v.data->bounds_x1_, v.data->bounds_y1_, v.density,-1};
     return spatial::query(*v.data,v.radius,v.squared,"nearest");
 }
 #endif

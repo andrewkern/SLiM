@@ -87,6 +87,17 @@ static const bool sparse = !std::getenv("SLIM_GPU_LEGACY_SPANS");
 if (scanEnabled && sparse && mutationRate+crossoverRate<=0.03) {
     scan.masks = nullptr;
 #include "gpu/wf/wf_sparse.inc"
+} else if (loop.uniform) {
+    // Dense maps use the original gamete samplers. PCG32 parent choice
+    // is independent, so only the strand bits need to cross to CUDA.
+    scan.pages = nullptr;
+    scan.masks = nullptr;
+    for (int i=0;i<wfN();i+=32) {
+        WFSpan span{{},0,i,std::min(32,wfN()-i)};
+        for (int k=0;k<span.pairs;++k)
+            span.bits |= uint64_t(gametes(i+k,0))<<(2*k);
+        spans.push_back(span);
+    }
 } else {
     scan.pages = nullptr;
     for (int i=0;i<wfN();) {

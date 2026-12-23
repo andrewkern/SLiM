@@ -2946,7 +2946,9 @@ bool Community::_RunOneTickWF(void)
 		cycle_stage_ = SLiMCycleStage::kWFStage5ExecuteLateScripts;
 		std::vector<SLiMEidosBlock*> late_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventLate, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
-#ifdef SLIM_USE_CUDA
+#ifdef SLIM_GPU_RESIDENT
+		if (!late_blocks.empty() && !slim_gpu::dormantLateEvents(*this, late_blocks)) slim_gpu::restoreWF();
+#elif defined(SLIM_USE_CUDA)
 		if (!late_blocks.empty()) slim_gpu::restoreWF();
 #endif
 		for (SLiMEidosBlock *script_block : late_blocks)
@@ -3087,7 +3089,12 @@ bool Community::_RunOneTickWF(void)
 			result = (tick_ <= EstimatedLastTick());
 		
 		if (!result)
+		{
+#ifdef SLIM_GPU_RESIDENT
+			generationLoop().finishWF();
+#endif
 			SimulationHasFinished();
+		}
 		
 		// Use a special cycle stage for the interstitial space between ticks, when Eidos console input runs
 		cycle_stage_ = SLiMCycleStage::kStagePostCycle;

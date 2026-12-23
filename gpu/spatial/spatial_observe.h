@@ -76,7 +76,7 @@ struct Readout {
     // succeed, then interleave it with writes from the transfer buffer.
     bool emit() {
         auto *data = columns.empty() ? nullptr :
-            formatColumns(columns.data(),int(columns.size()),tick,p.subpopulation_id_);
+            formatColumns(columns.data(),int(columns.size()),tick,p.subpopulation_id_,live.grid.females);
         if (!data && !columns.empty()) return false;
         size_t at = 0;
         for (const auto &c : columns) {
@@ -117,13 +117,22 @@ struct Readout {
         TreeClock timer("spatial_full_setup");
         if (!index()) return false;
         auto &trait = *sp.Traits()[0];
-        char values[96];
-        std::snprintf(values,sizeof(values),"%.*g %.*g",EIDOS_DBL_DIGS,trait._BaselineOffset_H(),
-                      EIDOS_DBL_DIGS,trait._SubstitutionOffset_H());
+        char values[160];
         std::ostringstream header;
-        header << "#OUT: " << tick << " " << sp.Cycle() << " A\nVersion: 9\nFlags: SPACE=2 AGES TRAITS=1\n"
-               << "Populations:\np" << p.subpopulation_id_ << " " << size << " H\nTraits:\ntrait "
-               << trait.Name() << " " << values << "\nIndividuals:\n";
+        header << "#OUT: " << tick << " " << sp.Cycle() << " A\nVersion: 9\nFlags: SPACE=2 AGES"
+               << (live.grid.females>=0 ? " SEX" : "") << " TRAITS=1\n"
+               << "Populations:\np" << p.subpopulation_id_ << " " << size;
+        if (live.grid.females>=0) {
+            header << " S " << (1.-live.grid.females/double(size));
+            std::snprintf(values,sizeof(values),"%.*g %.*g %.*g %.*g",
+                          EIDOS_DBL_DIGS,trait._BaselineOffset_M(),EIDOS_DBL_DIGS,trait._BaselineOffset_F(),
+                          EIDOS_DBL_DIGS,trait._SubstitutionOffset_M(),EIDOS_DBL_DIGS,trait._SubstitutionOffset_F());
+        } else {
+            header << " H";
+            std::snprintf(values,sizeof(values),"%.*g %.*g",EIDOS_DBL_DIGS,trait._BaselineOffset_H(),
+                          EIDOS_DBL_DIGS,trait._SubstitutionOffset_H());
+        }
+        header << "\nTraits:\ntrait " << trait.Name() << " " << values << "\nIndividuals:\n";
         output += header.str();
         if (!column(Column::Individuals,size,EIDOS_DBL_DIGS,true)) return false;
         std::ostringstream rows;
@@ -156,6 +165,10 @@ struct Readout {
         auto &a = x->children_;
         if (token(x,Token::kTokenString)) { output += x->token_->token_string_; return true; }
         if (dot(x) && is(a[0],"community") && is(a[1],"tick")) { output += std::to_string(tick); return true; }
+        if (live.grid.females>=0 && dot(x) && field(a[0])==Deme && is(a[1],"firstMaleIndex")) {
+            output += std::to_string(live.grid.females);
+            return true;
+        }
         if (fn(x,"size") && (field(a[1])==Ages || field(a[1])==Animals)) {
             output += std::to_string(size);
             return true;

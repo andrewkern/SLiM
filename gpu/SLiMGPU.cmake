@@ -42,6 +42,7 @@ if(SLIM_GPU_GAMETES)
 endif()
 install(TARGETS slim_gpu RUNTIME DESTINATION bin)
 install(FILES gpu/wf_loop.py gpu/spatial_replicates.py gpu/wf_example.slim
+              tests/gpu/wf_sexual.slim tests/gpu/nonwf_sexual.slim
         DESTINATION share/slim/gpu)
 
 # The two checks compile the production device routines directly. They are

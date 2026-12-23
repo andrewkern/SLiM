@@ -9,6 +9,8 @@ CUDA initialization, simulation, final output and shutdown.
 
 ## Results
 
+* [Separate-sex WF and sex-specific dispersal in 2D](results/gpu_sexes/README.md)
+* [Manual recipes and stdpopsim models](results/gpu_catalogs/README.md)
 * [Nonspatial WF and side-by-side figures](results/gpu_wf_current/README.md)
 * [Spatial nonWF simulations and batches](results/gpu_spatial_loop/README.md)
 * [Equivalence matrix](results/gpu_wf_fuzz/README.md) and [runtime sizes](results/gpu_runtime/README.md)
@@ -49,6 +51,13 @@ For a change to the GPU implementation, [compare two builds](../../tests/gpu/WF_
 in alternating order with [compare_gpu_timings.py](compare_gpu_timings.py).
 Use [the spatial guide](../../gpu/SPATIAL.md#verify-and-time) for independent
 replicates in a single process. A batch pays for CUDA startup only once.
+
+For separate sexes, add `--sexual weighted` or `--sexual neutral` to
+`end_to_end.py`. Both select the resident loop and check its parent
+sampler. Pass `--sexual` to `spatial_benchmark.py` for the model with
+female reproduction and different dispersal distances for daughters
+and sons. The [paired measurements](results/gpu_sexes/README.md) give
+commands for all three runs.
 
 ## Profiling
 

@@ -204,7 +204,7 @@ struct Writer {
     }
 };
 
-__global__ void column(Column what,int n,int tick,int deme,int digits,Cohort c,const int *raw,
+__global__ void column(Column what,int n,int tick,int deme,int females,int digits,Cohort c,const int *raw,
                        const int *ids,int *lengths,int *failed,char *dest,
                        const Allele *alleles,const int *order,const int *counts) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
@@ -225,7 +225,8 @@ __global__ void column(Column what,int n,int tick,int deme,int digits,Cohort c,c
             break;
         case Column::Individuals:
             w.name(deme,i);
-            w.put(' '); w.put('H'); w.put(' '); w.put('1'); w.put(' ');
+            w.put(' '); w.put(females<0 ? 'H' : (i<females ? 'F' : 'M'));
+            w.put(' '); w.put('1'); w.put(' ');
             ok = w.real(c.xy[i].x,digits);
             w.put(' ');
             ok &= w.real(c.xy[i].y,digits);
@@ -272,7 +273,7 @@ __global__ void boundaries(ColumnEnds rows,int count,const int *lengths,int *sta
     int i = threadIdx.x;
     if (i<count) status[i] = lengths[rows.end[i]];
 }
-const char *formatColumns(ReadColumn *columns,int count,int tick,int deme) {
+const char *formatColumns(ReadColumn *columns,int count,int tick,int deme,int females) {
     if (count<=0 || count>ColumnEnds::limit) return nullptr;
     auto &s = storage();
     auto &w = text();
@@ -297,7 +298,7 @@ const char *formatColumns(ReadColumn *columns,int count,int tick,int deme) {
         int begin = 0;
         for (int k=0;k<count;++k) {
             auto &x = columns[k];
-            column<<<blocks(x.length),threads>>>(x.what,x.length,tick,deme,x.digits,c,s.raw.data,
+            column<<<blocks(x.length),threads>>>(x.what,x.length,tick,deme,females,x.digits,c,s.raw.data,
                     w.ids.data,w.lengths.data+begin,status,dest,w.rows.data,w.order.data,s.counts.data);
             begin += x.length;
         }

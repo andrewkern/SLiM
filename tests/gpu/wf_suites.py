@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from check_wf_models import short_models
+from sex_cases import cases as sex_cases
 from spatial_cases import spatial_cases
 from wf_fuzz_models import (MULTI_DEMES, NONWF, RESIZE_PATHS, Case, benchmark_script, generate,
                             population_model, runtime_resize, two_populations)
@@ -11,7 +12,7 @@ from wf_fuzz_models import (MULTI_DEMES, NONWF, RESIZE_PATHS, Case, benchmark_sc
 SIZES = (1, 7, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 257, 511,
          512, 513, 1000, 1023, 1024, 1025, 10000, 16383, 16384, 100000)
 HISTORIES = ("two", "mixed", "split")
-SUITES = ("fast", "smoke", "standard", "demes", "full", "nonwf", "runtime", "spatial")
+SUITES = ("fast", "smoke", "standard", "demes", "full", "nonwf", "runtime", "spatial", "sex")
 
 # Short, distinct cases from the full sweep. One production-mode comparison
 # per case keeps process startup bounded. Half exercise tree recording.
@@ -42,6 +43,7 @@ class Trial:
     padded: bool = False
     recordings: tuple = (False, True)
     spatial_path: str = ""
+    sex_path: str = ""
 
     @property
     def name(self):
@@ -60,7 +62,7 @@ class Trial:
     @property
     def archive(self):
         """Subdirectory used by the original, pre-suite stock archives."""
-        if self.scenario in MULTI_DEMES or self.is_nonwf or self.scenario in ("runtime", "fluctuating"):
+        if self.scenario in MULTI_DEMES or self.is_nonwf or self.sex_path or self.scenario in ("runtime", "fluctuating"):
             return None
         if self.scenario == "short":
             return "fuzz-short-06e1585c"
@@ -103,6 +105,10 @@ def randomized(scenario, n, master, index, steps=140, recordings=(False, True)):
 
 def suite(name):
     """Each entry runs once per recording setting. Preserve the original seeds."""
+    if name == "sex":
+        for i, (scenario, n, path, spatial_path, case) in enumerate(sex_cases()):
+            yield Trial(scenario, n, 73040, i, case, spatial_path=spatial_path, sex_path=path)
+        return
     if name == "fast":
         for scenario, master, i, record in FAST_CASES:
             yield randomized(scenario, 1000, master, i, recordings=(record,))

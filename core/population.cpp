@@ -2835,7 +2835,10 @@ void Population::EvolveSubpopulation(Subpopulation &p_subpop, bool p_mate_choice
 		// We loop to generate females first (sex_index == 0) and males second (sex_index == 1).
 		// In nonsexual simulations number_of_sexes == 1 and this loops just once.
 		slim_popsize_t child_count = 0;	// counter over all subpop_size_ children
-		
+
+#ifdef SLIM_USE_CUDA
+#include "gpu/wf/resident.inc"
+#endif
 		for (int sex_index = 0; sex_index < number_of_sexes; ++sex_index)
 		{
 			slim_popsize_t total_children_of_sex;
@@ -7221,6 +7224,9 @@ void Population::UniqueMutationRuns(void)
 #ifndef __clang_analyzer__
 void Population::SplitMutationRunsForChromosome(int32_t p_new_mutrun_count, Chromosome *p_chromosome)
 {
+#ifdef SLIM_USE_CUDA
+	slim_gpu::restoreWF();
+#endif
 	// Note this method assumes that mutation run refcounts are correct; we enforce that here
 	TallyMutationRunReferencesForPopulationForChromosome(p_chromosome);
 	
@@ -7401,6 +7407,9 @@ struct slim_pair_hash {
 #ifndef __clang_analyzer__
 void Population::JoinMutationRunsForChromosome(int32_t p_new_mutrun_count, Chromosome *p_chromosome)
 {
+#ifdef SLIM_USE_CUDA
+	slim_gpu::restoreWF();
+#endif
 	// Note this method assumes that mutation run refcounts are correct; we enforce that here
 	TallyMutationRunReferencesForPopulationForChromosome(p_chromosome);
 	

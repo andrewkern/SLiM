@@ -81,6 +81,34 @@ class Plans(unittest.TestCase):
             self.assertTrue(runner.coverage(trial, "audit", False, result, wrong))
             self.assertTrue(runner.coverage(trial, "audit", False, dict(steps=1, verified=1), trace))
 
+    def test_separate_sexes(self):
+        trials = list(suite("sex"))
+        self.assertEqual(len({t.name for t in trials}), len(trials))
+        self.assertTrue(all("initializeSex();" in t.case.script for t in trials))
+        self.assertEqual({t.sex_path for t in trials if not t.is_nonwf},
+                         {"weighted", "uniform", "adaptive", "resume", "fallback", "observed"})
+        self.assertEqual({t.sex_path for t in trials if t.is_nonwf},
+                         {"sparse", "dense", "ordered", "fallback"})
+        self.assertTrue(all(t.records(None) == (False, True) for t in trials))
+        self.assertTrue(all(t.modes("both") == ("fast", "audit") for t in trials))
+        t = next(t for t in trials if t.sex_path == "uniform")
+        trace = f"WF_RESTORE {t.case.ticks+1} {t.case.ticks} 63 1\nWF_SEX 0 {t.case.ticks+1}\n"
+        result = dict(steps=t.case.ticks, verified=t.case.ticks)
+        self.assertFalse(runner.coverage(t, "audit", False, result, trace))
+        self.assertTrue(runner.coverage(t, "audit", False, result, trace.replace("63 1", "63 0")))
+        self.assertTrue(runner.coverage(t, "audit", False, result, trace.replace("WF_SEX 0", "WF_SEX 1")))
+        self.assertTrue(runner.coverage(t, "audit", False, result, ""))
+        census = "FEMALES 1\nIndividuals:\np1:i0 F 1\np1:i1 M 1\n"
+        runner.observations(t, census)
+        with self.assertRaisesRegex(ValueError, "boundary"):
+            runner.observations(t, census.replace("i1 M", "i1 F"))
+        t = next(t for t in trials if t.case.family == "sons_near")
+        self.assertIn("SON_SD=0.004", t.arguments(False))
+        trace = "SPATIAL_SEX 2 75 32 59 1 1\n"
+        self.assertFalse(runner.sex_cases.spatial_coverage(t, "fast", [2], [], trace))
+        self.assertTrue(runner.sex_cases.spatial_coverage(t, "audit", [2], [], trace))
+        self.assertTrue(runner.sex_cases.spatial_coverage(t, "fast", [2], [], ""))
+
     def test_population_size_drawn_by_script(self):
         trial = next(t for t in suite("runtime") if t.scenario == "fluctuating")
         self.assertFalse(any(a.startswith("N=") for a in trial.arguments(True)))

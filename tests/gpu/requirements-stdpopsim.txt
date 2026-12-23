@@ -1,0 +1,7 @@
+# Python 3.12 in a dedicated virtual environment. Run configure_stdpopsim.py next.
+stdpopsim @ git+https://github.com/popsim-consortium/stdpopsim.git@3a163f49e055fddd2ac57806534e7709aab87982
+tskit==1.0.4
+msprime==1.4.5
+pyslim==1.2.0
+numpy==2.2.6
+demes==0.2.3
