@@ -56,6 +56,8 @@ if(BUILD_SLIM_GPU)
              --install "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}")
     add_test(NAME testGPUSLiM COMMAND slim_gpu -testSLiM)
     add_test(NAME testGPUEidos COMMAND slim_gpu -testEidos)
+    # Both -testSLiM processes read and write tempdir()/slim_trees_test.trees.
+    set_tests_properties(testSLiM testGPUSLiM PROPERTIES RESOURCE_LOCK slim_tree_test)
     if(TEST_SLIM_GPU)
       add_test(NAME testGPUCommandLine COMMAND ${wf_cli_check} --device)
       add_test(NAME testGPUSexBoundaries COMMAND "${WF_PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/check_sex_boundaries.py"
