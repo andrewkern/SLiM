@@ -1,55 +1,67 @@
-"""Rebuild the WF and paired WF/spatial charts from checked-in wall times."""
+"""Rebuild the WF and three-panel summary from verified process times (standard library only)."""
+import argparse
 import csv
+import json
 from collections import defaultdict
 from itertools import product
 import math
 from pathlib import Path
-from statistics import fmean
+from statistics import fmean, median
+from typing import NamedTuple
 from xml.etree import ElementTree as ET
 
 HERE = Path(__file__).resolve().parent
-INK, MUTED, OFF, ON = "#142844", "#50617A", "#154ED1", "#C73B1D"
-WF_COUNTS = {"generations": 5000, "fitness_batches": 5000, "resident_steps": 4999,
-             "entries_to_loop": 1, "seed_fitness_batches": 1}
+INK, MUTED, GRID = "#112846", "#50617a", "#d6dfeb"
+OFF, ON = "#1654d8", "#cf421d"
+SCALE = {"wf": ("Nonspatial Wright–Fisher", 5000), "periodic": ("Periodic 2D nonWF", 140)}
 
 
-def load(path, *, wf):
-    groups = defaultdict(list)
+class Result(NamedTuple):
+    stock: float
+    gpu: float
+    speed: float
+    low: float
+    high: float
+
+
+def load(path):
+    groups = defaultdict(lambda: defaultdict(lambda: {"stock": {}, "gpu": {}}))
+    checks = {}
     with path.open(newline="") as f:
         for row in csv.DictReader(f):
-            n, rec = int(row["N"]), int(row["record"])
-            times = (float(row[k]) for k in ("gpu_s", "stock_s"))
-            if n < 1 or rec not in (0, 1) or not all(0 < t < math.inf for t in times):
-                raise ValueError(f"Invalid time or setting at N={n}")
-            if wf:
-                if any(int(row[k]) != value for k, value in WF_COUNTS.items()):
-                    raise ValueError(f"Interrupted WF loop at N={n}")
-                if rec and not (0 < int(row["resident_simplifications"]) <= int(row["gpu_simplifications"])
-                                <= int(row["simplifications"]) and row["stock_tree_sha256"]):
-                    raise ValueError(f"Missing recorded WF output at N={n}")
-            elif row["ticks"] != "140" or row["first_gpu_fitness_tick"] != "1":
-                raise ValueError("Use only the original single-process spatial runs")
-            groups[n, rec].append(row)
+            model, n, ticks, rec = row["model"], int(row["N"]), int(row["ticks"]), int(row["record"])
+            key = (model, n, ticks, rec)
+            seed, rep = int(row["seed"]), int(row["repeat"])
+            seconds = float(row["wall_s"])
+            run = groups[key][seed][row["engine"]]
+            if not 0 < seconds < math.inf or min(n, ticks, rep) < 1 or rep in run:
+                raise ValueError(f"Invalid time, size or repeated process at {key}")
+            fingerprint = (int(row["trees"]), row["stdout_sha256"])
+            if (rec != int(fingerprint[0] > 0) or len(fingerprint[1]) != 64 or
+                    checks.setdefault((key, seed), fingerprint) != fingerprint):
+                raise ValueError(f"Conflicting outputs at {key}, seed {seed}")
+            run[rep] = seconds
 
-    sizes = sorted({n for n, _ in groups})
-    if not sizes or set(groups) != set(product(sizes, (0, 1))):
-        raise ValueError("Incomplete recording comparison")
     stats = {}
-    for key, runs in groups.items():
-        if wf:
-            ids = {(int(r["seed"]), int(r["repeat"])) for r in runs}
-            if len(runs) != 8 or ids != set(product((41, 42), range(1, 5))):
-                raise ValueError(f"Missing or repeated WF process at {key}")
-            for seed in ("41", "42"):
-                expected = {(r["stock_s"], r["stock_core"], r["stdout_sha256"], r["stock_tree_sha256"])
-                            for r in runs if r["seed"] == seed}
-                if len(expected) != 1:
-                    raise ValueError(f"Conflicting references at {key}")
-        stock = fmean(float(r["stock_s"]) for r in runs)
-        gpu = fmean(float(r["gpu_s"]) for r in runs)
-        ratios = [float(r["stock_s"]) / float(r["gpu_s"]) for r in runs]
-        stats[key] = stock, gpu, stock / gpu, min(ratios), max(ratios)
-    return stats
+    for key, seeds in groups.items():
+        if set(seeds) != {41, 42}:
+            raise ValueError(f"Missing seed at {key}")
+        stock, gpu, ratios = [], [], []
+        for engines in seeds.values():
+            a, b = engines["stock"], engines["gpu"]
+            if not a or set(a) != set(range(1, 1+len(a))) or set(b) != {1, 2, 3}:
+                raise ValueError(f"Incomplete repeats at {key}")
+            stock.append(fmean(a.values()))
+            gpu.append(median(b.values()))
+            ratios.extend(stock[-1]/t for t in b.values())
+        s, g = fmean(stock), fmean(gpu)
+        stats[key] = Result(s, g, s/g, min(ratios), max(ratios))
+
+    sizes = sorted({n for model, n, _, _ in stats if model in SCALE})
+    expected = {(m, n, SCALE[m][1], r) for m, n, r in product(SCALE, sizes, (0, 1))}
+    if not sizes or {key for key in stats if key[0] in SCALE} != expected:
+        raise ValueError("Missing or inconsistent scaling comparison")
+    return sizes, stats
 
 
 def label(ratio):
@@ -64,115 +76,146 @@ def element(parent, tag, **attrs):
 
 
 def text(parent, x, y, message, color=INK, size=16, anchor="start", bold=False):
-    node = element(parent, "text", x=x, y=y, font_size=size, text_anchor=anchor,
-                   font_weight=700 if bold else 400, fill=color)
-    node.text = message
+    element(parent, "text", x=x, y=y, font_size=size, text_anchor=anchor,
+            font_weight=700 if bold else 400, fill=color).text = message
 
 
-def panel(svg, x, width, y, sizes, stats, name, maximum):
-    """Draw both series from the parity line, with the full observed range."""
-    chart = element(svg, "g")
-    columns = (x + width + 88, x + width + 194)
-    bottom = y + 19 + 52 * len(sizes)
+def line(parent, x, y, end, bottom, color=GRID, width=1):
+    return element(parent, "line", x1=x, y1=y, x2=end, y2=bottom, stroke=color, stroke_width=width)
 
-    def pos(value):
-        return x + width * math.log(value / .068) / math.log(maximum / .068)
 
-    for v in (.1, 1, 10, 100, 200):
-        mark = pos(v)
-        color = INK if v == 200 else "#A1B0C4" if v == 1 else "#DBE1EA"
-        rule = element(chart, "line", x1=mark, y1=y+15, x2=mark, y2=bottom,
-                       stroke=color, stroke_width=1.4 if v in (1, 200) else 1)
+def symbol(parent, x, y, rec):
+    if rec:
+        element(parent, "path", d=f"M{x:.2f},{y-6:.1f}l6,6 -6,6 -6,-6Z", fill=ON, stroke="white")
+    else:
+        element(parent, "circle", cx=x, cy=y, r=5, fill=OFF, stroke="white")
+
+
+def mark(parent, x, y, width, position, baseline, rec, result, title, height):
+    color = ON if rec else OFF
+    group = element(parent, "g")
+    element(group, "title").text = (
+        f"{title} · Trees {('off', 'on')[rec]}\n"
+        f"Stock {result.stock:.3f} s · GPU {result.gpu:.3f} s\n"
+        f"Speedup {result.speed:.2f}× · Run range {result.low:.2f}–{result.high:.2f}×")
+    line(group, position(result.low), y, position(result.high), y, color, 11).set("opacity", ".22")
+    line(group, position(baseline), y, position(result.speed), y, color, 4)
+    symbol(group, position(result.speed), y, rec)
+    element(group, "rect", x=x, y=y-height/2, width=width, height=height, fill="transparent")
+
+
+def grid(svg, pos, ticks, y, bottom, log=False):
+    for v in ticks:
+        x = pos(v)
+        color = "#74859e" if v == 200 else "#91a0b5" if v == 1 else GRID
+        rule = line(svg, x, y+12, x, bottom, color, 1.4 if v in (1, 200) else 1)
         if v == 200:
             rule.set("stroke-dasharray", "4 4")
-        offset = {100: -6, 200: 6}.get(v, 0) if width < 550 else 0
-        text(chart, mark+offset, y, f"{v}×", INK if v in (1, 200) else MUTED, 14, "middle", v == 200)
+        offset = {100: -8, 200: 8}.get(v, 0) if log else 0
+        text(svg, x+offset, y, f"{v}×", INK if v in (1, 200) else MUTED, 14, "middle", v == 200)
+
+
+def scaling(svg, model, sizes, stats, left, width, maximum):
+    name, ticks = SCALE[model]
+    text(svg, left, 106, name, size=21, bold=True)
+    text(svg, left+width, 106, f"{ticks:,} ticks", MUTED, 16, "end")
+
+    def pos(value):
+        return left + width * math.log(value / .068) / math.log(maximum / .068)
+
+    grid(svg, pos, (.1, 1, 10, 100, 200), 141, 158+42*len(sizes), log=True)
     for rec, color in enumerate((OFF, ON)):
-        text(chart, columns[rec], y, ("Trees off", "Trees on")[rec], color, 16, "end", True)
-    for i, n in enumerate(sizes):
-        middle = y + 45 + i * 52
-        for rec, color in enumerate((OFF, ON)):
-            stock, gpu, ratio, low, high = stats[n, rec]
-            cy, cx = middle + (6.5 if rec else -6.5), pos(ratio)
-            row = element(chart, "g")
-            element(row, "title").text = (
-                f"{name} · N = {n:,} · Trees {('off', 'on')[rec]}\n"
-                f"Stock {stock:.3f} s · GPU {gpu:.3f} s\n"
-                f"Speedup {ratio:.2f}× · Range {low:.2f}–{high:.2f}×")
-            element(row, "line", x1=pos(low), x2=pos(high), y1=cy, y2=cy,
-                    stroke=color, stroke_width=10, opacity=".23")
-            element(row, "line", x1=pos(1), x2=cx, y1=cy, y2=cy,
-                    stroke=color, stroke_width=3.6, stroke_linecap="round")
-            if rec:
-                element(row, "path", d=f"M{cx:.2f},{cy-6:.1f}l6,6 -6,6 -6,-6Z",
-                        fill=color, stroke="white", stroke_width=.75)
-            else:
-                element(row, "circle", cx=cx, cy=cy, r=4.7, fill=color, stroke="white", stroke_width=.75)
-            text(row, columns[rec], middle+5.5, label(ratio), color, 16, "end", ratio >= 200)
-            # A wider target makes the time tooltip accessible between the marks.
-            element(row, "rect", x=x, width=width, y=cy-6.5, height=13, fill="transparent")
+        column = left+width+73+81*rec
+        text(svg, column, 141, ("Off", "On")[rec], color, 15, "end", True)
+        for i, n in enumerate(sizes):
+            result = stats[model, n, ticks, rec]
+            y = 179+i*42
+            mark(svg, left, y+(6.5 if rec else -6.5), width, pos, 1, rec, result, f"{name} · N = {n:,}", 13)
+            text(svg, column, y+5.5, label(result.speed), color, 16, "end", result.speed >= 200)
 
 
-def draw(wf, spatial=None):
-    sizes = sorted({n for n, _ in wf})
-    paired = spatial is not None
-    if paired and not wf.keys() <= spatial.keys():
-        raise ValueError("Missing a matching spatial size")
-    width, top = (1608, 145) if paired else (1120, 105)
-    height = top + len(sizes) * 52 + 70
-    title = ("GPU speedup over stock SLiM" if paired else
-             "GPU speedup in a nonspatial Wright–Fisher model")
+def bounded(svg, y, rows):
+    text(svg, 38, y, "Bounded 2D nonWF", size=22, bold=True)
+    text(svg, 1400, y, "kr-colab / spatial_sims_standard", MUTED, 15, "end")
+    y += 38
+    for x, name in ((38, "Model"), (339, "Founders"), (438, "Ticks"),
+                    (1160, "Stock (s)"), (1273, "GPU (s)"), (1400, "Speedup")):
+        text(svg, x, y, name, size=15, anchor="start" if x == 38 else "end", bold=True)
+    maximum = 50 * math.ceil(max(v.high for _, v in rows)/50)
+    def pos(value):
+        return 486 + 548 * value / maximum
+    grid(svg, pos, range(0, maximum+1, 50), y, y+15+36*len(rows))
+    for i, ((name, n, ticks, rec), result) in enumerate(rows):
+        center = y + 33 + 36*i
+        mark(svg, 486, center, 548, pos, 0, rec, result, f"{name} · {n:,} founders · {ticks:,} ticks", 35)
+        text(svg, 38, center+5, name)
+        for x, s in ((339, f"{n:,}"), (438, f"{ticks:,}"),
+                     (1160, f"{result.stock:.2f}"), (1273, f"{result.gpu:.3f}")):
+            text(svg, x, center+5, s, MUTED if x < 486 else INK, 16, "end")
+        text(svg, 1400, center+5, f"{result.speed:.1f}×", ON if rec else OFF, 17, "end", True)
+
+
+def draw(sizes, stats, info, combined=True):
+    rows = [(k, v) for k, v in stats.items() if k[0] not in SCALE] if combined else []
+    split = 180 + 42 * len(sizes)
+    width = 1440 if combined else 1050
+    height = split + 51 + (115 + 36*len(rows) if rows else 0)
+    title = "GPU speedup over stock SLiM"
     svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", width=str(width),
                      height=str(height), viewBox=f"0 0 {width} {height}",
                      attrib={"font-family": "DejaVu Sans, Arial, sans-serif", "role": "img",
                              "style": "max-width:100%; height:auto"})
     element(svg, "title").text = title
-    element(svg, "desc").text = ("Blue circles show tree recording off. Red diamonds show recording on. "
-                                 "Bars start at parity and the dashed line marks 200× stock speed. "
-                                 "Hover over a mark to see wall times and the speedup range.")
+    element(svg, "desc").text = ("Blue circles show tree recording off and orange diamonds show recording on. "
+                                 "The scaling panels use logarithmic axes with bars starting at 1×. "
+                                 "The shaded intervals span six launches. Hover for elapsed seconds.")
     element(svg, "rect", width=width, height=height, fill="white")
-    text(svg, 39, 45, title, size=28, bold=True)
-    text(svg, 39, 76, "Mean stock SLiM time ÷ mean GPU time, including startup and output · "
-                      "Shading shows the range · Log scale", MUTED)
+    text(svg, 38, 46, title, size=30, bold=True)
+    for r in (0, 1):
+        x = width - 461 + r*145
+        symbol(svg, x, 39, r)
+        text(svg, x+15, 45, ("Trees off", "Trees on")[r], ON if r else OFF, 17, bold=True)
+    text(svg, width-40, 45, info["hardware"], MUTED, 17, "end")
+    line(svg, 38, 69, width-40, 69)
+    text(svg, 38, 141, "Starting N", size=15, bold=True)
     for i, n in enumerate(sizes):
-        text(svg, 39 if paired else 54, top + 50.5 + i*52, f"N = {n:,}")
-    if paired:
-        text(svg, 39, top, "Population", size=15, bold=True)
-        text(svg, 165, top-29, "Nonspatial Wright–Fisher · 5,000 ticks", size=19, bold=True)
-        text(svg, 882, top-29, "Periodic 2D nonWF · 140 ticks", size=19, bold=True)
-        maximum = max(475, 1.12*max(data[key][4] for data in (wf, spatial) for key in wf))
-        panel(svg, 165, 480, top, sizes, wf, "Nonspatial WF", maximum)
-        panel(svg, 882, 480, top, sizes, spatial, "Periodic 2D nonWF", maximum)
-        note = ("Each speedup uses the corresponding serial model. N is fixed for WF and "
-                "gives the initial population in the spatial model.")
-    else:
-        text(svg, 39, top, "5,000 ticks · single runs", size=15, bold=True)
-        panel(svg, 245, 626, top, sizes, wf, "Nonspatial WF", max(475, 1.12*max(v[4] for v in wf.values())))
-        note = ("One 1 Mb chromosome · Selection and recombination · Two stock seeds · "
-                "Eight fresh GPU launches per setting · NVIDIA A100")
-    text(svg, 39, height-18, note, MUTED, 13.5)
+        text(svg, 123, 184.5 + 42*i, f"{n:,}", anchor="end")
+    maximum = max(475, 1.1*max(v.high for k, v in stats.items() if k[0] in SCALE))
+    scaling(svg, "wf", sizes, stats, 152, 438 if combined else 700, maximum)
+    if combined:
+        scaling(svg, "periodic", sizes, stats, 807, 438, maximum)
+    if rows:
+        line(svg, 38, split, 1400, split)
+        bounded(svg, split+39, rows)
+    scales = "Log scale above, linear below" if rows else "Log scale"
+    text(svg, 38, height-20, "Stock time ÷ GPU time   ·   Includes startup and output   ·   "
+         f"{scales}   ·   Shading spans six runs", MUTED, 14)
+    build = info["gpu"]
+    caption = build["version"].replace(" version ", " ") + "   /   " + build["commit"][:8]
+    text(svg, width-40, height-20, caption, MUTED, 14, "end")
     return svg
 
 
-def save(svg, name):
+def save(svg, out):
     ET.indent(svg)
-    out = HERE / name
     temp = out.with_suffix(".svg.tmp")
     temp.write_bytes(ET.tostring(svg, encoding="utf-8", xml_declaration=True) + b"\n")
     temp.replace(out)
 
 
 def main():
-    wf = load(HERE / "timings.csv", wf=True)
-    spatial = load(HERE.parent / "gpu_spatial_loop" / "timings.csv", wf=False)
-    save(draw(wf), "wf_speedup.svg")
-    save(draw(wf, spatial), "wf_spatial_speedup.svg")
-    with (HERE / "summary.csv").open("w", newline="") as f:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, nargs="?", default=HERE)
+    folder = parser.parse_args().directory
+    info = json.loads((folder / "builds.json").read_text())
+    sizes, stats = load(folder / "timings.csv")
+    save(draw(sizes, stats, info, False), folder / "wf_speedup.svg")
+    save(draw(sizes, stats, info), folder / "wf_spatial_speedup.svg")
+    with (folder / "summary.csv").open("w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(("N", "record", "mean_stock_s", "mean_gpu_s", "speedup", "minimum", "maximum"))
-        for (n, r), values in sorted(wf.items()):
-            writer.writerow((n, r, *(f"{v:.6f}" for v in values)))
-            print(f"{n:>6}  {r}  {values[0]:8.3f} s  {values[1]:5.3f} s  {values[2]:7.2f}×")
+        writer.writerow(("model", "N", "ticks", "record", "mean_stock_s", "mean_gpu_s", "speedup", "minimum", "maximum"))
+        for key, result in stats.items():
+            writer.writerow((*key, *(f"{v:.6f}" for v in result)))
 
 
 if __name__ == "__main__":

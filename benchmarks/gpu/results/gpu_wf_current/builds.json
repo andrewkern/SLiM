@@ -1,0 +1,13 @@
+{
+  "stock": {
+    "version": "SLiM version 6.0.1",
+    "commit": "e32a30e716458cab461e4d8c7d53dc75ab79c0e3",
+    "sha256": "a631aba1938f1c3abbdca88bf2453cfd7fbac331634ac36b397b80837456441f"
+  },
+  "gpu": {
+    "version": "SLiM version 6.0.1",
+    "commit": "eeee7b1f4d0725beb87661752821b319df6d6cba",
+    "sha256": "18c0f85d8257bba2d9bbbdf89491266b46d981be4e040991deba26750c9ef409"
+  },
+  "hardware": "NVIDIA A100"
+}

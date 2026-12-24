@@ -1,124 +1,103 @@
-# Nonspatial Wright–Fisher speedup
+# GPU speedup over serial SLiM
 
-At N = 100,000 the GPU build ran the 5,000-tick WF example **209× faster
-than stock with tree recording off and 205× faster with it on**. At
-N = 200,000 the speedups were **229× and 238×**. At N = 100, serial
-SLiM finished sooner in both settings.
+At 100,000 diploids and 5,000 ticks, the WF model took **2.20 s without
+tree recording** and **3.95 s with recording**. Serial stock took 485.45 s
+and 898.98 s. At 100 diploids, stock finished sooner in both settings.
+The bounded models cover a different range of interactions and outputs.
+For example, tripling the mosquito carrying capacity increased the speedup
+from 59.2× to 228.3×.
 
-![GPU speedup for a single 5,000-tick WF simulation](wf_speedup.svg)
+![WF and periodic spatial scaling with recording off and on, followed by eight bounded spatial comparisons](wf_spatial_speedup.svg)
 
-[Side by side with spatial nonWF](wf_spatial_speedup.svg) ·
-[Mean times and ranges](summary.csv) · [Individual processes](timings.csv)
+[Seconds and speedups](summary.csv) · [Individual process times](timings.csv) ·
+[Build identifiers](builds.json) · [WF figure](wf_speedup.svg)
 
-| Diploids | Stock off, s | GPU off, s | Speedup | Stock on, s | GPU on, s | Speedup |
-|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 0.095 | 0.577 | 0.16× | 0.331 | 0.762 | 0.43× |
-| 1,000 | 0.958 | 0.838 | 1.1× | 3.473 | 1.143 | 3.0× |
-| 10,000 | 14.496 | 0.924 | 15.7× | 49.344 | 1.465 | 33.7× |
-| 50,000 | 147.488 | 1.374 | 107× | 329.562 | 2.583 | 128× |
-| 75,000 | 256.904 | 1.784 | 144× | 549.278 | 3.471 | 158× |
-| 100,000 | 485.453 | 2.325 | 209× | 898.975 | 4.390 | 205× |
-| 200,000 | 941.657 | 4.110 | 229× | 1,946.836 | 8.177 | 238× |
+## Reading the figure
 
-These speedups compare the GPU branch with stock SLiM. In the
-[paired comparison with the previous GPU build](../gpu_spatial_loop/README.md#comparison-with-the-previous-gpu-build),
-the spatial changes affected WF wall time by less than 1% in both
-settings at N = 100,000.
+Each mark compares the **same script, inputs, arguments and seed** on
+serial SLiM 6.0.1 (`e32a30e7`) and the CUDA build (`eeee7b1f`).
+The upper panels share a logarithmic axis. A line extending left of 1×
+means stock was faster. The lower panel uses a linear axis and shows the
+tree setting used by each recipe. Hover over a mark in the SVG to see
+seconds and the range of individual speedups.
 
-## What was timed
+* [Nonspatial WF](../../../../tests/gpu/wf_fuzz_models.py) keeps N fixed
+  for 5,000 ticks. Its [1 Mb autosome](../../selection.slim) has selection,
+  mutation and recombination. Mutation-run experiments are off.
+* [Periodic 2D nonWF](../../../../tests/gpu/nonwf_spatial.slim) starts at
+  N and runs for 140 ticks with nearest-neighbor mating, dispersal, and
+  density-dependent survival. Both scaling models use seven sizes from
+  100 to 200,000 and run with tree recording both off and on.
+* [Bounded 2D nonWF](../../spatial_standard.py) uses the six
+  [kr-colab models](https://github.com/kr-colab/spatial_sims_standard/tree/011c968cc75bfc1c1f1d3b8c9139f18a4968c848)
+  and two mosquito variants. The [input notes](../spatial_standard/README.md#inputs-and-reproduction)
+  describe habitat scaling, the SLiM 6 spelling of haplosomes, and the
+  240-tick pika output schedule. The timings here use fresh processes
+  from the pushed build.
 
-The [WF benchmark](../../../../tests/gpu/wf_fuzz_models.py) runs one fixed diploid
-population on a 1 Mb autosome. It uses the [selection model](../../selection.slim)
-with mutation and recombination rates of 10⁻⁸ per base per tick. New
-mutations are 70% neutral and 30% deleterious with a gamma distribution
-of mean −0.01 and shape 0.2. Dominance is 0.5. Mutation-run experiments
-are off. Recorded runs include neutral mutations.
+## Measurement and validation
 
-Each [timing](../../end_to_end.py) spans one process from launch to
-exit, including CUDA startup, 5,000 fitness updates, output and any tree
-file write. The clock stops before validation. Each GPU run matched
-stock stdout, including mutation counts, all final fitness values and
-the next 16 uniform draws. Recorded runs matched the encoded tskit tables
-including metadata, ignoring provenance. The first fitness update seeded
-one uninterrupted interval of 4,999 [resident steps](../../../../gpu/WF_LOOP.md).
+The benchmark ran on an AMD EPYC 7742 host. Each GPU process used
+one pinned logical CPU and one NVIDIA A100 80 GB PCIe. We used the
+ordinary executable without profiling or stage flags. Wall time
+includes startup, CUDA initialization, simulation, all output and exit.
+Input preparation, archive verification and comparison happen outside
+the timer. One launch overlapped another compute job on its GPU. We
+reran it and excluded the overlapping time.
 
-Each point divides mean stock wall time by mean GPU wall time. We used
-seeds 41 and 42 with one stock reference and four fresh GPU processes per
-seed, size and tree setting. Each stock time occurs four times in the
-CSV. The shading spans the eight individual stock/GPU ratios. Hovering
-over a mark in a standalone SVG shows both times and the range.
+The 36 settings use seeds 41 and 42. For each seed we averaged the
+available stock times and took the median of three fresh GPU processes.
+Each reported time averages the two seed estimates. Speedup divides
+the stock time by the GPU time. Shading spans the six ratios of the
+corresponding seed's mean stock time to each GPU time. It shows
+variation across launches.
 
-We reused the 16 stock references from [the previous comparison](../gpu_runtime_tuning/README.md)
-for N = 100, 1,000, 10,000 and 100,000, measured December 20, 2026.
-The other 12 references and all 112 GPU timings were collected December
-22, 2026. Stock and GPU runs used the same shared AMD EPYC 7742 host
-at different times and on different logical CPUs. The CSV reports both
-CPU IDs. Several stock jobs ran concurrently on separate cores. GPU
-timings ran one at a time on CPU 17 and one NVIDIA A100 PCIe 80 GB.
-CPU load and startup variation affect the ratios.
+Of 120 distinct stock runs, 118 came from verified archives. The two
+new references complete seed 42 at N = 200,000 for periodic nonWF.
+The archive includes four stock repeats per seed for periodic N = 100,
+1,000, 10,000 and 100,000 and one per seed elsewhere. Hardware placement
+and host load varied. These measurements compare each model to stock.
+The Pikas measurement illustrates the sensitivity to placement. The main
+run took 2.56 s (90.8×). On the original card and core, four additional
+launches of the same executable averaged 2.25 s (103.1×). We alternated
+them with four runs of the earlier build, which averaged 2.10 s. The two
+builds had identical CPU instructions and CUDA binaries. All eight control
+runs matched stock and are separate from the plotted data.
 
-The [two-panel figure](wf_spatial_speedup.svg) uses the same log scale
-for both models. The [spatial measurements](../gpu_spatial_loop/README.md)
-cover single 140-tick runs at the same starting sizes. In the spatial
-model the number of individuals changes over time. Each panel compares
-GPU and stock times for its own model. The spatial panel includes all
-[94 single-run measurements](../gpu_spatial_loop/timings.csv).
+All 216 timed GPU runs matched the corresponding standard output,
+standard error and ordinary output files byte for byte. The 120 GPU
+tree files passed the [tree comparator](../../../../tests/gpu/tree_compare.py),
+including raw tables, indexes and stable provenance. Whole-file bytes can
+vary with file UUIDs, timestamps, resource use and executable paths.
 
 ## Reproduce
 
-From the repository root, rebuild both SVGs and the WF summary using
-Python 3.9 or later. This step needs only the two timing CSVs and the
-Python standard library.
+From the repository root, rebuild the figures and summary with Python
+3.9 or later. This step only reads the checked-in data.
 
 ```sh
-python3 benchmarks/gpu/results/gpu_wf_current/plot.py
+z=benchmarks/gpu/results/gpu_wf_current
+python3 "$z/plot.py"
 ```
 
-The same GPU executable ran all sizes. It contains the [spatial
-loop](../../../../gpu/SPATIAL.md) and WF code from `25ff3988`. Stock was serial
-SLiM 6.0.1 at `e32a30e7`. The WF comparisons used tskit 1.0.2.
+For new timings, install the [test dependencies](../../../../tests/gpu/requirements-wf.txt)
+and set `stock` to the independent serial binary and `source` to a local
+checkout of the kr-colab repository containing the pinned revision.
+Choose a free GPU, a logical CPU, a writable cache and a new output
+directory. Keep the device available throughout the run. The collector
+uses existing verified references and saves missing ones. A new cache
+requires time for all the serial simulations.
 
-| Executable | SHA-256 |
-|---|---|
-| Stock | `a631aba1938f1c3abbdca88bf2453cfd7fbac331634ac36b397b80837456441f` |
-| GPU | `ee21e30636aca024529258bf044f12280dfc894dd73eab3957cc279aac8f7a3d` |
-
-To collect a fresh series, [build the executable once](../../../../gpu/WF_LOOP.md#build-and-run).
-The Bash example uses the local [stock archive](../gpu_release/README.md)
-and writes to a new directory. Adjust the paths, CPU and GPU for another
-host. If starting with an empty archive, put the serial binary at
-`$cache/slim` and replace `--reuse-stock` with `--save-stock` on the
-first pass through each size.
-
-```bash
-set -e
-d=benchmarks/gpu
-z="$d/results/gpu_wf_current"
-cache="$d/.stock-cache"
-out=$(mktemp -d)
-cpu=17
+```sh
+z=benchmarks/gpu/results/gpu_wf_current
+cache=benchmarks/gpu/.stock-cache
+out=$(mktemp -d)/results
 export CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1
-sizes=(100 1000 10000 50000 75000 100000 200000)
-for repeat in 1 2 3 4; do
-    if (( repeat % 2 )); then
-        seeds=(41 42)
-        order=("${sizes[@]}")
-    else
-        seeds=(42 41)
-        order=(200000 100000 75000 50000 10000 1000 100)
-    fi
-    for n in "${order[@]}"; do
-        python3 "$d/end_to_end.py" "$cache/slim" "build/gpu/slim_gpu" \
-            "$out/wf-$n-$repeat.csv" --population "$n" --steps 5000 --cpu "$cpu" \
-            --seeds "${seeds[@]}" --resident-loop --require-records \
-            --require-full-fitness --reuse-stock "$cache/runs"
-    done
-done
-python3 "$z/collect.py" "$out" "$cache" --cpu "$cpu" --device "$CUDA_VISIBLE_DEVICES" \
-    --population "${sizes[@]}" --out "$out/timings.csv"
+python3 "$z/collect.py" "$stock" build/gpu/slim_gpu "$out" \
+    --cpu 87 --source "$source" --cache "$cache" --hardware "NVIDIA A100"
+python3 "$z/plot.py" "$out"
 ```
 
-[The collector](collect.py) checks the archived command, script, binary,
-stdout and tree digests against the saved references and pairs the times.
-To refresh the figures, review the new CSV, put it beside [plot.py](plot.py)
-as `timings.csv`, and run the plot command again.
+Use `--bounded-stock DIR` to read a complete set of reference runs
+previously saved by `spatial_standard.py`. The collector checks their
+input and output hashes. A cache mismatch stops the comparison.

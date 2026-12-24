@@ -1,171 +1,177 @@
 <?xml version='1.0' encoding='utf-8'?>
-<svg font-family="DejaVu Sans, Arial, sans-serif" role="img" style="max-width:100%; height:auto" xmlns="http://www.w3.org/2000/svg" width="1120" height="539" viewBox="0 0 1120 539">
-  <title>GPU speedup in a nonspatial Wright–Fisher model</title>
-  <desc>Blue circles show tree recording off. Red diamonds show recording on. Bars start at parity and the dashed line marks 200× stock speed. Hover over a mark to see wall times and the speedup range.</desc>
-  <rect width="1120" height="539" fill="white" />
-  <text x="39" y="45" font-size="28" text-anchor="start" font-weight="700" fill="#142844">GPU speedup in a nonspatial Wright–Fisher model</text>
-  <text x="39" y="76" font-size="16" text-anchor="start" font-weight="400" fill="#50617A">Mean stock SLiM time ÷ mean GPU time, including startup and output · Shading shows the range · Log scale</text>
-  <text x="54" y="155.50" font-size="16" text-anchor="start" font-weight="400" fill="#142844">N = 100</text>
-  <text x="54" y="207.50" font-size="16" text-anchor="start" font-weight="400" fill="#142844">N = 1,000</text>
-  <text x="54" y="259.50" font-size="16" text-anchor="start" font-weight="400" fill="#142844">N = 10,000</text>
-  <text x="54" y="311.50" font-size="16" text-anchor="start" font-weight="400" fill="#142844">N = 50,000</text>
-  <text x="54" y="363.50" font-size="16" text-anchor="start" font-weight="400" fill="#142844">N = 75,000</text>
-  <text x="54" y="415.50" font-size="16" text-anchor="start" font-weight="400" fill="#142844">N = 100,000</text>
-  <text x="54" y="467.50" font-size="16" text-anchor="start" font-weight="400" fill="#142844">N = 200,000</text>
-  <text x="39" y="105" font-size="15" text-anchor="start" font-weight="700" fill="#142844">5,000 ticks · single runs</text>
+<svg font-family="DejaVu Sans, Arial, sans-serif" role="img" style="max-width:100%; height:auto" xmlns="http://www.w3.org/2000/svg" width="1050" height="525" viewBox="0 0 1050 525">
+  <title>GPU speedup over stock SLiM</title>
+  <desc>Blue circles show tree recording off and orange diamonds show recording on. The scaling panels use logarithmic axes with bars starting at 1×. The shaded intervals span six launches. Hover for elapsed seconds.</desc>
+  <rect width="1050" height="525" fill="white" />
+  <text x="38" y="46" font-size="30" text-anchor="start" font-weight="700" fill="#112846">GPU speedup over stock SLiM</text>
+  <circle cx="589" cy="39" r="5" fill="#1654d8" stroke="white" />
+  <text x="604" y="45" font-size="17" text-anchor="start" font-weight="700" fill="#1654d8">Trees off</text>
+  <path d="M734.00,33.0l6,6 -6,6 -6,-6Z" fill="#cf421d" stroke="white" />
+  <text x="749" y="45" font-size="17" text-anchor="start" font-weight="700" fill="#cf421d">Trees on</text>
+  <text x="1010" y="45" font-size="17" text-anchor="end" font-weight="400" fill="#50617a">NVIDIA A100</text>
+  <line x1="38" y1="69" x2="1010" y2="69" stroke="#d6dfeb" stroke-width="1" />
+  <text x="38" y="141" font-size="15" text-anchor="start" font-weight="700" fill="#112846">Starting N</text>
+  <text x="123" y="184.50" font-size="16" text-anchor="end" font-weight="400" fill="#112846">100</text>
+  <text x="123" y="226.50" font-size="16" text-anchor="end" font-weight="400" fill="#112846">1,000</text>
+  <text x="123" y="268.50" font-size="16" text-anchor="end" font-weight="400" fill="#112846">10,000</text>
+  <text x="123" y="310.50" font-size="16" text-anchor="end" font-weight="400" fill="#112846">50,000</text>
+  <text x="123" y="352.50" font-size="16" text-anchor="end" font-weight="400" fill="#112846">75,000</text>
+  <text x="123" y="394.50" font-size="16" text-anchor="end" font-weight="400" fill="#112846">100,000</text>
+  <text x="123" y="436.50" font-size="16" text-anchor="end" font-weight="400" fill="#112846">200,000</text>
+  <text x="152" y="106" font-size="21" text-anchor="start" font-weight="700" fill="#112846">Nonspatial Wright–Fisher</text>
+  <text x="852" y="106" font-size="16" text-anchor="end" font-weight="400" fill="#50617a">5,000 ticks</text>
+  <line x1="182.50" y1="153" x2="182.50" y2="452" stroke="#d6dfeb" stroke-width="1" />
+  <text x="182.50" y="141" font-size="14" text-anchor="middle" font-weight="400" fill="#50617a">0.1×</text>
+  <line x1="364.59" y1="153" x2="364.59" y2="452" stroke="#91a0b5" stroke-width="1.40" />
+  <text x="364.59" y="141" font-size="14" text-anchor="middle" font-weight="400" fill="#112846">1×</text>
+  <line x1="546.69" y1="153" x2="546.69" y2="452" stroke="#d6dfeb" stroke-width="1" />
+  <text x="546.69" y="141" font-size="14" text-anchor="middle" font-weight="400" fill="#50617a">10×</text>
+  <line x1="728.78" y1="153" x2="728.78" y2="452" stroke="#d6dfeb" stroke-width="1" />
+  <text x="720.78" y="141" font-size="14" text-anchor="middle" font-weight="400" fill="#50617a">100×</text>
+  <line x1="783.59" y1="153" x2="783.59" y2="452" stroke="#74859e" stroke-width="1.40" stroke-dasharray="4 4" />
+  <text x="791.59" y="141" font-size="14" text-anchor="middle" font-weight="700" fill="#112846">200×</text>
+  <text x="925" y="141" font-size="15" text-anchor="end" font-weight="700" fill="#1654d8">Off</text>
   <g>
-    <line x1="272.27" y1="120" x2="272.27" y2="488" stroke="#DBE1EA" stroke-width="1" />
-    <text x="272.27" y="105" font-size="14" text-anchor="middle" font-weight="400" fill="#50617A">0.1×</text>
-    <line x1="435.12" y1="120" x2="435.12" y2="488" stroke="#A1B0C4" stroke-width="1.40" />
-    <text x="435.12" y="105" font-size="14" text-anchor="middle" font-weight="400" fill="#142844">1×</text>
-    <line x1="597.96" y1="120" x2="597.96" y2="488" stroke="#DBE1EA" stroke-width="1" />
-    <text x="597.96" y="105" font-size="14" text-anchor="middle" font-weight="400" fill="#50617A">10×</text>
-    <line x1="760.80" y1="120" x2="760.80" y2="488" stroke="#DBE1EA" stroke-width="1" />
-    <text x="760.80" y="105" font-size="14" text-anchor="middle" font-weight="400" fill="#50617A">100×</text>
-    <line x1="809.83" y1="120" x2="809.83" y2="488" stroke="#142844" stroke-width="1.40" stroke-dasharray="4 4" />
-    <text x="809.83" y="105" font-size="14" text-anchor="middle" font-weight="700" fill="#142844">200×</text>
-    <text x="959" y="105" font-size="16" text-anchor="end" font-weight="700" fill="#154ED1">Trees off</text>
-    <text x="1065" y="105" font-size="16" text-anchor="end" font-weight="700" fill="#C73B1D">Trees on</text>
-    <g>
-      <title>Nonspatial WF · N = 100 · Trees off
-Stock 0.095 s · GPU 0.577 s
-Speedup 0.16× · Range 0.13–0.20×</title>
-      <line x1="288.56" x2="322.35" y1="143.50" y2="143.50" stroke="#154ED1" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="307.63" y1="143.50" y2="143.50" stroke="#154ED1" stroke-width="3.60" stroke-linecap="round" />
-      <circle cx="307.63" cy="143.50" r="4.70" fill="#154ED1" stroke="white" stroke-width="0.75" />
-      <text x="959" y="155.50" font-size="16" text-anchor="end" font-weight="400" fill="#154ED1">0.16×</text>
-      <rect x="245" width="626" y="137.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 100 · Trees on
-Stock 0.331 s · GPU 0.762 s
-Speedup 0.43× · Range 0.40–0.46×</title>
-      <line x1="370.16" x2="379.65" y1="156.50" y2="156.50" stroke="#C73B1D" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="376.08" y1="156.50" y2="156.50" stroke="#C73B1D" stroke-width="3.60" stroke-linecap="round" />
-      <path d="M376.08,150.5l6,6 -6,6 -6,-6Z" fill="#C73B1D" stroke="white" stroke-width="0.75" />
-      <text x="1065" y="155.50" font-size="16" text-anchor="end" font-weight="400" fill="#C73B1D">0.43×</text>
-      <rect x="245" width="626" y="150.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 1,000 · Trees off
-Stock 0.958 s · GPU 0.838 s
-Speedup 1.14× · Range 1.13–1.16×</title>
-      <line x1="443.51" x2="445.75" y1="195.50" y2="195.50" stroke="#154ED1" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="444.57" y1="195.50" y2="195.50" stroke="#154ED1" stroke-width="3.60" stroke-linecap="round" />
-      <circle cx="444.57" cy="195.50" r="4.70" fill="#154ED1" stroke="white" stroke-width="0.75" />
-      <text x="959" y="207.50" font-size="16" text-anchor="end" font-weight="400" fill="#154ED1">1.1×</text>
-      <rect x="245" width="626" y="189.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 1,000 · Trees on
-Stock 3.473 s · GPU 1.143 s
-Speedup 3.04× · Range 2.99–3.07×</title>
-      <line x1="512.70" x2="514.51" y1="208.50" y2="208.50" stroke="#C73B1D" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="513.69" y1="208.50" y2="208.50" stroke="#C73B1D" stroke-width="3.60" stroke-linecap="round" />
-      <path d="M513.69,202.5l6,6 -6,6 -6,-6Z" fill="#C73B1D" stroke="white" stroke-width="0.75" />
-      <text x="1065" y="207.50" font-size="16" text-anchor="end" font-weight="400" fill="#C73B1D">3.0×</text>
-      <rect x="245" width="626" y="202.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 10,000 · Trees off
-Stock 14.496 s · GPU 0.924 s
-Speedup 15.69× · Range 13.08–18.31×</title>
-      <line x1="616.94" x2="640.74" y1="247.50" y2="247.50" stroke="#154ED1" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="629.83" y1="247.50" y2="247.50" stroke="#154ED1" stroke-width="3.60" stroke-linecap="round" />
-      <circle cx="629.83" cy="247.50" r="4.70" fill="#154ED1" stroke="white" stroke-width="0.75" />
-      <text x="959" y="259.50" font-size="16" text-anchor="end" font-weight="400" fill="#154ED1">15.7×</text>
-      <rect x="245" width="626" y="241.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 10,000 · Trees on
-Stock 49.344 s · GPU 1.465 s
-Speedup 33.69× · Range 33.12–34.54×</title>
-      <line x1="682.67" x2="685.63" y1="260.50" y2="260.50" stroke="#C73B1D" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="683.86" y1="260.50" y2="260.50" stroke="#C73B1D" stroke-width="3.60" stroke-linecap="round" />
-      <path d="M683.86,254.5l6,6 -6,6 -6,-6Z" fill="#C73B1D" stroke="white" stroke-width="0.75" />
-      <text x="1065" y="259.50" font-size="16" text-anchor="end" font-weight="400" fill="#C73B1D">33.7×</text>
-      <rect x="245" width="626" y="254.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 50,000 · Trees off
-Stock 147.488 s · GPU 1.374 s
-Speedup 107.34× · Range 103.52–110.94×</title>
-      <line x1="763.25" x2="768.15" y1="299.50" y2="299.50" stroke="#154ED1" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="765.81" y1="299.50" y2="299.50" stroke="#154ED1" stroke-width="3.60" stroke-linecap="round" />
-      <circle cx="765.81" cy="299.50" r="4.70" fill="#154ED1" stroke="white" stroke-width="0.75" />
-      <text x="959" y="311.50" font-size="16" text-anchor="end" font-weight="400" fill="#154ED1">107×</text>
-      <rect x="245" width="626" y="293.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 50,000 · Trees on
-Stock 329.562 s · GPU 2.583 s
-Speedup 127.60× · Range 119.86–136.40×</title>
-      <line x1="773.62" x2="782.76" y1="312.50" y2="312.50" stroke="#C73B1D" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="778.04" y1="312.50" y2="312.50" stroke="#C73B1D" stroke-width="3.60" stroke-linecap="round" />
-      <path d="M778.04,306.5l6,6 -6,6 -6,-6Z" fill="#C73B1D" stroke="white" stroke-width="0.75" />
-      <text x="1065" y="311.50" font-size="16" text-anchor="end" font-weight="400" fill="#C73B1D">128×</text>
-      <rect x="245" width="626" y="306.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 75,000 · Trees off
-Stock 256.904 s · GPU 1.784 s
-Speedup 143.99× · Range 135.38–152.96×</title>
-      <line x1="782.23" x2="790.86" y1="351.50" y2="351.50" stroke="#154ED1" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="786.59" y1="351.50" y2="351.50" stroke="#154ED1" stroke-width="3.60" stroke-linecap="round" />
-      <circle cx="786.59" cy="351.50" r="4.70" fill="#154ED1" stroke="white" stroke-width="0.75" />
-      <text x="959" y="363.50" font-size="16" text-anchor="end" font-weight="400" fill="#154ED1">144×</text>
-      <rect x="245" width="626" y="345.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 75,000 · Trees on
-Stock 549.278 s · GPU 3.471 s
-Speedup 158.23× · Range 153.19–162.00×</title>
-      <line x1="790.97" x2="794.92" y1="364.50" y2="364.50" stroke="#C73B1D" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="793.26" y1="364.50" y2="364.50" stroke="#C73B1D" stroke-width="3.60" stroke-linecap="round" />
-      <path d="M793.26,358.5l6,6 -6,6 -6,-6Z" fill="#C73B1D" stroke="white" stroke-width="0.75" />
-      <text x="1065" y="363.50" font-size="16" text-anchor="end" font-weight="400" fill="#C73B1D">158×</text>
-      <rect x="245" width="626" y="358.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 100,000 · Trees off
-Stock 485.453 s · GPU 2.325 s
-Speedup 208.84× · Range 194.11–217.80×</title>
-      <line x1="807.71" x2="815.86" y1="403.50" y2="403.50" stroke="#154ED1" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="812.88" y1="403.50" y2="403.50" stroke="#154ED1" stroke-width="3.60" stroke-linecap="round" />
-      <circle cx="812.88" cy="403.50" r="4.70" fill="#154ED1" stroke="white" stroke-width="0.75" />
-      <text x="959" y="415.50" font-size="16" text-anchor="end" font-weight="700" fill="#154ED1">209×</text>
-      <rect x="245" width="626" y="397.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 100,000 · Trees on
-Stock 898.975 s · GPU 4.390 s
-Speedup 204.80× · Range 200.47–208.13×</title>
-      <line x1="809.99" x2="812.64" y1="416.50" y2="416.50" stroke="#C73B1D" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="811.50" y1="416.50" y2="416.50" stroke="#C73B1D" stroke-width="3.60" stroke-linecap="round" />
-      <path d="M811.50,410.5l6,6 -6,6 -6,-6Z" fill="#C73B1D" stroke="white" stroke-width="0.75" />
-      <text x="1065" y="415.50" font-size="16" text-anchor="end" font-weight="700" fill="#C73B1D">205×</text>
-      <rect x="245" width="626" y="410.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 200,000 · Trees off
-Stock 941.657 s · GPU 4.110 s
-Speedup 229.10× · Range 223.48–235.15×</title>
-      <line x1="817.68" x2="821.28" y1="455.50" y2="455.50" stroke="#154ED1" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="819.43" y1="455.50" y2="455.50" stroke="#154ED1" stroke-width="3.60" stroke-linecap="round" />
-      <circle cx="819.43" cy="455.50" r="4.70" fill="#154ED1" stroke="white" stroke-width="0.75" />
-      <text x="959" y="467.50" font-size="16" text-anchor="end" font-weight="700" fill="#154ED1">229×</text>
-      <rect x="245" width="626" y="449.00" height="13" fill="transparent" />
-    </g>
-    <g>
-      <title>Nonspatial WF · N = 200,000 · Trees on
-Stock 1946.836 s · GPU 8.177 s
-Speedup 238.09× · Range 223.65–250.46×</title>
-      <line x1="817.73" x2="825.74" y1="468.50" y2="468.50" stroke="#C73B1D" stroke-width="10" opacity=".23" />
-      <line x1="435.12" x2="822.15" y1="468.50" y2="468.50" stroke="#C73B1D" stroke-width="3.60" stroke-linecap="round" />
-      <path d="M822.15,462.5l6,6 -6,6 -6,-6Z" fill="#C73B1D" stroke="white" stroke-width="0.75" />
-      <text x="1065" y="467.50" font-size="16" text-anchor="end" font-weight="700" fill="#C73B1D">238×</text>
-      <rect x="245" width="626" y="462.00" height="13" fill="transparent" />
-    </g>
+    <title>Nonspatial Wright–Fisher · N = 100 · Trees off
+Stock 0.095 s · GPU 0.483 s
+Speedup 0.20× · Run range 0.15–0.24×</title>
+    <line x1="217.11" y1="172.50" x2="251.12" y2="172.50" stroke="#1654d8" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="172.50" x2="236.06" y2="172.50" stroke="#1654d8" stroke-width="4" />
+    <circle cx="236.06" cy="172.50" r="5" fill="#1654d8" stroke="white" />
+    <rect x="152" y="166.00" width="700" height="13" fill="transparent" />
   </g>
-  <text x="39" y="521" font-size="13.50" text-anchor="start" font-weight="400" fill="#50617A">One 1 Mb chromosome · Selection and recombination · Two stock seeds · Eight fresh GPU launches per setting · NVIDIA A100</text>
+  <text x="925" y="184.50" font-size="16" text-anchor="end" font-weight="400" fill="#1654d8">0.20×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 1,000 · Trees off
+Stock 0.958 s · GPU 0.742 s
+Speedup 1.29× · Run range 1.25–1.32×</title>
+    <line x1="382.27" y1="214.50" x2="386.41" y2="214.50" stroke="#1654d8" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="214.50" x2="384.77" y2="214.50" stroke="#1654d8" stroke-width="4" />
+    <circle cx="384.77" cy="214.50" r="5" fill="#1654d8" stroke="white" />
+    <rect x="152" y="208.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="925" y="226.50" font-size="16" text-anchor="end" font-weight="400" fill="#1654d8">1.3×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 10,000 · Trees off
+Stock 14.496 s · GPU 0.929 s
+Speedup 15.61× · Run range 12.95–18.25×</title>
+    <line x1="567.11" y1="256.50" x2="594.27" y2="256.50" stroke="#1654d8" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="256.50" x2="581.89" y2="256.50" stroke="#1654d8" stroke-width="4" />
+    <circle cx="581.89" cy="256.50" r="5" fill="#1654d8" stroke="white" />
+    <rect x="152" y="250.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="925" y="268.50" font-size="16" text-anchor="end" font-weight="400" fill="#1654d8">15.6×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 50,000 · Trees off
+Stock 147.488 s · GPU 1.314 s
+Speedup 112.24× · Run range 104.89–116.64×</title>
+    <line x1="732.55" y1="298.50" x2="740.95" y2="298.50" stroke="#1654d8" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="298.50" x2="737.91" y2="298.50" stroke="#1654d8" stroke-width="4" />
+    <circle cx="737.91" cy="298.50" r="5" fill="#1654d8" stroke="white" />
+    <rect x="152" y="292.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="925" y="310.50" font-size="16" text-anchor="end" font-weight="400" fill="#1654d8">112×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 75,000 · Trees off
+Stock 256.904 s · GPU 1.713 s
+Speedup 150.01× · Run range 139.57–157.38×</title>
+    <line x1="755.14" y1="340.50" x2="764.64" y2="340.50" stroke="#1654d8" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="340.50" x2="760.85" y2="340.50" stroke="#1654d8" stroke-width="4" />
+    <circle cx="760.85" cy="340.50" r="5" fill="#1654d8" stroke="white" />
+    <rect x="152" y="334.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="925" y="352.50" font-size="16" text-anchor="end" font-weight="400" fill="#1654d8">150×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 100,000 · Trees off
+Stock 485.453 s · GPU 2.198 s
+Speedup 220.84× · Run range 203.87–230.82×</title>
+    <line x1="785.11" y1="382.50" x2="794.93" y2="382.50" stroke="#1654d8" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="382.50" x2="791.43" y2="382.50" stroke="#1654d8" stroke-width="4" />
+    <circle cx="791.43" cy="382.50" r="5" fill="#1654d8" stroke="white" />
+    <rect x="152" y="376.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="925" y="394.50" font-size="16" text-anchor="end" font-weight="700" fill="#1654d8">221×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 200,000 · Trees off
+Stock 941.657 s · GPU 4.427 s
+Speedup 212.71× · Run range 199.49–232.29×</title>
+    <line x1="783.39" y1="424.50" x2="795.43" y2="424.50" stroke="#1654d8" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="424.50" x2="788.47" y2="424.50" stroke="#1654d8" stroke-width="4" />
+    <circle cx="788.47" cy="424.50" r="5" fill="#1654d8" stroke="white" />
+    <rect x="152" y="418.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="925" y="436.50" font-size="16" text-anchor="end" font-weight="700" fill="#1654d8">213×</text>
+  <text x="1006" y="141" font-size="15" text-anchor="end" font-weight="700" fill="#cf421d">On</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 100 · Trees on
+Stock 0.331 s · GPU 0.649 s
+Speedup 0.51× · Run range 0.47–0.53×</title>
+    <line x1="304.84" y1="185.50" x2="315.10" y2="185.50" stroke="#cf421d" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="185.50" x2="311.28" y2="185.50" stroke="#cf421d" stroke-width="4" />
+    <path d="M311.28,179.5l6,6 -6,6 -6,-6Z" fill="#cf421d" stroke="white" />
+    <rect x="152" y="179.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="1006" y="184.50" font-size="16" text-anchor="end" font-weight="400" fill="#cf421d">0.51×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 1,000 · Trees on
+Stock 3.473 s · GPU 1.015 s
+Speedup 3.42× · Run range 3.39–3.52×</title>
+    <line x1="461.09" y1="227.50" x2="464.09" y2="227.50" stroke="#cf421d" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="227.50" x2="461.88" y2="227.50" stroke="#cf421d" stroke-width="4" />
+    <path d="M461.88,221.5l6,6 -6,6 -6,-6Z" fill="#cf421d" stroke="white" />
+    <rect x="152" y="221.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="1006" y="226.50" font-size="16" text-anchor="end" font-weight="400" fill="#cf421d">3.4×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 10,000 · Trees on
+Stock 49.344 s · GPU 1.317 s
+Speedup 37.47× · Run range 36.69–38.07×</title>
+    <line x1="649.49" y1="269.50" x2="652.41" y2="269.50" stroke="#cf421d" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="269.50" x2="651.14" y2="269.50" stroke="#cf421d" stroke-width="4" />
+    <path d="M651.14,263.5l6,6 -6,6 -6,-6Z" fill="#cf421d" stroke="white" />
+    <rect x="152" y="263.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="1006" y="268.50" font-size="16" text-anchor="end" font-weight="400" fill="#cf421d">37.5×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 50,000 · Trees on
+Stock 329.562 s · GPU 2.407 s
+Speedup 136.92× · Run range 124.32–148.35×</title>
+    <line x1="746.00" y1="311.50" x2="759.97" y2="311.50" stroke="#cf421d" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="311.50" x2="753.63" y2="311.50" stroke="#cf421d" stroke-width="4" />
+    <path d="M753.63,305.5l6,6 -6,6 -6,-6Z" fill="#cf421d" stroke="white" />
+    <rect x="152" y="305.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="1006" y="310.50" font-size="16" text-anchor="end" font-weight="400" fill="#cf421d">137×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 75,000 · Trees on
+Stock 549.278 s · GPU 3.396 s
+Speedup 161.74× · Run range 160.22–179.28×</title>
+    <line x1="766.05" y1="353.50" x2="774.94" y2="353.50" stroke="#cf421d" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="353.50" x2="766.80" y2="353.50" stroke="#cf421d" stroke-width="4" />
+    <path d="M766.80,347.5l6,6 -6,6 -6,-6Z" fill="#cf421d" stroke="white" />
+    <rect x="152" y="347.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="1006" y="352.50" font-size="16" text-anchor="end" font-weight="400" fill="#cf421d">162×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 100,000 · Trees on
+Stock 898.975 s · GPU 3.955 s
+Speedup 227.31× · Run range 224.17–231.85×</title>
+    <line x1="792.62" y1="395.50" x2="795.28" y2="395.50" stroke="#cf421d" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="395.50" x2="793.72" y2="395.50" stroke="#cf421d" stroke-width="4" />
+    <path d="M793.72,389.5l6,6 -6,6 -6,-6Z" fill="#cf421d" stroke="white" />
+    <rect x="152" y="389.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="1006" y="394.50" font-size="16" text-anchor="end" font-weight="700" fill="#cf421d">227×</text>
+  <g>
+    <title>Nonspatial Wright–Fisher · N = 200,000 · Trees on
+Stock 1946.836 s · GPU 8.574 s
+Speedup 227.07× · Run range 210.68–247.97×</title>
+    <line x1="787.71" y1="437.50" x2="800.60" y2="437.50" stroke="#cf421d" stroke-width="11" opacity=".22" />
+    <line x1="364.59" y1="437.50" x2="793.63" y2="437.50" stroke="#cf421d" stroke-width="4" />
+    <path d="M793.63,431.5l6,6 -6,6 -6,-6Z" fill="#cf421d" stroke="white" />
+    <rect x="152" y="431.00" width="700" height="13" fill="transparent" />
+  </g>
+  <text x="1006" y="436.50" font-size="16" text-anchor="end" font-weight="700" fill="#cf421d">227×</text>
+  <text x="38" y="505" font-size="14" text-anchor="start" font-weight="400" fill="#50617a">Stock time ÷ GPU time   ·   Includes startup and output   ·   Log scale   ·   Shading spans six runs</text>
+  <text x="1010" y="505" font-size="14" text-anchor="end" font-weight="400" fill="#50617a">SLiM 6.0.1   /   eeee7b1f</text>
 </svg>

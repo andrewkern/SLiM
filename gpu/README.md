@@ -150,5 +150,6 @@ simulations or the full catalog.
 The [stdpopsim suites](../tests/gpu/STDPOPSIM.md) compare generated Eidos,
 raw SLiM output and postprocessed trees for 14 species.
 See [benchmarking](../benchmarks/gpu/README.md) for timing and profiling.
-The [paired figure](../benchmarks/gpu/results/gpu_wf_current/wf_spatial_speedup.svg)
-shows the measured speedups for both models with tree recording off and on.
+The [summary figure](../benchmarks/gpu/results/gpu_wf_current/wf_spatial_speedup.svg)
+compares WF and periodic nonWF scaling with tree recording off and on.
+Its third panel shows times and speedups for eight bounded spatial cases.

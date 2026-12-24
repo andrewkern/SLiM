@@ -9,11 +9,11 @@ CUDA initialization, simulation, final output and shutdown.
 
 ## Results
 
-* [Bounded spatial nonWF models from kr-colab](results/spatial_standard/README.md)
+* [Current speedups for WF, periodic and bounded spatial nonWF](results/gpu_wf_current/README.md)
+* [Bounded spatial models from kr-colab, inputs and resident execution](results/spatial_standard/README.md)
 * [Migrating populations, selection and whole human chromosome 21](results/gpu_migration/README.md)
 * [Separate-sex WF and sex-specific dispersal in 2D](results/gpu_sexes/README.md)
 * [Manual recipes and stdpopsim models](results/gpu_catalogs/README.md)
-* [Nonspatial WF and side-by-side figures](results/gpu_wf_current/README.md)
 * [Spatial nonWF simulations and batches](results/gpu_spatial_loop/README.md)
 * [Equivalence matrix](results/gpu_wf_fuzz/README.md) and [runtime sizes](results/gpu_runtime/README.md)
 * [Paired GPU builds](results/gpu_runtime_tuning/README.md) and [resident WF profiles](results/gpu_wf_sparse/README.md)
