@@ -1,26 +1,79 @@
-<p align="center">
-	<img alt="Screenshot of SLiMgui running on OS X." height="75%" width="75%" src="https://messerlab.files.wordpress.com/2021/12/slimgui_screenshot.jpg"/>
-</p>
+# SLiM with CUDA acceleration
 
+This fork adds an experimental CUDA executable, `slim_gpu`, to
+[SLiM](https://github.com/MesserLab/SLiM), the individual-based
+evolutionary simulator. It runs the same Eidos scripts with the same
+command-line options as serial `slim`. Eligible Wright–Fisher (WF) and
+spatial nonWF simulations use an NVIDIA GPU automatically.
 
+[Build and run](#build-and-run) · [Model coverage](gpu/README.md#scope) ·
+[Benchmarks](benchmarks/gpu/results/gpu_wf_current/README.md) ·
+[Compare with stock](gpu/README.md#check-a-change)
 
-<p align="justify">
-	SLiM is an evolutionary simulation framework that combines a powerful engine for population genetic simulations with the capability of modeling arbitrarily complex evolutionary scenarios. Simulations are configured via the integrated Eidos scripting language that allows interactive control over practically every aspect of the simulated scenarios. The underlying individual-based simulation engine is highly optimized to enable modeling of entire chromosomes in large populations. We also provide a graphical user interface called SLiMgui on macOS, Linux, and Windows for easy simulation set-up, interactive runtime control, and dynamic visualization of simulation output.
-</p>
+## Build and run
 
-GitHub Actions | Fedora Copr | Conda
----|---|---
-![SLiM on GitHub Actions:](https://github.com/MesserLab/SLiM/workflows/tests/badge.svg) | [![Copr build status](https://copr.fedorainfracloud.org/coprs/bacarson/SLiM-Selection_on_Linked_Mutations/package/SLiM/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/bacarson/SLiM-Selection_on_Linked_Mutations/package/SLiM/) | [![Anaconda-Server Badge](https://anaconda.org/conda-forge/slim/badges/platforms.svg)](https://anaconda.org/conda-forge/slim)
+Use the [`gpu` branch](https://github.com/andrewkern/slim/tree/gpu) of
+this fork, CMake 3.18 or newer and a CUDA toolkit with `nvcc` on your
+`PATH`. Run these commands from the repository root. The example targets
+an NVIDIA A100. Set `CMAKE_CUDA_ARCHITECTURES` for your GPU.
 
-:construction: This GitHub repository hosts the <em>upstream, development head version</em> of SLiM and SLiMgui.
+```sh
+cmake -S . -B build/gpu -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SLIM_GPU=ON -DCMAKE_CUDA_ARCHITECTURES=80
+cmake --build build/gpu --parallel 12
+build/gpu/slim_gpu -s 41 gpu/wf_example.slim
+```
 
-:warning: <strong>End users should generally not use these sources; they may contain serious bugs, or may not even compile</strong>.
+The [example](gpu/wf_example.slim) runs 100,000 diploids with selection,
+mutation and recombination. Change the population size without recompiling
+by passing `-d N=10000` before the script name.
 
-:heavy_check_mark: The <strong><em>release</em></strong> version of SLiM and SLiMgui is available at [http://messerlab.org/slim/](http://messerlab.org/slim/).
+For your own model, replace `slim` with `build/gpu/slim_gpu` in your usual
+command. If your workflow calls `slim` by name, you can
+[install the accelerator as `slim`](gpu/README.md#using-the-command-name-slim).
 
+The build also produces the serial CPU executable `build/gpu/slim`.
+CUDA is opt-in at build time and applies to the command-line simulator.
+The default build and SLiMgui remain CPU-only.
 
-License
-----------
+## Performance
+
+On one A100, the 5,000-tick WF benchmark at N = 100,000 with tree
+recording took **3.95 s with CUDA and 898.98 s with serial SLiM** (227×).
+The same model at N = 100 ran faster on the CPU. These measurements
+include startup, simulation, output and shutdown.
+
+[![GPU speedup over serial SLiM by population size and tree recording for WF and periodic 2D nonWF models, plus eight bounded habitat comparisons](benchmarks/gpu/results/gpu_wf_current/wf_spatial_speedup.svg)](benchmarks/gpu/results/gpu_wf_current/README.md)
+
+[Times and speedups](benchmarks/gpu/results/gpu_wf_current/summary.csv) ·
+[Models, hardware and validation](benchmarks/gpu/results/gpu_wf_current/README.md) ·
+[Reproduce the measurements](benchmarks/gpu/results/gpu_wf_current/README.md#reproduce)
+
+## Will my model use the GPU?
+
+SLiM can keep [WF generations](gpu/WF_LOOP.md) and certain
+[2D spatial nonWF models](gpu/SPATIAL.md) on the GPU across ticks.
+Other scripts can still accelerate individual operations such as
+diploid fitness calculations and neighbor searches. Eidos runs on the
+CPU. If a compatible device is unavailable, `slim_gpu` quietly runs on
+the CPU.
+
+In the [benchmark suite](benchmarks/gpu/results/gpu_wf_current/README.md#measurement-and-validation),
+all 216 GPU runs matched serial SLiM's text and ordinary file output.
+All 120 recorded tree sequences matched on tables, edge indexes and
+stable provenance. For a new model, [check GPU use](gpu/README.md#execution-and-diagnostics)
+and [compare seeded results with serial SLiM](tests/gpu/README.md).
+
+## Upstream SLiM and SLiMgui
+
+SLiM is developed by Benjamin C. Haller and Philipp W. Messer at the
+[Messer Lab](https://messerlab.org/). The [SLiM website](https://messerlab.org/slim/)
+provides the manual, official releases and SLiMgui for macOS, Linux and
+Windows. For upstream development and installation instructions, see
+[MesserLab/SLiM](https://github.com/MesserLab/SLiM). The experimental
+CUDA executable is built from this fork.
+
+## License
 
 Copyright (c) 2016-2025 Benjamin C. Haller.  All rights reserved.
 
@@ -29,84 +82,3 @@ SLiM is free software: you can redistribute it and/or modify it under the terms 
 SLiM is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License along with SLiM.  If not, see [http://www.gnu.org/licenses/](http://www.gnu.org/licenses/).
-
-Development & Feedback
------------------------------------
-
-SLiM is a product of the Messer Lab, [http://messerlab.org/](http://messerlab.org/), by Benjamin C. Haller and Philipp W. Messer.  SLiM is under active development, and our goal is to make it as broadly useful as possible.  If you have feedback or feature requests, or if you are interested in contributing to SLiM, please contact Ben Haller at [bhaller@mac.com](mailto:bhaller@mac.com). Please note that Philipp is also looking for graduate students and postdocs.
-
-Installation
-------------
-<em>Looking for Binary Packages / Installers?</em>
-
-The following subsections summarize what methods for acquiring SLiM (and SLiMgui) are available.  Building from sources is also an option on all platforms; see the next section.  Chapter 2 of the SLiM manual contains much more detail on installation and building of SLiM.  The manual and other SLiM resources can be found at [http://messerlab.org/slim/](http://messerlab.org/slim/#Downloads).
-
-##### macOS
-Download and double-click the macOS Installer from the SLiM home page at https://messerlab.org/slim/#Downloads.  It will install the `slim` and `eidos` command-line tools, as well as SLiMgui.
-
-##### Linux
-###### Arch & Manjaro
-Any Arch-based distributions *which support the AUR* should be compatible.
-
-https://aur.archlinux.org/packages/slim-simulator/
-
-###### Fedora, Red Hat, openSUSE
-Derivative distributions are not guaranteed compatibility with these binary packages. Enable the repository for your operating system; you might also try using the source RPM package to rebuild the package for your system to give you an excellent integration for any RPM-based distribution.
-
-https://copr.fedorainfracloud.org/coprs/bacarson/SLiM-Selection_on_Linked_Mutations/
-
-###### Debian & Ubuntu (and any derivatives using dpkg)
-A shell script using the facilities of `dpkg` is available. It uses the CMake install target to integrate SLiMgui with the desktop environment. It has the advantage over building from source that it will check build dependencies for you, and it will automatically remove build artifacts from `/tmp`. Source the script with `curl` following the instructions in the manual.
-
-https://raw.githubusercontent.com/MesserLab/SLiM-Extras/master/installation/DebianUbuntuInstall.sh
-
-##### Windows (10 & 11)
-###### Native package (using MSYS2)
-If you have MSYS2 installed, you can do `pacman -Syu` to update its information (see the SLiM manual for further information).  You can then install SLiM and SLiMgui with:
-
-`pacman -S mingw-w64-x86_64-slim-simulator`
-
-###### WSL2 installation guide
-The SLiM manual provides detailed instructions on building and installing SLiM and SLiMgui under the WSL2.
-
-
-
-Compilation of SLiM from Source
-----------------------------------
-
-You can build both SLiM and SLiMgui from sources.  This can be useful, in particular, if you wish to run a recent development version of SLiM, rather than the last released version.  See chapter 2 of the SLiM manual for more information on building from sources on various platforms.
-
-Experimental CUDA acceleration
-------------------------------
-
-[GPU implementation and build guide](gpu/README.md) ·
-[Spatial nonWF models](gpu/SPATIAL.md) · [Measurements and figures](benchmarks/gpu/README.md)
-
-The default build is CPU-only. With CMake 3.18 or newer and a CUDA
-toolkit, enable a separate serial `slim_gpu` target. Adjust architecture
-80 for your GPU. The launcher turns on the supported acceleration paths.
-
-```sh
-cmake -S . -B build/gpu -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_SLIM_GPU=ON -DCMAKE_CUDA_ARCHITECTURES=80
-cmake --build build/gpu --target slim_gpu -j 12
-python3 gpu/wf_loop.py build/gpu/slim_gpu -s 41 -d N=1000 gpu/wf_example.slim
-```
-
-The [WF comparison harness](tests/gpu/WF_EQUIVALENCE.md)
-checks population state, fitness, random draws and recorded tree tables.
-[Build one CUDA executable](gpu/WF_LOOP.md#build-and-run)
-for all population sizes. Use `--fast` for 12 short cases at N = 1,000,
-`--suite runtime` for size changes and partial fitness batches, or
-`--suite full` to replay the WF matrix. Use `--suite demes` for three to five populations
-and `--suite nonwf` for overlapping generations, including local mating
-and dispersal in a 2D habitat.
-The optional `wf-equivalence` CMake component installs the same tool as
-`slim-wf-compare`.
-
-```sh
-tests/gpu/slim-wf-compare "$stock" build/gpu/slim_gpu "$out" --fast
-```
-
-Set `stock` to the serial reference executable and `out` to a new directory. See the [runtime-size results](benchmarks/gpu/results/gpu_runtime/README.md)
-for the model coverage and known limits.
