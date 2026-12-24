@@ -34,6 +34,9 @@
 #include <vector>
 
 #include "lodepng.h"
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/spatial/raster.h"
+#endif
 
 
 //
@@ -176,6 +179,9 @@ EidosValue_SP EidosImage::ValueForFloatChannel(EidosValue_SP &p_channel_cache, C
 	GetChannelMetrics(p_channel, pixel_stride, pixel_suboffset);
 	
 	// translate the data from by-row to by-column, to match the in-memory format of matrices in Eidos
+#ifdef SLIM_GPU_RESIDENT
+	if (!spatial::channelMatrix(pixels_.data(), width_, height_, int(pixel_stride), int(pixel_suboffset), float_result->FloatData_Mutable()))
+#endif
 	for (int64_t y = 0; y < height_; ++y)
 		for (int64_t x = 0; x < width_; ++x)
 			float_result->set_float_no_check(pixels_[(x + y * width_) * pixel_stride + pixel_suboffset] / 255.0, x * height_ + y);

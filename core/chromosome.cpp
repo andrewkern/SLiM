@@ -2609,7 +2609,7 @@ void Chromosome::FinishMutationRunExperimentTiming(void)
 #ifdef SLIM_GPU_RESIDENT
 			// Device cohorts use flat lists regardless of the host run count.
 			// Their timings cannot tell us how to partition the CPU runs.
-			&& !generationLoop().canResize()
+			&& !generationLoop().canResize() && !spatial::cohortActive()
 #endif
 			)
 			MaintainMutationRunExperiments(Eidos_ElapsedProfileTime(x_total_gen_clocks_));

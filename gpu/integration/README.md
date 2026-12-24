@@ -1,9 +1,9 @@
 # Where SLiM enters the GPU paths
 
 The [CMake target](../SLiMGPU.cmake) controls which hooks compile.
-The [runtime](../common/runtime.h) checks device availability and each
-hook checks model eligibility. The ordinary `slim` target does not include
-these headers.
+The [runtime](../common/runtime.h) checks device availability. WF and
+spatial loops share [model eligibility checks](eligibility.h).
+Only the CUDA target includes these headers.
 
 ## Keeping the upstream interface
 
@@ -29,8 +29,10 @@ reference for new options and errors. Keep private diagnostics in the
 | [population.cpp](../../core/population.cpp) | [Resident WF entry](../wf/resident.inc) handles a complete cohort before the per-sex loop. [Parent draws](../wf/parents.inc), `HaplosomeCrossed` and the [tally hooks](population.h) handle ordinary generation paths. |
 | [individual.cpp](../../core/individual.cpp) | `DemandPhenotype_SUBPOP` dispatches the [diploid merge](../fitness/hook.inc) after SLiM determines which values are stale. |
 | [subpopulation.cpp](../../core/subpopulation.cpp) | `UpdateFitness` and `UpdateWFFitnessBuffers` consume [device fitness](../fitness/direct.inc) and [prepare the parent table](parent_table.h). `ReproduceSubpopulation` can batch [spatial reproduction](../spatial/spatial_reproduce.inc). |
-| [interaction_type.cpp](../../core/interaction_type.cpp) | Spatial queries reuse a [neighbor snapshot](../spatial/spatial.h) until SLiM invalidates the interaction. [Audit helpers](interaction.h) check CPU answers. |
+| [interaction_type.cpp](../../core/interaction_type.cpp) | Periodic grids and [ordered range queries](../spatial/ordered/cache.h) use the snapshot from `evaluate()`. SLiM invalidates both caches. |
 | [interaction_type.h](../../core/interaction_type.h) | The [spatial schedule](../spatial/spatial_schedule.h) reads the mating and density constraints and calls SLiM's k-d tree routines for exact nearest-male ties. |
+| [log_file.cpp](../../core/log_file.cpp) | [Spatial columns](../spatial/spatial_log.h) answer supported reads and restore the cohort before unknown expressions. SLiM still writes the row. |
+| [spatial_map.cpp](../../core/spatial_map.cpp), [Image](../../eidos/eidos_class_Image.cpp) | [Raster conversion](../spatial/raster.cu) handles large image channels and map matrices. [Large page hints](../common/large_pages.h) apply to large Eidos float and tree buffers. |
 | [species.cpp](../../core/species.cpp) | `WF_GenerateOffspring` attempts the [demographic loop](../wf/demes.h) before visiting subpopulations separately. The [recorder dispatch](simplify.inc) and [table helpers](trees.h) handle sorting, simplified ancestry, deferred row counts and output. |
 
 ## State ownership
@@ -56,7 +58,10 @@ reference for new options and errors. Keep private diagnostics in the
 * **Tree recording** — [The tree window](../trees/window.cuh) can buffer
   several generations. The adaptive schedule counts virtual rows as well
   as materialized rows. Tree output must use the current live order and
-  preserve node IDs and parent references.
+  preserve node IDs and parent references. For large spatial exports
+  [the writer](tree_output.h) can stream raw edge and index columns
+  through tskit on Linux with glibc. Other exports materialize the
+  columns before calling tskit.
 
 The class-layout guards in [MutationRun](../../core/mutation_run.h),
 [Haplosome](../../core/haplosome.h), [Individual](../../core/individual.h)
@@ -70,6 +75,13 @@ Keep device code in the corresponding feature directory. Prefer ordinary
 functions for host logic. An `.inc` file can use a method's locals when
 the entry point depends on a private template specialization or must
 resume an existing loop. CMake tracks the included files as dependencies.
+
+Use [parsed patterns](../common/eidos_pattern.h) for recognizable
+operations. Bind local names with `bindVar`, validate scalar values
+and object types, and require `done()` on every statement list.
+Failed matches leave the bindings unchanged. Validate the complete
+schedule before committing random draws. Check per-tick trait flags
+only after SLiM has prepared trait calculations.
 
 Run the [comparison harness](../../tests/gpu/WF_EQUIVALENCE.md) after
 changes. Include both an eligible model and one that exits the GPU

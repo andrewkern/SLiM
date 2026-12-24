@@ -5,16 +5,7 @@ auto canDeferGametes = [&](Subpopulation &source,Chromosome &chromosome,bool mig
     if (chromosome.last_position_>=INT32_MAX || source.selfing_fraction_ ||
         source.female_clone_fraction_ || source.male_clone_fraction_ ||
         (!migration && !source.migrant_fractions_.empty()) || source.CouldContainNullHaplosomes()) return false;
-    for (auto *block : community_.AllScriptBlocks())
-        if (block->type_ > SLiMEidosBlockType::SLiMEidosInitializeCallback &&
-            block->type_ != SLiMEidosBlockType::SLiMEidosUserDefinedFunction)
-            return false;
-    for (auto *type : species_.MutationTypes()) {
-        if (type->stack_policy_ != MutationStackPolicy::kStack) return false;
-        for (const auto &dist : type->effect_size_distributions_)
-            if (dist.DES_type_ == DESType::kScript) return false;
-    }
-    return true;
+    return slim_gpu::supportedCallbacks(community_) && slim_gpu::stackableEffects(species_);
 };
 #if !DEBUG && !defined(SLIM_GPU_TIMING)
 auto tryResidentWF = [&]() {
@@ -45,31 +36,23 @@ auto tryResidentWF = [&]() {
     int females = sex_enabled ? p_subpop.parent_first_male_index_ : 0;
     if (!structured && sex_enabled && (females!=total_female_children || !females || females>=total_children)) return false;
     auto &chr = *species_.Chromosomes()[0];
-    if ((!structured && chr.mutrun_count_!=1) || !chr.UsingSingleRecombinationMap() || !chr.UsingSingleMutationMap() ||
-        chr.using_DSB_model_ || chr.all_recombination_rates_05_ ||
+    if ((!structured && chr.mutrun_count_!=1) || !slim_gpu::singleMaps(chr) ||
         !canDeferGametes(p_subpop,chr,structured)) return false;
     auto *trait = species_.Traits()[0];
-    if (trait->SubstitutionAccumulationEnabled() || trait->Type()!=TraitType::kMultiplicative ||
-        !trait->HasDirectFitnessEffect() || trait->HasLogisticPostTransform() ||
-        (sex_enabled ? (trait->CompositeOffset_F()!=1. || trait->CompositeOffset_M()!=1.) :
-                       trait->CompositeOffset_H()!=1.)) return false;
+    if (!slim_gpu::multiplicativeFitness(*trait,sex_enabled)) return false;
     const bool uniform = p_subpop.individual_cached_fitness_OVERRIDE_;
+    if (uniform ? !slim_gpu::neutralFitness(species_) : !slim_gpu::preparedFitness(species_)) return false;
     for (auto *type : species_.MutationTypes()) {
         if (!type->convert_to_substitution_ || type->LoggingOn() ||
             !std::isfinite(type->DefaultDominanceForTrait(0))) return false;
-        if (uniform && (!type->all_neutral_DES_ || !type->muttype_all_neutral_mutations_)) return false;
     }
     auto &layout = slim_gpu::geneticDemes();
     if (structured) {
         if (state.active && (!state.structured || state.uniform!=uniform)) return false;
-        if (uniform ? !trait->is_pure_neutral_now_ :
-            (trait->is_pure_neutral_now_ || trait->is_pure_independent_dominance_now_ ||
-             species_.current_trait_calculation_regime_DIPLOID_!=TraitCalculationRegime::kAllNonNeutralNoIndDomCaches))
-            return false;
         if (!layout.prepare(*this,sex_enabled,uniform,state.active)) return false;
         females=layout.females;
     } else if (uniform) {
-        if (!sex_enabled || !trait->is_pure_neutral_now_ ||
+        if (!sex_enabled ||
             p_subpop.individual_cached_fitness_OVERRIDE_value_!=1. ||
             total_children>INT32_MAX/(4*windowGenerations)) return false;
         if (!generationLoop().active && wfN()!=total_children) {
@@ -81,10 +64,7 @@ auto tryResidentWF = [&]() {
         }
     } else if (plan.tick!=community_.Tick()-1 || plan.generation!=tallyArena().generation ||
         wfN()!=total_children || !p_subpop.cached_parental_fitness_ ||
-        p_subpop.cached_fitness_size_!=wfN() ||
-        trait->is_pure_neutral_now_ || trait->is_pure_independent_dominance_now_ ||
-        species_.current_trait_calculation_regime_DIPLOID_!=TraitCalculationRegime::kAllNonNeutralNoIndDomCaches)
-        return false;
+        p_subpop.cached_fitness_size_!=wfN()) return false;
     if (!sex_enabled && !structured) {
         const auto *table = static_cast<const gsl_ran_discrete_t *>(parentState().table);
         if (!table || table->K!=size_t(wfN())) return false;

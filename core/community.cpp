@@ -3148,10 +3148,14 @@ bool Community::_RunOneTickNonWF(void)
 		std::vector<SLiMEidosBlock*> first_blocks = ScriptBlocksMatching(tick_, SLiMEidosBlockType::SLiMEidosEventFirst, -1, -1, -1, -1, -1, nullptr, /* p_active_only */ false);
 		
 #ifdef SLIM_GPU_RESIDENT
-		if (!gpuTick.prepare(*this, first_blocks, log_file_registry_.empty() && all_tick_ranges_evaluated_))
+		if (!gpuTick.prepare(*this, first_blocks, all_tick_ranges_evaluated_))
 #endif
 		for (SLiMEidosBlock *script_block : first_blocks)
 			ExecuteEidosEvent(script_block);
+#ifdef SLIM_GPU_RESIDENT
+		if (tick_ == 1 && all_tick_ranges_evaluated_)
+			gpuTick.afterSetup(*this, first_blocks);
+#endif
 		
 		// the stage is done, so deregister script blocks as requested
 		DeregisterScheduledScriptBlocks();

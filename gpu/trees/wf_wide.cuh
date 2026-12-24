@@ -2,7 +2,8 @@
 // all intersections with surviving ancestry, then process their endpoint
 // coordinates in parallel. Include incoming endpoints for partial roots.
 struct WFInterval { int left, right, label; };
-template<int size> __device__ void wfBlockSweep(WFWork w,int p,int length) {
+template<int size> __device__ bool wfTileSweep(WFWork w,int p,WFNode node,int length,
+                                              int beginAt,int endAt,int &tail) {
     constexpr int capacity=512, items=2*capacity/size;
     using Scan=cub::BlockScan<int,size>;
     __shared__ typename Scan::TempStorage scan;
@@ -10,7 +11,6 @@ template<int size> __device__ void wfBlockSweep(WFWork w,int p,int length) {
     __shared__ int points[2*capacity], labels[2*capacity], used, base;
     __shared__ unsigned short degrees[2*capacity];
     int tid=threadIdx.x;
-    WFNode node=w.nodes[p];
     if (!tid) used=0;
     __syncthreads();
     auto add=[&](int left,int right,int label) {
@@ -19,6 +19,9 @@ template<int size> __device__ void wfBlockSweep(WFWork w,int p,int length) {
     };
     for (int j=node.first+tid;j<node.stop;j+=size) {
         WFEdge e=w.edges[j];
+        if (e.right<=beginAt || e.left>=endAt) continue;
+        e.left=max(e.left,beginAt);
+        e.right=min(e.right,endAt);
         if (w.flags[e.child]&1) add(e.left,e.right,e.child);
         else {
             for (int k=wfFirstOverlap(w,e.child,e.left);k>=0;) {
@@ -34,11 +37,8 @@ template<int size> __device__ void wfBlockSweep(WFWork w,int p,int length) {
         for (int j=node.incoming;j>=0;j=w.next[j]) add(w.edges[j].left,w.edges[j].right,-1);
     __syncthreads();
     int n=used;
-    if (n>capacity) {
-        if (!tid) wfSweep(w,p,length);
-        return;
-    }
-    if (!n) return;
+    if (n>capacity) return false;
+    if (!n) return true;
     // Give equal coordinates distinct ranks in input order. Each
     // thread ranks a pair of endpoints against the same shared rows.
     for (int row=tid;row<n;row+=size) {
@@ -94,12 +94,15 @@ template<int size> __device__ void wfBlockSweep(WFWork w,int p,int length) {
         base=count ? atomicAdd(w.sizes+1,count) : 0;
         if (base>w.segmentCapacity-count) atomicExch(w.sizes+2,1);
         else if (count) {
-            w.nodes[p].head=base;
-            w.nodes[p].stop=-count;
+            if (tail<0) {
+                w.nodes[p].head=base;
+                w.nodes[p].stop=-count;
+            } else w.segments[tail].next=base;
+            tail=base+count-1;
         }
     }
     __syncthreads();
-    if (items*tid>=2*n || base>w.segmentCapacity-count) return;
+    if (items*tid>=2*n || base>w.segmentCapacity-count) return true;
 #pragma unroll
     for (int k=0;k<items;++k) {
         int j=items*tid+k;
@@ -117,7 +120,7 @@ template<int size> __device__ void wfBlockSweep(WFWork w,int p,int length) {
         }
         if (label==p && j+1<2*n && x<points[j+1]) {
             int at=atomicAdd(w.sizes,int(degrees[j]));
-            if (at>w.capacity-int(degrees[j])) { atomicExch(w.sizes+2,1); return; }
+            if (at>w.capacity-int(degrees[j])) { atomicExch(w.sizes+2,1); return true; }
             int right=int(degrees[j])==1 && !flags ? -points[j+1] : points[j+1];
             for (int t=0;t<n;++t) {
                 auto other=intervals[t];
@@ -125,6 +128,32 @@ template<int size> __device__ void wfBlockSweep(WFWork w,int p,int length) {
                     w.result[at++]={x,right,p,other.label};
             }
         }
+    }
+    return true;
+}
+
+// Highly recombinant spatial pedigrees can exceed shared memory even
+// when only two descendants overlap at a given base. Split a long sweep
+// at genomic coordinates, preserving a monotone chain of segment chunks.
+// The normal squash pass joins adjacent edge fragments at these cuts.
+template<int size> __device__ void wfBlockSweep(WFWork w,int p,int length) {
+    WFNode node=w.nodes[p];
+    int tail=-1,lo=0,hi=length;
+    while (lo<length) {
+        bool done=wfTileSweep<size>(w,p,node,length,lo,hi,tail);
+        __syncthreads();
+        if (done) {
+            lo=hi;
+            hi=length;
+        } else if (!w.complete || hi-lo<=1) {
+            // All intervals overlap a single coordinate. A partial
+            // result must be discarded if any earlier tile was emitted.
+            if (!threadIdx.x) {
+                if (lo==0) wfSweep(w,p,length);
+                else atomicExch(w.sizes+2,1);
+            }
+            return;
+        } else hi=lo+(hi-lo)/2;
     }
 }
 // Start the wider families first so other blocks can sweep the narrow

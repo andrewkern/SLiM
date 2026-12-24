@@ -241,6 +241,25 @@ class Plans(unittest.TestCase):
         self.assertEqual(len(keys), 6)
         self.assertEqual({reference_key(t, r) for t in spatial for r in t.recordings}, keys)
 
+    def test_bounded_suite(self):
+        cases = {t.case.family: t for t in suite("bounded")}
+        self.assertEqual(len(cases), 10)
+        self.assertTrue(all(t.is_nonwf and t.records(None) == (False, True) for t in cases.values()))
+        self.assertEqual({name for name, t in cases.items() if t.spatial_path == "fallback"},
+                         {"extra_draw", "other_radius", "aliased_local"})
+        steps = "".join(f"SPATIAL_BOUNDED {tick} 8303 41\n" for tick in range(1, 15))
+        trace = steps + "SPATIAL_RESTORE 7 7 6000\nSPATIAL_RESTORE 14 7 8100\nSPATIAL_BROODS 8 4\n"
+
+        def problem(name, log):
+            return runner.coverage(cases[name], "fast", False, {}, log)
+
+        self.assertFalse(problem("static_map", trace))
+        self.assertTrue(problem("static_map", trace + "SPATIAL_RESTORE 5 5 5100\n"))
+        self.assertTrue(problem("retry_movement", trace))
+        self.assertFalse(problem("retry_movement", trace + "SPATIAL_RETRY_MOVEMENT 6\n"))
+        self.assertTrue(problem("other_radius", trace))
+        self.assertFalse(problem("other_radius", "SPATIAL_RANGES 8303 4100\n"))
+
     def test_spatial_suite(self):
         cases = list(suite("spatial"))
         self.assertEqual(len(cases), 28)

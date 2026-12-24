@@ -30,6 +30,9 @@
 #include "gsl_spline2d.h"
 
 #include <utility>
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/spatial/raster.h"
+#endif
 #include <string>
 #include <algorithm>
 #include <vector>
@@ -316,6 +319,13 @@ void SpatialMap::TakeValuesFromEidosValue(EidosValue *p_values, const std::strin
 		int64_t row_count = grid_size_[1];
 		int64_t plane_count = (spatiality_ == 3) ? grid_size_[2] : 1;
 		
+#ifdef SLIM_GPU_RESIDENT
+		if (plane_count == 1 && spatial::mapMatrix(values_float_vec_ptr, col_count, row_count, values_))
+		{
+			_ValuesChanged();
+			return;
+		}
+#endif
 		if (values_float_vec_ptr)
 		{
 			for (int64_t z = 0; z < plane_count; ++z)

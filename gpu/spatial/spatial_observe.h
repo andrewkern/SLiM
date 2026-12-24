@@ -177,7 +177,7 @@ struct Readout {
         if (fn(x,"sum")) {
             static const Pattern newborns("sum(bindAges == 0);");
             Bindings b;
-            if (b.match(newborns[0],x) && field(b.names.at("bindAges"))==Ages) {
+            if (b.match(newborns[0],x) && field(b.at("bindAges"))==Ages) {
                 output += std::to_string(stats.newborns);
                 return true;
             }
@@ -222,11 +222,19 @@ struct Readout {
         auto &a = x->children_;
         if (token(x,Token::kTokenIf) && a.size()==2) return independent(a[0]) && host(a[1]);
         if (fn(x,"catn")) return independent(a[1]);
-        if (!(call(x,0) || call(x,1)) || !dot(a[0])) return false;
+        if (!(call(x,0) || call(x,1) || call(x,2)) || !dot(a[0])) return false;
         auto &m = a[0]->children_;
         if (field(m[0])!=Simulation) return false;
-        return (call(x,0) && is(m[1],"simulationFinished")) ||
-            (call(x,1) && is(m[1],"treeSeqOutput") && token(a[1],Token::kTokenString));
+        if (call(x,0)) return is(m[1],"simulationFinished");
+        if (!is(m[1],"treeSeqOutput") || !independent(a[1])) return false;
+        if (call(x,1)) return true;
+        if (!token(a[2],Token::kTokenAssign) || a[2]->children_.size()!=2) return false;
+        auto *argument=a[2]->children_[1];
+        if (is(a[2]->children_[0],"simplify")) return is(argument,"F") && live.rawExportable();
+        if (!is(a[2]->children_[0],"metadata")) return false;
+        bool fixed=false;
+        return token(argument,Token::kTokenIdentifier) &&
+            community.SymbolTable().SymbolDefinedAnywhere_IsConstant(argument->cached_stringID_,&fixed) && fixed;
     }
     bool statement(Node x,bool helper=false) {
         auto &a = x->children_;
@@ -268,6 +276,52 @@ struct Readout {
 // in the original environment. The view borrows (and never destroys)
 // the existing AST nodes. Only complete, side-effect-free reads may be
 // consumed before the boundary, so no local assignments cross it.
+// Retain the stock file buffering and path handling. Reorder the two
+// age classes and format their positions without materializing SLiM
+// objects. All matching and rendering finish before opening the file.
+inline bool positionFile(Residents &s,Node block,int tick) {
+    int age=s.landscape.surface.maturation;
+    if (!age || gEidosFloatOutputPrecision!=6) return false;
+    static const Pattern pattern(R"(
+        bindVarLines=bindStringHeader;
+        bindVarAdults=bindDeme.subsetIndividuals(minAge=bindMaturity+1);
+        bindVarNumber=size(bindVarAdults);
+        bindVarLines=c(bindVarLines,rep(bindStringAdult,bindVarNumber)+bindVarAdults.x+rep(bindStringSeparator,bindVarNumber)+bindVarAdults.y);
+        bindVarYoung=bindDeme.subsetIndividuals(maxAge=bindMaturity);
+        bindVarCount=size(bindVarYoung);
+        bindVarLines=c(bindVarLines,rep(bindStringYoung,bindVarCount)+bindVarYoung.x+rep(bindStringSeparator,bindVarCount)+bindVarYoung.y);
+        bindVarFile=bindBase+bindStringPart+community.tick+bindStringSuffix;
+        if (!writeFile(bindVarFile,bindVarLines)) stop(bindStringMessage);
+    )");
+    auto &sym=s.sub->species_.community_.SymbolTable();
+    Bindings b(&sym);
+    Statements linesToWrite{block,b};
+    if (!linesToWrite.take(pattern) || !linesToWrite.done()) return false;
+    if (b.id("bindDeme")!=s.sub->SymbolTableEntry().first ||
+        constant(b.at("bindMaturity"),sym)!=age) return false;
+    auto *base=symbolValue(b.at("bindBase"),sym);
+    if (!base || base->Type()!=EidosValueType::kValueString || base->Count()!=1 || base->DimensionCount()!=1)
+        return false;
+    PositionRows rows{};
+    rows.older=s.stats.ages.older;
+    auto copy=[](PositionRows::Text &out,const std::string &value) {
+        if (value.size()>sizeof(out.bytes)) return false;
+        out.length=int(value.size());
+        std::memcpy(out.bytes,value.data(),value.size());
+        return true;
+    };
+    if (!copy(rows.adult,b.text("bindStringAdult")) || !copy(rows.young,b.text("bindStringYoung")) ||
+        !copy(rows.separator,b.text("bindStringSeparator"))) return false;
+    TreeClock timer("spatial_positions");
+    ReadColumn col{Column::AgeLocations,s.size,6,true,0,0,0};
+    const char *data=formatColumns(&col,1,tick,s.sub->subpopulation_id_,s.grid.females,rows);
+    if (!data || col.bytes<1) return false;
+    auto path=base->StringAtIndex_NOCAST(0,nullptr)+b.text("bindStringPart")+std::to_string(tick)+b.text("bindStringSuffix");
+    std::string header=b.text("bindStringHeader"),lines(data,col.bytes-1);
+    Eidos_WriteToFile(Eidos_AbsolutePath(path),{&header,&lines},false,false,EidosFileFlush::kDefaultFlush);
+    return true;
+}
+
 struct LateEvent {
     SLiMEidosBlock *block;
     Node original;
@@ -279,8 +333,22 @@ struct LateEvent {
         size_t i = 0;
         bool safe = false;
         auto &body = original->children_;
+        if (s.size && body.size()==1 && body[0]->token_->token_type_==Token::kTokenIf &&
+            body[0]->children_.size()==2 && !std::getenv("SLIM_GPU_HOST_OBSERVERS")) {
+            static const Pattern extinct("bindDeme.individualCount == 0;");
+            Bindings guards;
+            if (guards.match(extinct[0],body[0]->children_[0]) &&
+                guards.id("bindDeme")==s.sub->SymbolTableEntry().first) {
+                pending=false;
+                return;
+            }
+        }
         if (s.size && !std::getenv("SLIM_GPU_HOST_OBSERVERS") && std::fegetround()==FE_TONEAREST) {
             TreeClock timer("spatial_observe");
+            if (s.landscape.colors(*s.sub,original) || positionFile(s,original,tick)) {
+                pending=false;
+                return;
+            }
             Readout reader(s);
             for (;i<body.size();++i) {
                 if (!reader.statement(body[i]) || !reader.emit()) break;

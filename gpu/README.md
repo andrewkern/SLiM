@@ -79,11 +79,13 @@ python3 gpu/wf_loop.py --trace-batches build/gpu/slim_gpu -s 41 tests/gpu/wf_sex
 | [tests/gpu](../tests/gpu) | Models, comparison harness and standalone CUDA checks |
 | [benchmarks/gpu](../benchmarks/gpu) | Timing tools, profilers, measurements and figures |
 
-[SLiMGPU.cmake](SLiMGPU.cmake) builds [batch.cu](batch.cu) as the
-`slim_cuda` static library. The kernels share buffers and inline helpers
-in one CUDA translation unit. The host code sees ordinary C++ declarations
-in [common/batch.h](common/batch.h). CMake copies three numeric tables
-from the bundled GSL Gaussian sampler into a build-directory header.
+[SLiMGPU.cmake](SLiMGPU.cmake) builds the `slim_cuda` static library.
+[batch.cu](batch.cu) owns the runtime and includes the shared
+[WF kernels](wf/kernels.cuh) and spatial loop. The bounded
+[interactions](spatial/ordered/interaction.cu),
+[range queries](spatial/ordered/ranges.cu) and [raster conversions](spatial/raster.cu)
+compile separately. CUDA stays behind C++ declarations. CMake extracts
+three numeric tables from the bundled GSL Gaussian sampler.
 
 The CPU and GPU targets compile the same `core/*.cpp` sources directly.
 Search for `SLIM_USE_CUDA` for the calls into the GPU implementation.
@@ -102,6 +104,8 @@ for evaluation. The filtered path expects one mutation run per haplosome.
 The original unfiltered path supports up to 16. The highest mutation
 index must be below 2²⁰ at entry. A fitness batch stages at most two
 million new mutation indices. Unsupported batches use SLiM's CPU code.
+For explicitly defined traits, mutation-run experiments time SLiM's
+own tally. Changing the run boundaries can affect floating-point sums.
 
 The [multi-deme WF loop](WF_LOOP.md#whole-chromosomes) can import
 the parental runs directly. Its dynamically sized registry and run
@@ -119,7 +123,10 @@ growth](WF_LOOP.md#migration-and-growth) can stay resident with selection,
 forward mutation, recombination and tree recording. See the
 [migration and chromosome 21 comparisons](../benchmarks/gpu/results/gpu_migration/README.md).
 The periodic nonWF loop supports [sex-specific offspring dispersal](SPATIAL.md#daughters-and-sons).
-See the [paired checks and timings](../benchmarks/gpu/results/gpu_sexes/README.md).
+The [bounded loop](SPATIAL.md#bounded-habitats) supports Gaussian mate
+choice, density-dependent survival, dispersal and selected habitat maps.
+See the [sex-specific](../benchmarks/gpu/results/gpu_sexes/README.md)
+and [bounded spatial](../benchmarks/gpu/results/spatial_standard/README.md) comparisons.
 
 ## Check a change
 

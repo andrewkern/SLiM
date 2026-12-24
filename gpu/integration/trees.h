@@ -1,34 +1,18 @@
 #pragma once
 #include "gpu/integration/state.h"
-#if defined(__linux__)
-#include <sys/mman.h>
-#endif
+#include "gpu/integration/tree_columns.h"
 
 #ifdef SLIM_GPU_RESIDENT
+#include "gpu/integration/tree_output.h"
 // The resident spatial population lives with the nonWF tick in community.cpp.
 namespace spatial {
 bool trySimplify(Species &species);
-bool exportTree(Species &species, tsk_table_collection_t &output);
+uint64_t recordedRows(const tsk_table_collection_t &tables);
+bool exportTree(Species &species,tsk_table_collection_t &output,bool simplify,slim_gpu::TreeTransfer *transfer);
 }
 #endif
 
 namespace slim_gpu {
-
-// Large DMA targets stay owned by tskit after the transfer. Request
-// huge pages for the aligned interior without changing how they are freed.
-template<class T> T *treeColumn(size_t n) {
-    size_t bytes=n*sizeof(T);
-    auto *p=static_cast<T *>(tsk_malloc(bytes));
-#if defined(__linux__) && defined(MADV_HUGEPAGE)
-    constexpr uintptr_t boundary=2u<<20;
-    if (p && bytes>=2*boundary && !std::getenv("SLIM_GPU_SMALL_PAGES")) {
-        uintptr_t first=(uintptr_t(p)+boundary-1)&~(boundary-1);
-        uintptr_t end=(uintptr_t(p)+bytes)&~(boundary-1);
-        madvise(reinterpret_cast<void *>(first),end-first,MADV_HUGEPAGE);
-    }
-#endif
-    return p;
-}
 
 inline bool sortEdges(tsk_table_sorter_t &sorter) {
     auto &edges = sorter.tables->edges;
@@ -158,6 +142,9 @@ inline Individual **liveIndividuals(Population &population,void *current) {
 }
 
 inline uint64_t nodeAndEdgeRows(const tsk_table_collection_t &tables) {
+#ifdef SLIM_GPU_RESIDENT
+    if (auto rows = spatial::recordedRows(tables)) return rows;
+#endif
     auto &records = wfRecords();
     if (records.active()) return uint64_t(records.nodes) + records.edges;
     return uint64_t(tables.nodes.num_rows) + tables.edges.num_rows;

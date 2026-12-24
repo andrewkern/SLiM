@@ -3,6 +3,7 @@
 #include "gpu/wf/sample_export.h"
 #include "gpu/spatial/spatial_host.h"
 #include "gpu/spatial/spatial_observe.h"
+#include "gpu/spatial/spatial_log.h"
 
 namespace slim_gpu {
 
@@ -69,6 +70,14 @@ struct Tick {
         ready = allowed && plan.prepare(community, first) && state.resume(plan);
         if (!ready) state.restore(tick);
         return state.active();
+    }
+
+    // On the first tick the population and its bounds do not exist
+    // until first() has run. Accept only a final evaluate() block.
+    void afterSetup(Community &community,const std::vector<SLiMEidosBlock *> &first) {
+        if (first.empty() || ready || state.active()) return;
+        ready=plan.prepare(community,{first.back()},true);
+        if (state.trace) std::fprintf(stderr,"SPATIAL_SETUP %d\n",int(ready));
     }
 
     bool advance() { return ready && state.advance(plan, tick); }

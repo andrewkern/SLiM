@@ -12,13 +12,13 @@ struct SampleExport : DemeEvent {
     bool finished=false;
 
     bool terminal(Node output,Node finish) {
-        static const syntax::Pattern plain("sim.treeSeqOutput(bindValue);");
-        static const syntax::Pattern meta("sim.treeSeqOutput(bindValue, metadata=bindMeta);");
+        static const syntax::Pattern plain("sim.treeSeqOutput(bindExprValue);");
+        static const syntax::Pattern meta("sim.treeSeqOutput(bindExprValue, metadata=bindMeta);");
         static const syntax::Pattern done("sim.simulationFinished();");
         syntax::Bindings binding;
         if (!binding.match(done[0],finish)) return false;
         if (!binding.match(plain[0],output) && !binding.match(meta[0],output)) return false;
-        auto *path=binding.names.at("bindValue");
+        auto *path=binding.at("bindExprValue");
         if (path->token_->token_type_!=Token::kTokenString &&
             path->token_->token_type_!=Token::kTokenIdentifier) return false;
         finished=true;
@@ -31,11 +31,10 @@ struct SampleExport : DemeEvent {
         size_t first=diagnostic(body[0]) ? 1 : 0;
         if (body.size()==first+2) {
             static const syntax::Pattern sample(
-                "bindGroup=bindPop.sampleIndividuals(bindValue); sim.treeSeqRememberIndividuals(bindGroup);");
-            syntax::Bindings binding;
+                "bindVarGroup=bindPop.sampleIndividuals(bindExprValue); sim.treeSeqRememberIndividuals(bindVarGroup);");
+            syntax::Bindings binding(&community.SymbolTable());
             if (binding.match(sample[0],body[first]) && binding.match(sample[1],body[first+1]))
-                return deme(binding.names.at("bindPop")) && numeric(binding.names.at("bindValue")) &&
-                       binding.locals(community.SymbolTable(),{"bindGroup"});
+                return deme(binding.at("bindPop")) && numeric(binding.at("bindExprValue"));
             return terminal(body[first],body[first+1]);
         }
         if (body.size()!=first+1) return false;

@@ -11,9 +11,11 @@ bool gpuFindNeighbors(const double *positions, int n, double width, double heigh
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include "gpu/spatial/ordered/cache.h"
 #include <vector>
 
 namespace spatial {
+int integralSide();
 using Snapshots = std::map<const double *,std::vector<GPUNeighbors>>;
 static Snapshots snapshots;
 // A fused reproduction block can only use the evaluated snapshot for
@@ -31,6 +33,7 @@ static Evaluation last{};
 static void forget(const double *positions) {
     if (last.positions==positions) last = {};
     snapshots.erase(positions);
+    ordered::forget(positions);
 }
 static bool verify() {
     static const bool audit = std::getenv("SLIM_GPU_VERIFY")!=nullptr;

@@ -2,7 +2,8 @@
 // where a stack straddles the last visible entries of both tiles.
 // Compare double bits, including multiplication order, with the scalar
 // device merge. The model harness separately checks stock SLiM.
-#include "gpu/batch.cu"
+#include "gpu/wf/kernels.cuh"
+slim_gpu::Runtime slim_gpu::runtime;
 #include <random>
 #include <algorithm>
 #include <vector>

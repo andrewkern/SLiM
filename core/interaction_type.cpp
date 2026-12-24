@@ -919,6 +919,9 @@ double InteractionType::CalculateStrengthWithCallbacks(double p_distance, Indivi
 // we want to make this big enough that we don't need to interpolate; picking the closest value is within ~0.25% for 1024
 // at this size, clipped_integral_ takes 8 MB, which is quite acceptable, and the temp buffer takes about the same
 static const int64_t clipped_integral_size = 1024;
+#ifdef SLIM_GPU_RESIDENT
+int spatial::integralSide() { return int(clipped_integral_size); }
+#endif
 
 void InteractionType::CacheClippedIntegral_1D(void)
 {
@@ -1148,6 +1151,9 @@ void InteractionType::CacheClippedIntegral_2D(void)
 		clipped_integral_[0 + x * clipped_integral_size] = integral;
 	}
 	
+#ifdef SLIM_GPU_RESIDENT
+	const bool device_integral = ordered::enabled() && !std::getenv("SLIM_GPU_HOST_INTEGRAL");
+#endif
 	for (int64_t y = 1; y < clipped_integral_size; ++y)
 	{
 		// start with a previously computed value
@@ -1175,8 +1181,15 @@ void InteractionType::CacheClippedIntegral_2D(void)
 			
 			clipped_integral_[x + y * clipped_integral_size] = integral;
 			clipped_integral_[y + x * clipped_integral_size] = integral;
+#ifdef SLIM_GPU_RESIDENT
+			if (device_integral && x > y) break;
+#endif
 		}
 	}
+#ifdef SLIM_GPU_RESIDENT
+	if (device_integral)
+		ordered::integrate(clipped_integral_, int(clipped_integral_size), distance_to_strength, dts_colsums);
+#endif
 	
 #if 0
 	// debug output of clipped_integral_
@@ -2834,6 +2847,9 @@ void InteractionType::FillSparseVectorForPointDistances(SparseVector *sv, double
 
 void InteractionType::FillSparseVectorForReceiverStrengths(SparseVector *sv, Individual *receiver, double *receiver_position, Subpopulation *exerter_subpop, SLiM_kdNode *kd_root, std::vector<SLiMEidosBlock*> &interaction_callbacks)
 {
+#ifdef SLIM_USE_CUDA
+	const ordered::Row *gpuRow = nullptr;
+#endif
 #if DEBUG
 	// The caller should guarantee that the receiver and exerter species are compatible with the interaction
 	CheckSpeciesCompatibility_Receiver(receiver->subpopulation_->species_);
@@ -2905,6 +2921,9 @@ void InteractionType::FillSparseVectorForReceiverStrengths(SparseVector *sv, Ind
 		// Set up to build distances first; this is an internal implementation detail, so we require the sparse vector set up for strengths above
 		sv->SetDataType(SparseVectorDataType::kDistances);
 		
+#ifdef SLIM_USE_CUDA
+#include "gpu/spatial/ordered/strengths.inc"
+#endif
 		if (spatiality_ == 2)		BuildSV_Distances_2(kd_root, receiver_position, excluded_index, sv, 0);
 		else if (spatiality_ == 1)	BuildSV_Distances_1(kd_root, receiver_position, excluded_index, sv);
 		else if (spatiality_ == 3)	BuildSV_Distances_3(kd_root, receiver_position, excluded_index, sv, 0);
@@ -2919,6 +2938,9 @@ void InteractionType::FillSparseVectorForReceiverStrengths(SparseVector *sv, Ind
 	sv_value_t *values;
 	
 	sv->Distances(&nnz, &columns, &values);
+#ifdef SLIM_USE_CUDA
+	if (gpuRow && spatial::verify()) ordered::compare(*gpuRow, nnz, columns, values);
+#endif
 	
 	if (interaction_callbacks.size() == 0)
 	{

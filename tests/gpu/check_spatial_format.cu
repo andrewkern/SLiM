@@ -1,7 +1,7 @@
 // Compare the two CUDA passes used for output with libc on the host.
-// Compile this file alone, with the generated spatial_ziggurat.h on the
-// include path. Use the same device functions as the simulation.
-#include "gpu/batch.cu"
+#include "gpu/common/runtime_buffers.cuh"
+#include "gpu/spatial/text_writer.cuh"
+#include <cstring>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -26,8 +26,8 @@ __global__ void checkValues(int n,const double *values,int digits,TextResult *ro
 
 int main() {
     std::mt19937_64 gen(64920);
-    for (int digits : {9,17,18}) {
-        int hi = digits==9 ? 24 : 40;
+    for (int digits : {6,9,17,18}) {
+        int hi = digits==6 ? 18 : digits==9 ? 24 : 40;
         std::vector<double> input{0.,-0.,INFINITY,-INFINITY,NAN,std::numeric_limits<double>::denorm_min()};
         auto neighbors = [&](double x) {
             for (double y : {std::nextafter(x,0.),x,std::nextafter(x,HUGE_VAL)}) {

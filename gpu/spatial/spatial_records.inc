@@ -11,14 +11,14 @@ bool loadRecords(Subpopulation &p,int n) {
     auto &sp = p.species_;
     if (!sp.RecordingTreeSequence()) return true;
     if (sp.running_treeseq_crosschecks_ || sp.running_coalescence_checks_ ||
-        !sp.remembered_nodes_.empty() || sp.simplification_interval_==-1 ||
+        !sp.remembered_nodes_.empty() ||
         sp.haplosome_metadata_size_!=sizeof(HaplosomeMetadataRec)) return false;
     auto &t = sp.treeseq_[0].tables_;
     auto &a = t.nodes;
     auto &b = t.edges;
     if (t.individuals.num_rows || b.metadata_length || t.sites.metadata_length ||
         t.sites.ancestral_state_length || t.mutations.metadata_length ||
-        !a.num_rows || a.num_rows>(1u<<24) || b.num_rows>(1u<<24)) return false;
+        !a.num_rows || !treeSimplifyFits(a.num_rows,b.num_rows,t.mutations.num_rows,true)) return false;
     history.nodes = int(a.num_rows);
     history.edges = int(b.num_rows);
     history.length = int(sp.Chromosomes()[0]->last_position_+1);
@@ -35,10 +35,17 @@ bool loadRecords(Subpopulation &p,int n) {
         nodes[i] = {a.time[i],m.haplosome_id_,a.population[i],m.is_vacant_[0] | (a.flags[i] ? 256u : 0u)};
     }
     if (-sp.community_.tree_seq_tick_>=a.time[history.nodes-1]) return false;
+    // With KEEP_INPUT_ROOTS every contributing interval below a
+    // nonfounder remains covered, even after simplification. Imported
+    // histories with partial roots still need interval-level checks.
+    history.complete=true;
+    std::vector<int64_t> spans(history.edges ? history.nodes : 0);
     for (int i=0;i<history.edges;++i) {
         if (b.left[i]!=int(b.left[i]) || b.right[i]!=int(b.right[i])) return false;
         edges[i] = {int(b.left[i]),int(b.right[i]),b.parent[i],b.child[i]};
+        spans[b.child[i]]+=edges[i].right-edges[i].left;
     }
+    for (auto span:spans) if (span && span!=history.length) { history.complete=false; break; }
     families.resize(n);
     for (int i=0;i<n;++i) {
         auto &ind = *p.parent_individuals_[i];
@@ -89,16 +96,37 @@ void birthStates(const WFStack *stacks) {
 #include "gpu/trees/derived_states.inc"
 }
 
-TableColumns writeRecords(tsk_table_collection_t *out=nullptr) {
+// An export without simplify() normally sorts sites and deduplicates
+// them too. Only take the edge-only path when there are no such rows.
+bool rawExportable() const {
+    if (!bounded || !history.length || history.generation.time>=0. || wfPool().active()) return false;
+    const auto &t=sub->species_.treeseq_[0].tables_;
+    return !t.sites.num_rows && !t.mutations.num_rows && !t.migrations.num_rows;
+}
+TableColumns writeRecords(tsk_table_collection_t *out=nullptr,bool raw=false,
+                          slim_gpu::TreeTransfer *transfer=nullptr) {
     auto &sp = sub->species_;
     auto &dest = out ? *out : sp.treeseq_[0].tables_;
     int n = history.nodes, e = history.edges;
     static_assert(sizeof(HaplosomeMetadataRec)==9 && TSK_NODE_IS_SAMPLE==1,
                   "Unexpected spatial node layout");
-    auto t = readTables(n,e,history.length,out ? size : 0,sortedFamilies);
+    TableColumns target{};
+    if (out && e) {
+        target.parent=slim_gpu::treeColumn<int>(e,transfer!=nullptr);
+        target.child=slim_gpu::treeColumn<int>(e,transfer!=nullptr);
+        target.left=slim_gpu::treeColumn<double>(e,transfer!=nullptr);
+        target.right=slim_gpu::treeColumn<double>(e,transfer!=nullptr);
+        target.insertion=slim_gpu::treeColumn<int>(e,transfer!=nullptr);
+        target.removal=slim_gpu::treeColumn<int>(e,transfer!=nullptr);
+        if (!target.parent || !target.child || !target.left || !target.right || !target.insertion || !target.removal)
+            handle_error("allocate spatial tree columns",TSK_ERR_NO_MEMORY);
+    }
+    auto t = readTables(history,out ? size : 0,sortedFamilies,raw,target,transfer);
     int rc = tsk_node_table_set_columns(&dest.nodes,n,t.flags,t.time,t.population,nullptr,t.metadata,t.offset);
     if (rc<0) handle_error("restore spatial nodes",rc);
-    if (e) rc = tsk_edge_table_set_columns(&dest.edges,e,t.left,t.right,t.parent,t.child,nullptr,nullptr);
+    if (out && e) rc = tsk_edge_table_takeset_columns(&dest.edges,e,target.left,target.right,
+                                                      target.parent,target.child,nullptr,nullptr);
+    else if (e) rc = tsk_edge_table_set_columns(&dest.edges,e,t.left,t.right,t.parent,t.child,nullptr,nullptr);
     else rc = tsk_edge_table_clear(&dest.edges);
     if (rc<0) handle_error("restore spatial edges",rc);
     if (!out) sp.RecordTablePosition();
@@ -107,12 +135,12 @@ TableColumns writeRecords(tsk_table_collection_t *out=nullptr) {
 
 // A read-only tree export needs the living individuals, not their
 // host-side haplosomes, fitness caches or mutation-run objects.
-void output(tsk_table_collection_t &t) {
+void output(tsk_table_collection_t &t,bool raw,slim_gpu::TreeTransfer *transfer) {
     TreeClock timer("spatial_export");
     // DerivedStatesToMetadata inspects the complete SLiM mutation block.
     wfPool().finish();
     auto &sp = sub->species_;
-    auto rows = writeRecords(&t);
+    auto rows = writeRecords(&t,raw,transfer);
     if (std::getenv("SLIM_GPU_CHECK_TREES")) {
         int rc = tsk_table_collection_build_index(&t,0);
         if (rc<0) handle_error("check spatial tree index",rc);
@@ -120,7 +148,8 @@ void output(tsk_table_collection_t &t) {
             !std::equal(rows.removal,rows.removal+history.edges,t.indexes.edge_removal_order))
             EIDOS_TERMINATION << "GPU spatial tree index mismatch" << EidosTerminate();
     }
-    int rc = tsk_table_collection_set_indexes(&t,rows.insertion,rows.removal);
+    int rc = history.edges ? tsk_table_collection_takeset_indexes(&t,rows.insertion,rows.removal) :
+        tsk_table_collection_build_index(&t,0);
     if (rc<0) handle_error("spatial tree indexes",rc);
     std::unordered_map<int64_t,int> ids;
     if (!sortedFamilies) for (int i=0;i<size;++i) ids[rows.live[i].id] = i;
@@ -154,7 +183,8 @@ void output(tsk_table_collection_t &t) {
         m.pedigree_p1_ = a.mother;
         m.pedigree_p2_ = a.father;
         m.age_ = sp.community_.Tick()-a.birth;
-        m.per_trait_[0].phenotype_ = a.phenotype;
+        if (!latent) m.per_trait_[0].phenotype_ = a.phenotype;
+        else if (original<0) m.per_trait_[0].phenotype_ = std::numeric_limits<double>::quiet_NaN();
         m.per_trait_[0].offset_ = 1.;
         if (a.mother!=-1) parents.push_back(parent(a.mother,a.motherRow));
         if (a.father!=-1) parents.push_back(parent(a.father,a.fatherRow));

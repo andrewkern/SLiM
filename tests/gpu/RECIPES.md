@@ -41,6 +41,14 @@ variants of a section. Dependencies are included in execution order.
 "$compare" "$stock" "$gpu" "$out/recheck" --suite recipes-fast --reuse-stock "$out/quick"
 ```
 
+Cached outputs include the VCF file date. For comparisons across days,
+rerun VCF-producing examples with a fresh reference to keep the headers
+in the byte comparison.
+
+```sh
+"$compare" "$stock" "$gpu" "$out/vcf" --suite recipes-standard --only 8.3.7,19.4
+```
+
 ## Complete catalog
 
 The [source folder](../../QtSLiM/recipes) has 212 SLiM models, ten Python

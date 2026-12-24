@@ -156,6 +156,11 @@ def size_observations(stdout, label):
 
 def observations(trial, stdout):
     """Validate the demographic events independently of matching stdout."""
+    if trial.scenario == "bounded":
+        states = size_observations(stdout, "STATE")
+        if [t for t, _ in states] != [7, trial.case.ticks] or min(n for _, n in states) < 4096:
+            raise ValueError("Expected two large survivor cohorts across the mid-run handoff")
+        return dict(min_survivors=min(n for _, n in states), max_survivors=max(n for _, n in states))
     if trial.sex_path:
         sex_cases.check_censuses(stdout)
     ticks = [24, 50, 86, trial.case.ticks if trial.is_nonwf else trial.case.ticks + 1]
@@ -216,6 +221,20 @@ def observations(trial, stdout):
 
 def coverage(trial, mode, record, result, stderr, *, legacy=False, stdout=None):
     case = trial.case
+    if trial.scenario == "bounded":
+        steps = [int(t) for t in re.findall(r"^SPATIAL_BOUNDED (\d+) ", stderr, re.M)]
+        if trial.spatial_path == "fallback":
+            if steps:
+                return "Unexpected resident execution of an unsupported callback"
+            return "" if "SPATIAL_RANGES " in stderr else "Missing ordered range queries during fallback"
+        restores = [int(t) for t in re.findall(r"^SPATIAL_RESTORE (\d+) ", stderr, re.M)]
+        if steps != list(range(1, case.ticks + 1)) or restores != [7, case.ticks]:
+            return f"Expected bounded execution with two handoffs, got steps {steps}, restores {restores}"
+        if case.family == "retry_movement" and mode == "fast" and "SPATIAL_RETRY_MOVEMENT " not in stderr:
+            return "Missing forced movement retry"
+        if ("SPATIAL_BROODS " in stderr) != (mode == "fast"):
+            return "Unexpected source for the brood draws"
+        return ""
     if trial.is_nonwf:
         if result["first_gpu_fitness_tick"] != 1:
             return "Missing initial CUDA fitness batch at the target size"
@@ -350,6 +369,8 @@ def invoke(args, gpu, trial, record, mode, path):
                                     trial.scenario in ("runtime", "fluctuating")))
     if not stock and trial.is_nonwf:
         env["SLIM_GPU_TRACE_FALLBACK"] = "1"
+    if mode == "fast" and case.family == "retry_movement":
+        env["SLIM_GPU_TEST_MOVEMENT_RETRY"] = "1"
     if audit and trial.spatial_path:
         # Keep this suite on the device through each independent tskit
         # cross-check. Replay every gamete and displacement in stock order.
@@ -664,7 +685,7 @@ def main(argv=None):
         fields.extend(BATCH_FIELDS[1:])
         fields.extend(("matching_size_ticks min_survivors max_survivors oldest_age "
                        "first_gpu_fitness_tick first_declined_tick gpu_edge_sorts").split())
-    if any(t.scenario == "spatial" for t in trials):
+    if any(t.scenario in ("spatial", "bounded") for t in trials):
         fields.extend(("xy_positions", "wrapped_births", *GRID_FIELDS))
     if any(t.case.family == sex_cases.DISTANCE_PROBE for t in trials):
         fields.extend(sex_cases.DISTANCE_FIELDS)

@@ -130,7 +130,7 @@ __global__ void wfPack(WFWork w, EdgeColumns sorted, int count, int length) {
 
 // Leaves have no outgoing edges and their sample flags are already final.
 // Count one dependency per edge, including disjoint spans of a child.
-__global__ void wfReady(WFWork w, int n) {
+__global__ void wfReady(WFWork w, int n,bool wideFirst) {
     int p = blockIdx.x*blockDim.x+threadIdx.x;
     if (p >= n || w.nodes[p].first < 0) return;
     if (w.complete && w.covered[p]) w.nodes[p].incoming=w.order[n+p];
@@ -138,7 +138,11 @@ __global__ void wfReady(WFWork w, int n) {
     for (int j=w.nodes[p].first; j<w.nodes[p].stop; ++j)
         waiting += w.nodes[w.edges[j].child].first >= 0;
     w.pending[p] = waiting | (w.nodes[p].stop-w.nodes[p].first>32 ? wideFamily : 0);
-    if (!waiting) w.order[atomicAdd(w.counts,1)] = p;
+    if (!waiting) {
+        bool wide=wideFirst && (w.pending[p]&wideFamily);
+        int i=atomicAdd(w.counts+int(wide),1);
+        w.order[wide ? n-1-i : i]=p;
+    }
 }
 
 // Return the descendant carrying ancestry here and the next change point.
@@ -379,10 +383,12 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
             check(cudaMemcpyAsync(w.order,w.order+n,n*sizeof(int),cudaMemcpyDeviceToDevice));
             wfIncoming<<<(count+255)/256,256>>>(w,count);
         }
-        wfReady<<<(n+255)/256,256>>>(w,n);
+        bool queued=complete && n>=wf_queue::minNodes && count>n && !std::getenv("SLIM_GPU_LEVEL_SWEEP");
+        bool wideFirst=queued && deviceEdges && count>8*n;
+        wfReady<<<(n+255)/256,256>>>(w,n,wideFirst);
         int active=n;
-        if (complete && n>=wf_queue::minNodes && count>n && !std::getenv("SLIM_GPU_LEVEL_SWEEP")) {
-            if (!wf_queue::sweep(w,n,length)) return false;
+        if (queued) {
+            if (!wf_queue::sweep(w,n,length,wideFirst)) return false;
             active=0;
         }
         // Poll once per group of levels. An empty frontier leaves all

@@ -1,5 +1,6 @@
 #pragma once
 #include "gpu/integration/resize.h"
+#include "gpu/integration/eligibility.h"
 #include "gpu/wf/deme_draws.h"
 #include "gpu/wf/deme_layout.h"
 
@@ -108,24 +109,12 @@ struct DemeLoop : DemeLayout {
         int registered;
         chr.MutationRegistry(&registered);
         if (registered || chr.Type()!=ChromosomeType::kA_DiploidAutosome ||
-            !chr.UsingSingleRecombinationMap() || !chr.UsingSingleMutationMap() ||
-            chr.overall_mutation_rate_H_!=0. || chr.last_position_>=INT32_MAX ||
-            chr.using_DSB_model_ || chr.all_recombination_rates_05_) return false;
+            !singleMaps(chr) || chr.overall_mutation_rate_H_!=0.) return false;
         auto *trait=sp.Traits()[0];
-        // At startup cached fitness can still be uniform even when the
-        // first fitness update will install weighted parent tables. The
-        // type's distribution triggers that transition even at rate zero.
-        for (auto *type:sp.MutationTypes())
-            if (!type->all_neutral_DES_ || !type->muttype_all_neutral_mutations_) return false;
-        if (!trait->is_pure_neutral_now_ || !trait->_IndividualOffsetDistributionIsFixed1() ||
-            trait->SubstitutionAccumulationEnabled() || trait->Type()!=TraitType::kMultiplicative ||
-            !trait->HasDirectFitnessEffect() || trait->HasLogisticPostTransform() ||
-            trait->CompositeOffset_F()!=1. || trait->CompositeOffset_M()!=1.) return false;
+        if (!supportedCallbacks(sp.community_) || !neutralFitness(sp) ||
+            !trait->_IndividualOffsetDistributionIsFixed1() || !multiplicativeFitness(*trait,true)) return false;
         if (sp.RecordingTreeSequence() && (!slim_gpu::runtime.use("SLIM_GPU_TREES") ||
             !slim_gpu::runtime.use("SLIM_GPU_WINDOW") || !slim_gpu::runtime.use("SLIM_GPU_SIMPLIFY"))) return false;
-        for (auto *block:sp.community_.AllScriptBlocks())
-            if (block->type_>SLiMEidosBlockType::SLiMEidosInitializeCallback &&
-                block->type_!=SLiMEidosBlockType::SLiMEidosUserDefinedFunction) return false;
 
         clearParents();
         bool resizing=false, migration=false;

@@ -16,8 +16,8 @@ static_assert(scalarLevels==2,"The second scalar sweep leaves its output in the 
 struct Queue {
     int n;
     int *tickets, *nodes, *tail, *head, *remaining;
-    __host__ __device__ Queue(WFWork w,int count)
-        : n(count),tickets(w.order),nodes(w.order+count),tail(w.counts+2*scalarLevels),
+    __host__ __device__ Queue(WFWork w,int count,int depth)
+        : n(count),tickets(w.order),nodes(w.order+count),tail(w.counts+2*depth),
           head(tail+2),remaining(w.counts+128) {} // keep idle polling off the hot counter line
 
     __device__ void release(WFWork w,int p,int lane,int stride) const {
@@ -68,8 +68,9 @@ __global__ void start(WFWork w,Queue q,int workers) {
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     unsigned mask=__ballot_sync(0xffffffffu,i<q.n && w.nodes[i].first>=0);
     if (i>=q.n) return;
-    // Count all parents except those already swept at the two scalar levels.
-    if (!(i&31)) atomicAdd(q.remaining,__popc(mask)-(i ? 0 : w.counts[0]+w.counts[2]));
+    // Dense windows can start with wide families, before scalar levels.
+    int swept=i || q.tail==w.counts ? 0 : w.counts[0]+w.counts[2];
+    if (!(i&31)) atomicAdd(q.remaining,__popc(mask)-swept);
     q.nodes[i]=i<q.tail[0] ? w.order[i] : i>=q.n-q.tail[1] ? w.order[i]+q.n : -1;
     if (i<workers) q.tickets[i]=-1;
 }
@@ -110,27 +111,33 @@ template<bool wide> __device__ void consume(WFWork w,Queue q,int length,int work
     }
 }
 
-__global__ void __launch_bounds__(wideThreads,4) advance(WFWork w,Queue q,int length) {
+__global__ void __launch_bounds__(wideThreads,4) advance(WFWork w,Queue q,int length,int wide) {
     int worker=(blockIdx.x/blocksPerGroup)*workersPerGroup;
     int within=blockIdx.x%blocksPerGroup;
-    if (!within) consume<true>(w,q,length,worker);
-    else consume<false>(w,q,length,worker+1+(within-1)*warps+threadIdx.x/32);
+    if (within<wide) consume<true>(w,q,length,worker+within);
+    else consume<false>(w,q,length,worker+wide+(within-wide)*warps+threadIdx.x/32);
 }
 
-static bool sweep(WFWork w,int n,int length) {
+static bool sweep(WFWork w,int n,int length,bool wideFirst) {
     static const int groups=[] {
         int device=0,sm=0;
         check(cudaGetDevice(&device));
         check(cudaDeviceGetAttribute(&sm,cudaDevAttrMultiProcessorCount,device));
         return std::min(sm,maxGroups);
     }();
-    for (int depth=0;depth<scalarLevels;++depth)
+    int levels=wideFirst ? 0 : scalarLevels;
+    // In a dense spatial window most work belongs to the multi-warp
+    // queue. Keep at least one block for the short families it depends on.
+    int wide=wideFirst ? 3 : 1;
+    if (auto *value=std::getenv("SLIM_GPU_WIDE_BLOCKS"))
+        wide=std::max(1,std::min(blocksPerGroup-1,std::atoi(value)));
+    for (int depth=0;depth<levels;++depth)
         wfAdvance<<<std::min(512,(n+127)/128),128>>>(w,n,depth,length);
-    Queue q(w,n);
+    Queue q(w,n,levels);
     start<<<(n+255)/256,256>>>(w,q,groups*workersPerGroup);
     int remaining=n;
     for (int pass=0;pass<maxDepth;++pass) {
-        advance<<<groups*blocksPerGroup,wideThreads>>>(w,q,length);
+        advance<<<groups*blocksPerGroup,wideThreads>>>(w,q,length,wide);
         int rows;
         check(cudaGetLastError());
         check(cudaMemcpy(&rows,q.remaining,sizeof(int),cudaMemcpyDeviceToHost));

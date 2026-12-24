@@ -8,6 +8,10 @@
 #include "gpu/integration/fitness_timers.h"
 #endif
 
+#ifdef SLIM_GPU_RESIDENT
+namespace spatial { bool cohortActive(); }
+#endif
+
 namespace slim_gpu {
 
 // Make all deferred work visible before a script, a consistency check or

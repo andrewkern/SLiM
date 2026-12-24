@@ -74,7 +74,8 @@ __global__ void swaps(int n,const uint32_t *raw,const int *rejected,int *heads,i
 
 __global__ void permute(int n,const int *targets,const int *heads,const int *next,
                         const int *previous,int *order,const GPUNeighbors *mates,
-                        Ranks *ranks,Birth *pairs,ShuffleResult *result) {
+                        Ranks *ranks,Birth *pairs,ShuffleResult *result,
+                        const unsigned char *eligible,int receivers) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     bool birth = false;
     if (i<n && result->draws>=0) {
@@ -94,30 +95,28 @@ __global__ void permute(int n,const int *targets,const int *heads,const int *nex
         while (k>=0) { j = k; k = first[j]; }
         int parent = previous ? previous[j] : j;
         order[i] = parent;
-        birth = mates[parent].nearest>=0;
-        if (birth) {
-            pairs[i].first = 2*parent;
-            pairs[i].second = 2*mates[parent].nearest;
+        if (eligible) birth=parent<receivers && eligible[parent];
+        else {
+            birth = mates[parent].nearest>=0;
+            if (birth) {
+                pairs[i].first = 2*parent;
+                pairs[i].second = 2*mates[parent].nearest;
+            }
+            if (mates[parent].nearest==GPUNeighbors::Tie) atomicExch(&result->ties,1);
         }
-        if (mates[parent].nearest==GPUNeighbors::Tie) atomicExch(&result->ties,1);
     }
     unsigned mask = __ballot_sync(0xffffffffu,birth);
     if (i%32==0 && i<n) ranks[i/32].flags = mask;
 }
 }
 
-void queueShuffle(int n,uint64_t seed,const int *original,bool reuse,const GPUNeighbors *initial,
-                  const SpatialGridInfo &grid,int pages,ParentSeed start,const WFSingle &model) {
+static void queueOrder(int n,uint64_t seed,const int *original,bool reuse,ShuffleResult *result,
+                       const unsigned char *eligible=nullptr,int receivers=0,Ranks *ranks=nullptr) {
     using namespace permutation;
     auto &w = workspace();
     auto &s = storage();
     const int spare = std::max(64,n/128);
     int words = (n+31)/32;
-    s.births.reserve(n);
-    if (initial) {
-        s.answers.reserve(n);
-        check(cudaMemcpy(s.answers.device,initial,n*sizeof(GPUNeighbors),cudaMemcpyHostToDevice));
-    } else s.query(grid,s.bank[s.current].xy.data,n,true);
     if (original) w.previous.upload(original,n);
     w.heads.reserve(2*n);
     w.target.reserve(n);
@@ -130,16 +129,29 @@ void queueShuffle(int n,uint64_t seed,const int *original,bool reuse,const GPUNe
     w.rejected.reserve(spare);
     w.raw.reserve(n-1+spare);
     // Keep these ranks until inherit() compacts the successful matings.
-    s.order.reserve((2*n+31)/32);
-    auto *result = s.draws.get(pages).shuffle;
+    if (!ranks) {
+        s.order.reserve((2*n+31)/32);
+        ranks=s.order.data;
+    }
     stream<<<blocks(n-1+spare),threads>>>(n,spare,seed,w.local.data,w.base.data,w.raw.data,w.rare.data,w.heads.data);
     reject<<<1,1>>>(n,spare,w.raw.data,w.rare.data,w.rejected.data,result);
     swaps<<<blocks(n),threads>>>(n,w.raw.data,w.rejected.data,w.heads.data,w.target.data,w.next.data,result);
     permute<<<blocks(n),threads>>>(n,w.target.data,w.heads.data,w.next.data,
                                    reuse || original ? w.previous.data : nullptr,w.order.data,
-                                   s.answers.device,s.order.data,s.births.device,result);
-    prefix<<<1,512>>>(s.order.data,words,&result->births);
+                                   s.answers.device,ranks,s.births.device,result,eligible,receivers);
+    prefix<<<1,512>>>(ranks,words,&result->births);
     check(cudaGetLastError());
+}
+
+void queueShuffle(int n,uint64_t seed,const int *original,bool reuse,const GPUNeighbors *initial,
+                  const SpatialGridInfo &grid,int pages,ParentSeed start,const WFSingle &model) {
+    auto &s = storage();
+    s.births.reserve(n);
+    if (initial) {
+        s.answers.reserve(n);
+        check(cudaMemcpy(s.answers.device,initial,n*sizeof(GPUNeighbors),cudaMemcpyHostToDevice));
+    } else s.query(grid,s.bank[s.current].xy.data,n,true);
+    queueOrder(n,seed,original,reuse,s.draws.get(pages).shuffle);
     scanPages(pages,start,model);
 }
 // A queued permutation is speculative until the host confirms that
@@ -151,8 +163,7 @@ ShuffleResult finishShuffle(const CandidatePage *&events) {
     events = view.pages;
     auto result = *view.shuffle;
     if (result.draws>=0 && !result.ties) {
-        std::swap(w.order.data,w.previous.data);
-        std::swap(w.order.capacity,w.previous.capacity);
+        w.order.swap(w.previous);
     }
     return result;
 }

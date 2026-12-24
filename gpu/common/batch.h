@@ -291,12 +291,13 @@ bool simplifyWF(int n, int length, const uint8_t *flags, int count, WFEdge *edge
                 int &output, int mutations, WFMutation *sites, int *siteOrder, bool resident, int cohort=0,
                 const uint8_t *deviceFlags=nullptr, const WFEdge *deviceEdges=nullptr, bool complete=false);
 
-#ifndef __CUDACC__
 #include <chrono>
 #include <cstdio>
+#ifndef __CUDACC__
 // Regular invocations use epoch zero. Independent replicates in a
 // single process get their own counters and first-batch diagnostics.
 inline unsigned &replicateEpoch() { static unsigned epoch = 0; return epoch; }
+#endif
 struct TreeClock {
     using Clock = std::chrono::steady_clock;
     const char *tag;
@@ -311,7 +312,6 @@ struct TreeClock {
             std::chrono::duration<double>(Clock::now()-start).count());
     }
 };
-#endif
 
 // A deferred WF generation has one source per haplosome. Negative cuts
 // denote full inheritance (-1) or explicit multi-event edges (-2).

@@ -10,7 +10,12 @@ if (traceTally) {
                   << " haplosomes " << chromosome->tallied_haplosome_count_ << std::endl;
     over = exceeded;
 }
-if (slim_gpu::runtime.use("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
+// Explicit trait sums depend on mutation-run boundaries. Let SLiM
+// measure its own tally during adaptive tuning so CUDA queue delays
+// cannot change the partition chosen for host trait calculations.
+const bool tuningTraits = p_clock_for_mutrun_experiments && !species_.HasImplicitTrait() &&
+                          chromosome->MutationRunExperimentsEnabled();
+if (!tuningTraits && slim_gpu::runtime.use("SLIM_GPU_TALLY") && species_.Chromosomes().size() == 1 &&
     chromosome->Type() == ChromosomeType::kA_DiploidAutosome &&
     chromosome->tallied_haplosome_count_ > 0 &&
     mutation_block->last_used_index_ >= 0 && mutation_block->last_used_index_ < Batch::maxIDs) {

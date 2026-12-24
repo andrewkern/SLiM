@@ -1,4 +1,4 @@
-"""Deterministic changes to the periodic nonWF model for the spatial suite."""
+"""Deterministic nonWF comparisons for periodic and bounded landscapes."""
 from pathlib import Path
 
 from wf_fuzz_models import Case
@@ -110,3 +110,62 @@ def spatial_cases():
     yield case("spatial_remember", path="remember", extra="""
 29 late() { if (RECORD) sim.treeSeqRememberIndividuals(p1.individuals[0:3]); }
 """)
+
+
+def bounded_cases():
+    """Exercise the ordered loop and boundaries where Eidos must take over."""
+    base = Path(__file__).with_name("nonwf_bounded.slim").read_text()
+    season = """rain = (-cos(community.tick/71*2*PI)+cos((community.tick-1)/71*2*PI))*0.25;
+    SITE.add(rain);
+    SITE.add(abs(min(0.0, min(SITE.gridValues()))));
+    """
+    extra = 'catn("EXTRA " + runif(1));\n    '
+    start = "i4.evaluate(p3);"
+    move = 'p3.deviatePositions(old, "reprising", INF, "n", 0.6);'
+    simple = base[:base.index("    points = born")] + """
+    p3.deviatePositions(born, "reprising", INF, "n", 0.6);
+    i4.evaluate(p3);
+    animals = p3.individuals;
+    crowd = i4.localPopulationDensity(animals);
+    animals.fitnessScaling = 1 / (1 + 0.05 * crowd);
+""" + base[base.index("}\n\nc(7,14)"):]
+    reflect = """if (0.9 > 0) {
+        p3.deviatePositions(p3.individuals, "reflecting", INF, "n", 0.9);
+    }
+    """
+    # Read both text and the unrounded log value back in Eidos. This
+    # makes them part of the stdout comparison, even on a cache hit.
+    output = base.replace('sim.addSubpop("p3", N);', '''sim.addSubpop("p3", N);
+    defineConstant("BASE", "points");
+    log = community.createLogFile("density.log", logInterval=4);
+    log.addCycle();
+    log.addCustomColumn("juveniles", "i4.evaluate(p3); mean(i4.localPopulationDensity(p3.subsetIndividuals(maxAge=MAT-1)));");
+    defineGlobal("READER", log);''')
+    output = output.replace('    catn("STATE "', '''    catn(readFile("points-5.txt"));
+    catn(format("%.17g", READER.getValue("juveniles")));
+    catn("STATE "''') + """
+5 late() {
+    rows = "stage|x|y";
+    parents = p3.subsetIndividuals(minAge=MAT+1);
+    n1 = size(parents);
+    rows = c(rows, rep("older|", n1) + parents.x + rep("|", n1) + parents.y);
+    rest = p3.subsetIndividuals(maxAge=MAT);
+    n2 = size(rest);
+    rows = c(rows, rep("young|", n2) + rest.x + rep("|", n2) + rest.y);
+    path = BASE + "-" + community.tick + ".txt";
+    if (!writeFile(path, rows)) stop("write failed");
+}
+"""
+    for i, (family, age, path, script) in enumerate((
+        ("static_map", True, "resume", base),
+        ("season", True, "resume", base.replace(start, season + start)),
+        ("two_distances", True, "resume", base.replace(move, move.replace("0.6", "0.4"))),
+        ("shifted", False, "resume", simple),
+        ("reflect", False, "resume", simple.replace("i8.evaluate", reflect + "i8.evaluate")),
+        ("extra_draw", True, "fallback", base.replace(start, extra + start)),
+        ("other_radius", True, "fallback", base.replace("3*0.6", "3*0.4")),
+        ("aliased_local", True, "fallback", base.replace("quality", "density")),
+        ("age_output", True, "resume", output),
+        ("retry_movement", True, "resume", base),
+    )):
+        yield 8303, path, Case(family, 84001 + i, 1, 14, script, ("AGE=T" if age else "AGE=F",))

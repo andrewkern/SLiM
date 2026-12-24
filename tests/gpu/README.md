@@ -17,6 +17,7 @@ out=$(mktemp -d)
 tests/gpu/slim-wf-compare "$stock" "$gpu" "$out/fast" --fast
 tests/gpu/slim-wf-compare "$stock" "$gpu" "$out/sex" --suite sex
 tests/gpu/slim-wf-compare "$stock" "$gpu" "$out/spatial" --suite spatial
+tests/gpu/slim-wf-compare "$stock" "$gpu" "$out/bounded" --suite bounded
 tests/gpu/slim-wf-compare "$stock" "$gpu" "$out/examples" --suite recipes-fast
 ```
 
@@ -31,6 +32,10 @@ the archived references.
 The [separate-sex checks](WF_EQUIVALENCE.md#separate-sexes) cover
 weighted and neutral parent draws, female-only reproduction, mate
 choice and different dispersal distances for daughters and sons.
+
+The [bounded habitat checks](WF_EQUIVALENCE.md#bounded-habitats) use
+a small in-memory map, age constraints and forced host handoffs. They
+require a compatible Eidos SIMD tier and no external model data.
 
 The [manual examples](RECIPES.md) have their own
 [Python requirements](requirements-recipes.txt). Use `--suite recipes-fast`
@@ -62,7 +67,8 @@ python3 tests/gpu/verify_resident.py "$stock" "$gpu" "$cache/snapshots" \
 ```
 
 The [on-device checks](WF_EQUIVALENCE.md#on-device-checks) exercise
-the GSL alias table and spatial output formatting without a stock binary.
+the GSL alias table, diploid merge, spatial output formatting and
+ordered neighbor searches without a stock binary.
 The CTest harness checks can run on a CPU-only machine. To include
 the plot tests, install Matplotlib and run
 `python3 -m unittest discover -s tests/gpu`.

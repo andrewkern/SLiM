@@ -11533,7 +11533,13 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 			DisconnectCopiedSharedTables(chromosome_tables);
 		
 		// Sort and deduplicate; we don't need to do this if we simplified above, since simplification does these steps
+#ifdef SLIM_GPU_RESIDENT
+		slim_gpu::TreeTransfer transfer;
+		const bool deviceOutput = spatial::exportTree(*this, output_tables, p_simplify, slim_gpu::streamingTarget(transfer));
+		if (!deviceOutput && !p_simplify)
+#else
 		if (!p_simplify)
+#endif
 		{
 			int flags = TSK_NO_CHECK_INTEGRITY;
 #if DEBUG
@@ -11549,7 +11555,6 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 		
 		// Add in the mutation.parent information; valid tree sequences need parents, but we don't keep them while running
 #ifdef SLIM_GPU_RESIDENT
-		const bool deviceOutput = p_simplify && spatial::exportTree(*this, output_tables);
 		if (!deviceOutput)
 			ret = slim_gpu::buildTreeIndex(output_tables, wfRecords().exports != last_gpu_export);
 #else
@@ -11673,7 +11678,11 @@ void Species::WriteTreeSequence(std::string &p_recording_tree_path, bool p_simpl
 			else
 				output_path = resolved_user_path + "/chromosome_" + chromosome->Symbol() + ".trees";
 			
+#ifdef SLIM_GPU_RESIDENT
+			ret = slim_gpu::dumpSpatialTree(output_tables, output_path.c_str(), deviceOutput, transfer);
+#else
 			ret = tsk_table_collection_dump(&output_tables, output_path.c_str(), 0);
+#endif
 			if (ret < 0) handle_error("tsk_table_collection_dump", ret);
 		}
 		

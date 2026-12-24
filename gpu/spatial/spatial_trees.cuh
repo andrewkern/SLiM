@@ -15,19 +15,18 @@ void readStack(int offset,int count,int *ids) {
 // Simplified edges already have the tskit secondary order (parent
 // time, parent, child). Use that order for insertions and its reverse
 // for removals. A stable radix sort on the endpoint completes each index.
-__global__ void indexKeys(const WFEdge *edges,int n,bool reverse,uint64_t *keys,int *rows) {
+__global__ void indexKeys(const double *endpoint,int n,bool reverse,uint64_t *keys,int *rows) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=n) return;
     int j = reverse ? n-i-1 : i;
-    keys[i] = reverse ? edges[j].right : edges[j].left;
+    keys[i] = uint64_t(endpoint[j]);
     rows[i] = j;
 }
 static void indexes(int n,int length,TableColumns out) {
     auto &w = edgeWorkspace();
     w.reserve(n);
     for (int reverse=0;reverse<=1;++reverse) {
-        auto *edges = wf_records::storage().edges.data;
-        indexKeys<<<blocks(n),threads>>>(edges,n,reverse,w.keys,w.a);
+        indexKeys<<<blocks(n),threads>>>(reverse ? out.right : out.left,n,reverse,w.keys,w.a);
         size_t bytes = w.bytes;
         int *dest = reverse ? out.removal : out.insertion;
         check(cub::DeviceRadixSort::SortPairs(w.scratch,bytes,w.keys,w.sorted,w.a,dest,n,
@@ -47,7 +46,7 @@ __device__ int parentRow(int64_t id,const Family *family,int n) {
 }
 __global__ void emitTables(int n,int e,int live,const WFRecordedNode *nodes,const WFEdge *edges,
                            const Member *values,const double2 *xy,const Family *family,
-                           bool sorted,TableColumns out) {
+                           bool sorted,const int *order,TableColumns out) {
     int i = blockIdx.x*blockDim.x+threadIdx.x;
     if (!i) out.offset[0] = 0;
     if (i<n) {
@@ -61,7 +60,7 @@ __global__ void emitTables(int n,int e,int live,const WFRecordedNode *nodes,cons
         out.offset[i+1] = 9u*(i+1);
     }
     if (i<e) {
-        WFEdge a = edges[i];
+        WFEdge a = edges[order ? order[i] : i];
         out.parent[i] = a.parent;
         out.child[i] = a.child;
         out.left[i] = a.left;
@@ -75,7 +74,40 @@ __global__ void emitTables(int n,int e,int live,const WFRecordedNode *nodes,cons
                        sorted ? parentRow(f.father,family,live) : -1};
     }
 }
-TableColumns readTables(int n,int e,int length,int live,bool sorted) {
+// Unsimplified recording may start with a sorted prefix followed by
+// interleaved crossover segments. Build the full permutation without
+// changing the live history (another output may follow this one).
+__global__ void rawKeys(int n,const WFEdge *edges,const WFRecordedNode *nodes,int *order,
+                        uint64_t *keys,int shift,int tick) {
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    if (!tick) {
+        order[i]=i;
+        auto row=edges[i];
+        keys[i]=(uint64_t(row.child)<<shift)|unsigned(row.left);
+    } else {
+        auto id=edges[order[i]].parent;
+        keys[i]=(uint64_t(tick+int(nodes[id].time))<<shift)|unsigned(id);
+    }
+}
+static int *rawOrder(const History &h) {
+    auto &w=edgeWorkspace();
+    auto &t=wf_records::storage();
+    int ids=32-__builtin_clz(unsigned(h.nodes-1));
+    int left=32-__builtin_clz(unsigned(h.length));
+    int tick=int(-h.generation.time);
+    int times=32-__builtin_clz(unsigned(tick));
+    size_t bytes=w.bytes;
+    rawKeys<<<blocks(h.edges),threads>>>(h.edges,t.edges.data,t.nodes.data,w.a,w.keys,left,0);
+    check(cub::DeviceRadixSort::SortPairs(w.scratch,bytes,w.keys,w.sorted,w.a,w.b,h.edges,0,ids+left));
+    bytes=w.bytes;
+    rawKeys<<<blocks(h.edges),threads>>>(h.edges,t.edges.data,t.nodes.data,w.b,w.keys,ids,tick);
+    check(cub::DeviceRadixSort::SortPairs(w.scratch,bytes,w.keys,w.sorted,w.b,w.a,h.edges,0,ids+times));
+    return w.a;
+}
+TableColumns readTables(const History &h,int live,bool sorted,bool raw,TableColumns target,
+                        slim_gpu::TreeTransfer *transfer) {
+    int n=h.nodes,e=h.edges;
     static GPUTransfer<unsigned char,false> buffer;
     auto layout = [&](void *memory,TableColumns &out) {
         GPUBufferLayout l(memory);
@@ -84,16 +116,14 @@ TableColumns readTables(int n,int e,int length,int live,bool sorted) {
         l.take(out.population,n);
         l.take(out.metadata,9ull*n);
         l.take(out.offset,n+1);
-        l.take(out.parent,e);
-        l.take(out.child,e);
-        l.take(out.left,e);
-        l.take(out.right,e);
-        l.take(out.insertion,live ? e : 0);
-        l.take(out.removal,live ? e : 0);
+        l.take(out.parent,live ? 0 : e);
+        l.take(out.child,live ? 0 : e);
+        l.take(out.left,live ? 0 : e);
+        l.take(out.right,live ? 0 : e);
         l.take(out.live,live);
         return l.bytes;
     };
-    TableColumns host, device;
+    TableColumns host{}, device{};
     size_t bytes = layout(nullptr,device);
     buffer.reserveInitialized(bytes);
     layout(buffer.device,device);
@@ -101,11 +131,35 @@ TableColumns readTables(int n,int e,int length,int live,bool sorted) {
     auto &t = wf_records::storage();
     auto &s = storage();
     auto &b = s.bank[s.current];
+    auto &w=edgeWorkspace();
+    if (live && e) {
+        w.reserve(e);
+        device.parent=w.in.parent;
+        device.child=w.in.child;
+        device.left=w.in.left;
+        device.right=w.in.right;
+        device.insertion=w.out.parent;
+        device.removal=w.out.child;
+    }
+    auto *order=raw && e ? rawOrder(h) : nullptr;
     emitTables<<<blocks(std::max(n,e)),threads>>>(n,e,live,t.nodes.data,t.edges.data,
-        b.values.data,b.xy.data,b.families.data,sorted,device);
-    if (live && e) indexes(e,length,device);
+        b.values.data,b.xy.data,b.families.data,sorted,order,device);
+    if (live && e) indexes(e,h.length,device);
     check(cudaGetLastError());
     buffer.receive(bytes);
+    if (live && e) {
+        slim_gpu::TreeTransfer now;
+        auto &copy=transfer ? *transfer : now;
+        copy.bind(target.parent,device.parent,e);
+        copy.bind(target.child,device.child,e);
+        copy.bind(target.left,device.left,e);
+        copy.bind(target.right,device.right,e);
+        copy.bind(target.insertion,device.insertion,e);
+        copy.bind(target.removal,device.removal,e);
+        if (!transfer) now.materialize();
+        host.insertion=target.insertion;
+        host.removal=target.removal;
+    }
     check(cudaStreamSynchronize(nullptr));
     return host;
 }
@@ -118,7 +172,8 @@ struct Records {
     WFRecordedNode *nodes;
     WFEdge *edges;
 };
-__device__ void origins(int i,Birth b,const Member *adults,int size,History h,Records r) {
+__device__ void origins(int i,Birth b,const Member *adults,int size,History h,Records r,
+                        const WFEdit *segments,const int *cuts) {
     auto *family = r.family;
     auto *nodes = r.nodes;
     auto *edges = r.edges;
@@ -132,7 +187,17 @@ __device__ void origins(int i,Birth b,const Member *adults,int size,History h,Re
         int src = j ? b.second : b.first;
         int k = 2*i+j;
         nodes[h.nodes+k] = {row.time,2*row.pid+k,row.pop,sample | row.vacant[j]};
-        edges[h.edges+k] = {0,h.length,adults[src/2].node+(src&1),h.nodes+k};
+        if (segments) {
+            // The unsimplified table is also observable. A dense
+            // breakpoint schedule supplies the offset of every gamete.
+            auto op = segments[k];
+            int base = adults[src/2].node;
+            for (int a=0;a<=op.cuts;++a) {
+                int left = a ? cuts[op.cut+a-1] : 0;
+                int right = a==op.cuts ? h.length : cuts[op.cut+a];
+                edges[h.edges+k+op.cut+a] = {left,right,base+((src^a)&1),h.nodes+k};
+            }
+        } else edges[h.edges+k] = {0,h.length,adults[src/2].node+(src&1),h.nodes+k};
     }
 }
 // The primary edge is dense, the remaining edges have one slot per
@@ -195,7 +260,7 @@ bool reduceTrees(History &h,int size,int mutations,WFMutation *sites,int *order)
     auto &t = wf_records::storage();
     auto &sort = edgeWorkspace();
     int n = h.nodes, count = h.edges;
-    if (!count || !size || n>(1<<24) || count>(1<<24) || mutations>(1<<24)) return false;
+    if (!count || !size || !treeSimplifyFits(n,count,mutations,true)) return false;
     t.reserve(n,n);
     s.samples.reserve(n);
     Member *members = s.bank[s.current].values.data;
@@ -211,7 +276,7 @@ bool reduceTrees(History &h,int size,int mutations,WFMutation *sites,int *order)
     size_t scratch = sort.bytes;
     check(cub::DeviceRadixSort::SortPairs(sort.scratch,scratch,sort.keys,sort.sorted,sort.a,sort.b,count,0,bits));
     int kept = 0;
-    if (!simplifyWF(n,h.length,nullptr,count,nullptr,kept,mutations,sites,order,true,0,s.samples.data,t.edges.data))
+    if (!simplifyWF(n,h.length,nullptr,count,nullptr,kept,mutations,sites,order,true,0,s.samples.data,t.edges.data,h.complete))
         return false;
     // The device result has been accepted. Only now replace the input.
     auto w = wfStorage().w;
@@ -224,8 +289,7 @@ bool reduceTrees(History &h,int size,int mutations,WFMutation *sites,int *order)
                                                t.edges.data,kept,mutations);
     mapSamples<<<blocks(size),threads>>>(size,members,t.index.data);
     check(cudaGetLastError());
-    std::swap(t.output.data,t.nodes.data);
-    std::swap(t.output.capacity,t.nodes.capacity);
+    t.output.swap(t.nodes);
     check(cudaMemcpy(&h.nodes,t.index.data+n-1,sizeof(int),cudaMemcpyDeviceToHost));
     h.edges = kept;
     if (mutations) check(cudaMemcpy(sites,w.mut,mutations*sizeof(WFMutation),cudaMemcpyDeviceToHost));

@@ -1,5 +1,7 @@
 #pragma once
 #include "gpu/spatial/spatial_schedule.h"
+#include "gpu/integration/tree_columns.h"
+#include "gpu/spatial/ordered/broods.h"
 #include "trait.h"
 #include "mutation_run.h"
 #include "gpu/common/resident_pool.h"
@@ -21,6 +23,25 @@ struct Residents {
     InteractionType *interaction = nullptr;
 #include "gpu/spatial/spatial_records.inc"
     int size = 0, steps = 0, compactAt = 0;
+    bool latent = false;
+    int selectedSite = -1, selectedSlot = -1;
+    int deceased = 0, deceasedFemales = 0;
+    Summary stats{};
+    Landscape landscape;
+    Levels levels;
+    EidosGlobalStringID densityID{};
+    struct PendingMean {
+        LogFile *file=nullptr;
+        std::string key;
+        int n=0,females=0;
+        Ages ages{};
+    } pendingMean;
+    void resolveMean();
+    bool acceptsAllele(const Schedule &plan) const {
+        auto *m=plan.weighted.allele;
+        return !m || (selectedSlot>=0 &&
+            m==plan.deme->population_.mutation_block_->mutation_buffer_+selectedSlot);
+    }
     IndividualSex sexAt(int i) const {
         return grid.females<0 ? IndividualSex::kHermaphrodite :
             (i<grid.females ? IndividualSex::kFemale : IndividualSex::kMale);
@@ -67,8 +88,8 @@ struct Residents {
     }
     static bool safe(const Schedule &plan, const SpatialGridInfo &bounds,int n) {
         auto &p = *plan.deme;
-        return n>=2 && n<=INT_MAX/18 && bounds.density && bounds.width==p.bounds_x1_ &&
-            bounds.height==p.bounds_y1_ &&
+        return n>=2 && n<=INT_MAX/18 && bounds.density && bounds.width==p.bounds_x1_-p.bounds_x0_ &&
+            bounds.height==p.bounds_y1_-p.bounds_y0_ &&
             std::max(plan.mating.sd,plan.mating.sonSD)<=std::min(bounds.width,bounds.height) &&
             (!plan.mating.countWraps || (p.tag_value_!=SLIM_TAG_UNSET_VALUE && p.tag_value_<=INT64_MAX-n));
     }
@@ -78,9 +99,17 @@ struct Residents {
             if (answers[i].nearest==GPUNeighbors::Tie) return false;
         return true;
     }
+#include "gpu/spatial/weighted_draws.inc"
+    uint64_t rows(const tsk_table_collection_t &t) const {
+        return active() && history.length && &sub->species_.treeseq_[0].tables_==&t ?
+            uint64_t(history.nodes)+history.edges : 0;
+    }
     bool resume(Schedule &plan) {
         if (!active()) return true;
         if (plan.deme!=sub || interaction!=plan.mating.interaction || !safe(plan,grid,size)) return false;
+        if (plan.bounded!=bounded) return false;
+        if (bounded) return acceptsAllele(plan) && landscape.map==plan.landscape.map &&
+            plan.model.maturation==landscape.surface.maturation;
         TreeClock timer("spatial_mates");
         rates(*sub->species_.Chromosomes()[0]);
         if (parallelOrder()) {
@@ -97,10 +126,14 @@ struct Residents {
         auto &p = *plan.deme;
         int n = p.parent_subpop_size_;
         if (n<2) return false;
-        if (plan.sexual) {
+        bounded = plan.bounded;
+        founders = bounded && p.parent_individuals_[0]->age_==0;
+        if (plan.sexual || bounded) {
             grid = plan.matingGrid;
-            grid.females = p.parent_first_male_index_;
-            if (grid.females<0 || grid.females>n) return false;
+            if (plan.sexual) {
+                grid.females = p.parent_first_male_index_;
+                if (grid.females<0 || grid.females>n) return false;
+            }
         } else {
             plan.neighbors = spatialMates(plan.mating.interaction,&p,n,grid);
             if (!unique(plan.neighbors,n)) return false;
@@ -110,6 +143,20 @@ struct Residents {
         auto &chr = *p.species_.Chromosomes()[0];
         int count, slots = block.last_used_index_+1;
         auto *registry = chr.MutationRegistry(&count);
+        if (bounded && count>1) return false;
+        selectedSite=selectedSlot=-1;
+        if (bounded && count) {
+            selectedSlot=registry[0];
+            const auto &m=block.mutation_buffer_[selectedSlot];
+            auto &info=block.TraitInfoForIndex(selectedSlot)[0];
+            if (!std::isfinite(info.homozygous_effect_) || !std::isfinite(info.heterozygous_effect_)) return false;
+            selectedSite=int(m.position_);
+        }
+        if (!acceptsAllele(plan)) return false;
+        latent=bounded && p.species_.Traits()[0]->trait_all_neutral_mutations_;
+        stats={};
+        int maturation=plan.model.maturation;
+        if (maturation && !levels.load(*plan.landscape.map)) return false;
         std::vector<Entry> entries(slots);
         for (int i=0;i<count;++i) entries[registry[i]] = effect(block,registry[i]);
         Arrival *cohort = arrivalBuffer(n);
@@ -121,12 +168,19 @@ struct Residents {
         for (int i=0;i<n;++i) {
             auto &ind = *p.parent_individuals_[i];
             auto &a = cohort[i];
-            if (ind.trait_info_[0].offset_!=1. || std::isnan(ind.trait_info_[0].phenotype_) ||
+            if (bounded && (ind.age_==0)!=founders) return false;
+            if (maturation) {
+                if (i && i!=grid.females && ind.age_>p.parent_individuals_[i-1]->age_) return false;
+                if (ind.age_>maturation)
+                    ++(i<grid.females ? stats.ages.mature.females : stats.ages.mature.males);
+            }
+            if (ind.trait_info_[0].offset_!=1. || (!bounded && std::isnan(ind.trait_info_[0].phenotype_)) ||
                 ind.age_<0 || ind.age_>INT_MAX/2) return false;
             a.point = {ind.spatial_x_,ind.spatial_y_};
-            if (plan.sexual && (ind.sex_!=sexAt(i) ||
-                !(a.point.x>=0. && a.point.x<=grid.width && a.point.y>=0. && a.point.y<=grid.height))) return false;
-            a.member = {ind.trait_info_[0].phenotype_,ind.cached_fitness_UNSAFE_,
+            if ((plan.sexual || bounded) && (ind.sex_!=sexAt(i) ||
+                !(a.point.x>=p.bounds_x0_ && a.point.x<=p.bounds_x1_ &&
+                  a.point.y>=p.bounds_y0_ && a.point.y<=p.bounds_y1_))) return false;
+            a.member = {bounded ? 1. : ind.trait_info_[0].phenotype_,ind.cached_fitness_UNSAFE_,
                         tick-ind.age_,i,ind.mean_parent_age_,p.species_.RecordingTreeSequence() ? ind.TskitNodeIdBase() : 0};
             for (int j=0;j<2;++j) {
                 auto *run = ind.haplosomes_[j]->mutruns_[0];
@@ -152,7 +206,7 @@ struct Residents {
             }
         }
         upload(n,int(raw.size()),longest,raw.data(),selected.data(),slots,entries.data());
-        if (plan.sexual) {
+        if (plan.sexual && !bounded) {
             // The ordinary snapshot includes all neighbors. Build the
             // male-only grid before consuming the callback shuffle.
             plan.neighbors = mates(n,grid);
@@ -160,6 +214,9 @@ struct Residents {
             if (trace) std::fprintf(stderr,"SPATIAL_GRID nearest %d\n",n);
         }
         if (!loadRecords(p,n)) return false;
+        landscape=plan.landscape;
+        if (maturation) uploadLevels(levels.values.data(),int(levels.values.size()),levels.cells.data(),int(levels.cells.size()));
+        else if (landscape.map) uploadSurface(landscape.map->values_,landscape.surface.count());
         sub = &p;
         interaction = plan.mating.interaction;
         size = n;
@@ -168,7 +225,7 @@ struct Residents {
         allowSubstitutions = false;
         for (auto *type : p.species_.MutationTypes()) allowSubstitutions |= type->convert_to_substitution_;
         rates(chr);
-        resident_pool::begin(p.population_,sub,chr,count,registry);
+        if (!bounded) resident_pool::begin(p.population_,sub,chr,count,registry);
         if (wfPool().active()) {
             const int offset = tick-p.species_.community_.tree_seq_tick_;
             wfPool().write = [this,offset](bool liveOnly) {
@@ -200,19 +257,22 @@ struct Residents {
     bool pendingShuffle = false;
     uint64_t seed32 = 0;
     ParentSeed seed64{};
-    void enqueue(const GPUNeighbors *initial) {
-        auto &sp = sub->species_;
-        const int *original = nullptr;
-        if (!shuffled && sp.shuffle_buf_size_==size) {
-            original = sp.shuffle_buffer_;
+    // SLiM retains a same-sized permutation across shuffles. After
+    // entry the device owns it until syncShuffle() returns it to SLiM.
+    const int *initialOrder() const {
+        auto &sp=sub->species_;
+        if (shuffled || sp.shuffle_buf_size_!=size) return nullptr;
+        auto *order=sp.shuffle_buffer_;
 #if DEBUG_SHUFFLE_BUFFER()
-            ++original;
+        ++order;
 #endif
-        }
+        return order;
+    }
+    void enqueue(const GPUNeighbors *initial) {
         pagesReady = (size*5)/wfPageSize+1;
         seed32 = ShuffleEngine(EIDOS_32BIT_RNG(0)).state();
         seed64 = PairEngine(EIDOS_64BIT_RNG(0)).checkpoint();
-        queueShuffle(size,seed32,original,shuffled==size,initial,grid,pagesReady,seed64,spec);
+        queueShuffle(size,seed32,initialOrder(),shuffled==size,initial,grid,pagesReady,seed64,spec);
         pendingShuffle = true;
     }
     bool deviceShuffle(Schedule &plan,int &births) {
@@ -238,6 +298,7 @@ struct Residents {
         // callbacks or data reads remain. Host consumers request a flush.
         if (std::getenv("SLIM_GPU_FLUSH_ON_EXIT")) restore(tick);
         else if (active()) wfPool().finish();
+        pendingMean.file=nullptr;
         sub = nullptr;
         pendingShuffle = false;
         shuffled = 0;
@@ -245,6 +306,7 @@ struct Residents {
     void restore(int tick) {
         if (!active()) return;
         TreeClock timer("spatial_restore");
+        resolveMean();
         pendingShuffle = false;
         syncShuffle();
         wfPool().finish();
@@ -253,10 +315,20 @@ struct Residents {
         auto &context = chr.ChromosomeMutationRunContextForMutationRunIndex(0);
         std::vector<int> raw;
         const Arrival *cohort = download(size,&raw);
+        if (landscape.surface.maturation) {
+            for (size_t j=0;j<levels.cells.size();++j)
+                landscape.map->values_[j]=levels.values[levels.cells[j]];
+        } else if (landscape.map) downloadSurface(landscape.map->values_,landscape.surface.count());
         if (history.length) {
             writeRecords();
             families.resize(size);
             readFamilies(size,families.data());
+            if (p.species_.PedigreesEnabledByUser()) {
+                std::vector<int> output(deceased);
+                readDeceased(deceased,output.data());
+                p.lifetime_reproductive_output_F_.assign(output.begin(),output.begin()+deceasedFemales);
+                p.lifetime_reproductive_output_MH_.assign(output.begin()+deceasedFemales,output.end());
+            }
         }
         auto &parents = p.parent_individuals_;
         std::unordered_map<int,MutationRun *> runs;
@@ -289,7 +361,9 @@ struct Residents {
             ind->fitness_scaling_ = 1.;
             ind->spatial_x_ = a.point.x;
             ind->spatial_y_ = a.point.y;
-            ind->trait_info_[0].phenotype_ = a.member.phenotype;
+            // Pure neutral fitness does not demand a phenotype. Preserve
+            // the original cache (or a newborn's unevaluated NaN).
+            if (!latent) ind->trait_info_[0].phenotype_ = a.member.phenotype;
             ind->cached_fitness_UNSAFE_ = a.member.fitness;
             for (int j=0;j<2;++j) {
                 auto r = a.copies[j];
@@ -427,7 +501,9 @@ struct Residents {
         auto &chr = *species.Chromosomes()[0];
         auto &pop = p.population_;
         auto &rng = EIDOS_64BIT_RNG(0);
-        int births = draws(plan,tick);
+        prepared=false;
+        int births = bounded ? weightedDraws(plan) : draws(plan,tick);
+        int breaks = prepared ? packedCuts : int(cuts.size());
         int candidates = size+births;
         if (plan.label)
             SLIM_OUTSTREAM << plan.label->token_->token_string_ << tick << " " << candidates << std::endl;
@@ -436,32 +512,45 @@ struct Residents {
         auto *registry = registryFor(chr,length);
         int slots = pop.mutation_block_->last_used_index_+1;
         if (history.length) birthNodes(births);
-        auto competition = plan.sexual ? plan.densityGrid : grid;
+        auto competition = (plan.sexual || bounded) ? plan.densityGrid : grid;
         competition.females = grid.females;
-        Demography d{tick,size,births,plan.capacity,plan.area,competition,PairEngine(rng).checkpoint(),history,drawPlan,deviceOrder,allowSubstitutions};
+        Demography d{tick,size,births,plan.capacity,plan.area,competition,PairEngine(rng).checkpoint(),history,drawPlan,deviceOrder,allowSubstitutions,bounded,prepared,species.PedigreesEnabledByUser(),selectedSite,plan.landscape.surface};
         Result result;
         {
             TreeClock timer("spatial_device");
-            result = evolve(d,slots,registry,length,edits.data(),int(edits.size()),cuts.data(),int(cuts.size()),
-                            added.data(),int(added.size()),shifts.data());
+            result=evolve(d,slots,registry,length,edits.data(),int(edits.size()),cuts.data(),breaks,
+                              added.data(),int(added.size()),shifts.data());
         }
         if (trace) {
+            if (bounded) std::fprintf(stderr,"SPATIAL_BOUNDED %d %d %d\n",tick,size,births);
             std::fprintf(stderr,"SPATIAL_MATING %d %d %d\n",tick,size,births);
             std::fprintf(stderr,"SPATIAL_GRID counts %d\n",candidates);
             std::fprintf(stderr,"FITNESS_BATCH %d %d %d\n",tick,candidates,births);
             std::fprintf(stderr,"SPATIAL_STEP %d %d %d %d %d %d %d\n",tick,size,births,
-                         result.summary.survivors,result.summary.draws,int(added.size()),int(cuts.size()));
+                         result.summary.survivors,result.summary.draws,int(added.size()),breaks);
             if (plan.sexual)
                 std::fprintf(stderr,"SPATIAL_SEX %d %d %d %d %d %d\n",tick,grid.females,
                              result.summary.candidateFemales-grid.females,result.summary.females,
                              int(sparse),int(deviceOrder));
         }
+        stats=result.summary;
+        if (landscape.map) plan.landscape.report(species.Cycle(),candidates,stats.habitat);
+        if (plan.model.maturation) {
+            levels.advance(plan.landscape.surface);
+            densityID=plan.model.neighbors->SymbolTableEntry().first;
+        }
+        deceased=candidates-stats.survivors;
+        deceasedFemales=plan.sexual ? stats.candidateFemales-stats.females : 0;
         bool convert = willSubstitute(result,registry,length);
         rng.advance(result.summary.draws);
         if (plan.mating.countWraps) p.tag_value_ += result.summary.wrapped;
         size = result.summary.survivors;
         if (plan.sexual) grid.females = result.summary.females;
         ++steps;
+        if (bounded && prepared && plan.model.maturation && plan.model.deferParents && size>=2) {
+            TreeClock timer("spatial_prefetch_broods");
+            deviceBroods(plan,true);
+        }
         // While the CPU records mutations and retires extinct alleles,
         // the GPU can search the new cohort without touching either RNG.
         if (deviceOrder && !convert && size>=2 && size<(1<<22) &&
@@ -472,7 +561,7 @@ struct Residents {
         if (history.length) {
             if (history.mutations && !added.empty()) birthStates(result.stacks);
             history.nodes += 2*births;
-            history.edges += 2*births+int(cuts.size());
+            history.edges += 2*births+breaks;
         }
         species.has_recalculated_fitness_ = false;
         species.all_trait_values_NAN_ = false;
@@ -481,7 +570,7 @@ struct Residents {
         chr.total_haplosome_count_ = chr.tallied_haplosome_count_ = 2*size;
         {
             TreeClock timer("spatial_registry");
-            if (convert || !size) {
+            if (convert || !size || (selectedSite>=0 && !stats.copies)) {
                 // Substitutions also edit the surviving runs. Return those
                 // to SLiM before it processes the fixation.
                 restore(tick);
@@ -499,7 +588,7 @@ struct Residents {
                 scan.removed = nullptr;
             }
         }
-        if (history.edges>(1<<24)) restore(tick);
+        if (active() && !treeSimplifyFits(history.nodes,history.edges,0,true)) restore(tick);
         if (active() && result.summary.arena.used>compactAt) {
             TreeClock timer("spatial_compact");
             int used;
@@ -513,10 +602,15 @@ struct Residents {
     }
 };
 inline Residents &residents() { static Residents s; return s; }
-bool exportTree(Species &sp,tsk_table_collection_t &t) {
+bool cohortActive() { return residents().active(); }
+uint64_t recordedRows(const tsk_table_collection_t &t) { return residents().rows(t); }
+bool exportTree(Species &sp,tsk_table_collection_t &t,bool simplify,slim_gpu::TreeTransfer *transfer) {
     auto &state = residents();
     if (!state.active() || &state.sub->species_!=&sp || !state.history.length) return false;
-    state.output(t);
+    if (!simplify && !state.rawExportable()) return false;
+    if (simplify || state.history.edges<(1<<20) || std::getenv("SLIM_GPU_CHECK_TREES"))
+        transfer=nullptr;
+    state.output(t,!simplify,transfer);
     return true;
 }
 bool trySimplify(Species &sp) {

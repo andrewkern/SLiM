@@ -29,6 +29,9 @@
 #include "community.h"
 #include "species.h"
 #include "subpopulation.h"
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/integration/spatial_log.h"
+#endif
 
 
 //
@@ -411,6 +414,9 @@ void LogFile::AppendNewRow(void)
 		{
 			EidosValue_SP generated_value;
 			
+#ifdef SLIM_GPU_RESIDENT
+			if (!spatial::generateColumn(generator, generated_value, *this, column_names_[column_index], float_precision_, column_index == 0))
+#endif
 			switch (generator.type_)
 			{
 				case LogFileGeneratorType::kGenerator_Cycle:

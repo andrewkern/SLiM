@@ -11,12 +11,6 @@
 #include "gsl_randist.h"
 #include "gpu/common/batch.h"
 
-static void check(cudaError_t status) {
-    if (status!=cudaSuccess) {
-        std::fprintf(stderr,"%s\n",cudaGetErrorString(status));
-        std::exit(1);
-    }
-}
 #include "gpu/wf/wf_alias.cuh"
 
 // Exercise both the parallel pairing conditions and their boundaries.

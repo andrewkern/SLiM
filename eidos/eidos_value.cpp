@@ -20,6 +20,9 @@
 #include "eidos_value.h"
 #include "eidos_functions.h"
 #include "eidos_sorting.h"
+#ifdef SLIM_GPU_RESIDENT
+#include "gpu/common/large_pages.h"
+#endif
 #include "eidos_interpreter.h"
 #include "eidos_call_signature.h"
 #include "eidos_property_signature.h"
@@ -1688,6 +1691,9 @@ EidosValue_Float *EidosValue_Float::reserve(size_t p_reserved_size)
 		if (values_ == &singleton_value_)
 		{
 			values_ = (double *)malloc(p_reserved_size * sizeof(double));
+#ifdef SLIM_GPU_RESIDENT
+			slim_gpu::largePages(values_, p_reserved_size * sizeof(double));
+#endif
 			
 			if (!values_)
 				EIDOS_TERMINATION << "ERROR (EidosValue_Float::reserve): allocation failed; you may need to raise the memory limit for SLiM." << EidosTerminate(nullptr);

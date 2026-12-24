@@ -62,6 +62,7 @@ by the Python API. All catalog plans support `--list` without installation.
 | `--suite full` | 2,866 + 80 padded | 24 sizes | The WF matrix, including `demes`, three more histories at N = 10,000, 5,000-tick runs and short chromosomes |
 | `--suite nonwf` | 24 | 1,000 | Two nonspatial models and a 2D spatial model, two seeds each, both recording settings and GPU modes |
 | `--suite spatial` | 112 | 127–1,025 | 28 periodic nonWF models, both recording settings, fast and audit |
+| `--suite bounded` | 40 | 8,303 | 10 bounded spatial models, both recording settings, fast and audit |
 | `--suite sex` | 292 | 2–65,537 | 60 separate-sex WF models and 13 periodic nonWF models, both recording settings, fast and audit |
 
 The fast set covers strong selection, hotspots, mutation stacking,
@@ -289,6 +290,30 @@ loop fields stay empty because nonWF ticks do not emit that report.
 [guide](../../gpu/SPATIAL.md) for timing both
 single runs and batches against archived stock references.
 
+## Bounded habitats
+
+The [bounded loop](../../gpu/SPATIAL.md#bounded-habitats) requires
+the AVX2+FMA Eidos tier. The [fixture](nonwf_bounded.slim) and its
+[variants](spatial_cases.py) use a shifted rectangle, non-default object
+IDs and a small map generated in Eidos.
+
+```sh
+python3 "$g/fuzz_wf.py" "$stock" "$gpu" "$(mktemp -d)/bounded" \
+    --suite bounded --stock-cache "$d/.stock-cache"
+```
+
+Eligible cases must execute all 14 ticks in the resident loop and
+restore the population at ticks 7 and 14. The harness compares positions,
+ages, parental ages, cached fitness, map values and subsequent random
+draws. It checks tree tables when recording is on. The position-file
+case also reads an earlier log entry at full precision. Audit mode uses
+host draws. A forced retry checks that discarding a movement batch
+preserves both the population and the random stream.
+
+Three deliberate changes exercise fallback. An extra draw, mismatched
+dispersal radius or reused local variable must leave the callback with
+Eidos. Ordered neighbor queries must still run on the GPU.
+
 ## Replaying and expanding tests
 
 `results.csv` contains one row per comparison or failed stock run.
@@ -418,8 +443,14 @@ The [diploid product check](check_wf_product.cu) compares the tiled
 merge with the scalar device merge bit for bit, including stacked ties,
 empty runs and incomplete warps. It also checks the sampled allele tally
 against known losses, fixations and polymorphisms.
-With both options below it also checks separate-sex boundaries and
-error handling against the serial build.
+The [ordered interaction check](check_spatial_order.cu) compares
+k-d tree order and scalar Gaussian weights with the host. Set
+`SLIM_GPU_EXHAUSTIVE=1` for the full grid of binary32 exponents.
+The GPU build also checks separate-sex boundaries, first-generation
+WF entry and error handling. A short excerpt of recipe 15.9 checks
+that SLiM times its own mutation tally for explicit traits and that a
+fixed partition still allows a GPU tally. On compatible Linux hosts
+CTest runs the bounded suite with recording off in fast mode.
 Configure on a machine with the CUDA toolkit and run CTest with a GPU.
 The device tests share a CTest resource lock.
 
@@ -427,7 +458,7 @@ The device tests share a CTest resource lock.
 cmake -S . -B build/gpu -DBUILD_SLIM_GPU=ON -DTEST_SLIM_GPU=ON -DTEST_WF_EQUIVALENCE=ON \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=80
 cmake --build build/gpu --target slim slim_gpu slim_gpu_check_alias \
-    slim_gpu_check_spatial_format slim_gpu_check_product -j 12
+    slim_gpu_check_spatial_format slim_gpu_check_spatial_order slim_gpu_check_product -j 12
 ctest --test-dir build/gpu -L gpu --output-on-failure
 ```
 

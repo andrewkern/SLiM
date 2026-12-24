@@ -1,13 +1,24 @@
-// Build a view over one contiguous allocation. The first pass computes
-// the size without doing pointer arithmetic on a null base. CUDA kernels
-// receive the finished view by value, so there is no pointer upload.
 #pragma once
 #include <algorithm>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
+#include <cuda_runtime.h>
 
+// Once a resident loop owns the state it cannot silently discard
+// failed work. Optional batches use tryReserve() before that point.
+static inline void check(cudaError_t status) {
+    if (status!=cudaSuccess) {
+        std::fprintf(stderr,"CUDA error: %s\n",cudaGetErrorString(status));
+        std::exit(1);
+    }
+}
+
+// Build a view over one contiguous allocation. The first pass computes
+// the size without doing pointer arithmetic on a null base. CUDA kernels
+// receive the finished view by value, so there is no pointer upload.
 struct GPUBufferLayout {
     unsigned char *base;
     size_t bytes = 0;
@@ -38,6 +49,9 @@ template<class T, bool pinned=true> struct GPUTransfer {
         else delete[] host;
         host = device = nullptr;
     }
+    GPUTransfer() = default;
+    GPUTransfer(const GPUTransfer &) = delete;
+    GPUTransfer &operator=(const GPUTransfer &) = delete;
     ~GPUTransfer() { release(); }
     void reserve(size_t size) {
         if (size<=capacity) return;
@@ -63,18 +77,36 @@ struct DeviceMemory {
     template<class T> static cudaError_t allocate(T **p,size_t n) { return cudaMalloc(p,n); }
     static void release(void *p) { cudaFree(p); }
 };
+struct PinnedMemory {
+    template<class T> static cudaError_t allocate(T **p,size_t n) { return cudaMallocHost(p,n); }
+    static void release(void *p) { if (p) cudaFreeHost(p); }
+};
 template<class T,class Allocator=DeviceMemory> struct GPUArray {
     T *data = nullptr;
     int capacity = 0;
+    GPUArray() = default;
+    GPUArray(const GPUArray &) = delete;
+    GPUArray &operator=(const GPUArray &) = delete;
     ~GPUArray() { Allocator::release(data); }
-    void reserve(int n,int keep=0) {
-        if (n<=capacity) return;
+    void swap(GPUArray &other) noexcept {
+        std::swap(data,other.data);
+        std::swap(capacity,other.capacity);
+    }
+    cudaError_t tryReserve(int n,int limit,int keep=0) {
+        if (n>limit) return cudaErrorMemoryAllocation;
+        if (n<=capacity) return cudaSuccess;
+        int size=n+std::min(n/4,limit-n);
         T *next;
-        capacity = n+std::min(n/4,INT_MAX-n);
-        check(Allocator::allocate(&next,capacity*sizeof(T)));
+        auto status=Allocator::allocate(&next,size*sizeof(T));
+        if (status!=cudaSuccess) return status;
         if (keep) check(cudaMemcpyAsync(next,data,keep*sizeof(T),cudaMemcpyDeviceToDevice));
         Allocator::release(data);
         data = next;
+        capacity = size;
+        return cudaSuccess;
+    }
+    void reserve(int n,int keep=0) {
+        check(tryReserve(n,INT_MAX,keep));
     }
     // For sparse arrays whose entire reserved prefix is copied on
     // growth. Leave the retained values alone and zero the new tail.

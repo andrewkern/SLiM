@@ -1,9 +1,9 @@
-# GPU generations in a periodic 2D habitat
+# Spatial nonWF simulations on the GPU
 
-Use the same serial `slim_gpu` build for WF simulations and the
-[spatial nonWF example](../tests/gpu/nonwf_spatial.slim). Its population size is set
-at run time. Newborns compete with older individuals and the number of
-survivors varies from tick to tick. The GPU path is selected automatically.
+The same serial `slim_gpu` executable runs WF simulations, the
+[periodic example](../tests/gpu/nonwf_spatial.slim) and
+[bounded habitats](#bounded-habitats). SLiM selects the eligible
+operations at run time. The population size can change every tick.
 
 ## Run the example
 
@@ -130,9 +130,10 @@ uses a private pipe for requests. No other process needs to stay running.
 
 ## What can stay on the device
 
-The runner recognizes operations in the parsed Eidos expressions. It does
-not require a particular filename, local variable names, seed or N.
-The supported structure is intentionally narrow.
+The schedule matches operations in the parsed Eidos expressions.
+Local names, object IDs, filenames and seeds can change. The following
+conditions describe the periodic loop. Both loops check the active
+callbacks on every tick.
 
 * One deme in periodic XY space, a single diploid autosome
   with one mutation run, a direct multiplicative fitness trait and no
@@ -172,6 +173,50 @@ to CUDA on a later tick. The query grid and fitness batches can also run
 independently during host ticks. Available GPU memory, the number of
 mutations, retained ancestry and the peak candidate count limit scale.
 
+## Bounded habitats
+
+The [bounded example](../tests/gpu/nonwf_bounded.slim) uses a shifted
+rectangle, separate sexes and an age-dependent habitat map. It prints
+population state and future random numbers at ticks 7 and 14. With
+`RECORD=T` it also writes `final.trees` in the current directory.
+
+```sh
+build/gpu/slim_gpu -s 84001 -d N=8303 -d AGE=T -d RECORD=F tests/gpu/nonwf_bounded.slim
+```
+
+The bounded loop recognizes the following combination of operations.
+
+* A single nonperiodic XY deme has at least 4,096 individuals at entry,
+  one diploid autosome, one mutation run and no new mutations. One
+  segregating allele can affect survival or Poisson fecundity. Loss,
+  fixation and restart logic can return the population to SLiM.
+* `first()` evaluates a Gaussian mating interaction, optionally after
+  reflecting adult movement. A reproduction callback draws one partner
+  by strength and, on success, calls `addCrossed()` with a Poisson count.
+  With separate sexes, only females reproduce and only males supply mates.
+* `early()` can disperse newborns with reprising boundaries and set
+  survival from `localPopulationDensity()`. A spatial map and a time
+  series can restrict survival to a temperature range.
+* In the age-structured variant, newborns use `sampleNearbyPoint()`
+  with a normal kernel truncated at three standard deviations. Adults
+  move independently. Mating and competition have distinct age limits.
+  The map can be static or vary seasonally. This path accepts up to 256
+  distinct nonnegative values and requires interpolation to be off.
+
+The weighted loop requires x86-64 glibc, the Eidos AVX2+FMA tier and
+round-to-nearest.
+Compiling the general host code with fast math or FMA enabled disables
+ordered queries. The GPU preserves SLiM's k-d traversal order, including
+the boundary between vector and scalar Gaussian evaluations in each row.
+A rejected movement batch is replayed from the original random state
+before any change to the population.
+
+Only complete, recognized statement sequences are eligible. An extra
+draw, a different kernel or a custom callback can return execution to
+Eidos. Supported log columns and position files can read resident values.
+Other observations restore the population before Eidos reads it. Ordinary
+host ticks can still batch ordered neighbor searches on the GPU.
+
 ## Verify and time
 
 Install the [comparison dependencies](../tests/gpu/requirements-wf.txt).
@@ -184,6 +229,8 @@ Use a writable directory for the cache.
 python3 "$tests/fuzz_wf.py" "$stock" "$gpu" "$work/check" --suite spatial \
     --stock-cache "$d/.stock-cache"
 python3 "$tests/fuzz_wf.py" "$stock" "$gpu" "$work/check-sex" --suite sex \
+    --stock-cache "$d/.stock-cache"
+python3 "$tests/fuzz_wf.py" "$stock" "$gpu" "$work/check-bounded" --suite bounded \
     --stock-cache "$d/.stock-cache"
 python3 "$tests/check_spatial_queries.py" "$stock" "$gpu" --stress
 python3 "$d/spatial_benchmark.py" "$stock" "$gpu" "$work/sexual.csv" \
@@ -244,6 +291,11 @@ overlapped work, so their sum can exceed wall time. The spatial suite
 checks 28 models with both tree settings in fast and audit modes. It
 requires the expected path for each model, including deliberate handoffs
 and an unsupported reproduction block.
+
+For bounded models, `SPATIAL_BOUNDED` counts resident ticks and
+`SPATIAL_BROODS` identifies GPU brood draws. `SPATIAL_RETRY_MOVEMENT`
+marks rejected movement batches. `SPATIAL_RANGES` identifies ordered
+queries made during ordinary SLiM execution.
 
 For separate sexes, `SPATIAL_SEX` reports tick, female adults before
 reproduction, daughters born, surviving females, whether the sparse

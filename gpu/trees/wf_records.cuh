@@ -215,8 +215,7 @@ bool wfRecordSimplify(const WFRecordInput &in,int retained,int mutations,WFMutat
     int work = std::max(n,std::max(newEdges,mutations));
     remap<<<(work+255)/256,256>>>(s.index.data,n,s.nodes.data,s.output.data,w,s.edges.data,newEdges,mutations);
     check(cudaGetLastError());
-    std::swap(s.output.data,s.nodes.data);
-    std::swap(s.output.capacity,s.nodes.capacity);
+    s.output.swap(s.nodes);
     check(cudaMemcpy(&newNodes,s.index.data+n-1,sizeof(int),cudaMemcpyDeviceToHost));
     if (mutations) check(cudaMemcpy(sites,w.mut,mutations*sizeof(WFMutation),cudaMemcpyDeviceToHost));
     return true;

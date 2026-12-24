@@ -1,0 +1,81 @@
+// One non-periodic population. Deliberately use a shifted rectangle,
+// non-default symbol IDs, and a small map that needs no image files.
+initialize() {
+    initializeSLiMModelType("nonWF");
+    initializeSLiMOptions(dimensionality="xy", doMutationRunExperiments=F);
+    initializeSex("A");
+    if (RECORD)
+        initializeTreeSeq(simplificationInterval=5);
+    initializeMutationRate(0.0);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    initializeGenomicElementType("g1", m1, 1.0);
+    initializeGenomicElement(g1, 0, 99999);
+    initializeRecombinationRate(1e-6);
+
+    defineConstant("MAT", 2);
+    initializeInteractionType(4, "xy", reciprocal=T, maxDistance=1.2);
+    i4.setInteractionFunction("n", 1.0, 0.4);
+    initializeInteractionType(8, "xy", reciprocal=T, maxDistance=4.5);
+    i8.setInteractionFunction("n", 1.0, 1.5);
+    if (AGE) {
+        i4.setConstraints("both", maxAge=MAT);
+        i8.setConstraints("receiver", sex="F", minAge=MAT+1);
+        i8.setConstraints("exerter", sex="M", minAge=MAT+1);
+    } else {
+        i8.setConstraints("receiver", sex="F");
+        i8.setConstraints("exerter", sex="M");
+    }
+}
+
+1 first() {
+    sim.addSubpop("p3", N);
+    p3.setSpatialBounds(c(-15.0, 9.0, 25.0, 39.0));
+    p3.individuals.setSpatialPosition(p3.pointUniform(N));
+    vals = matrix(rep(c(0.5, 1.0, 0.75), 15), nrow=5);
+    defineConstant("SITE", p3.defineSpatialMap("habitat", "xy", vals, interpolate=F));
+}
+
+first() {
+    i8.evaluate(p3);
+}
+
+reproduction(p3, "F") {
+    partner = i8.drawByStrength(individual, 1);
+    if (partner.size())
+        subpop.addCrossed(individual, partner, count=rpois(1, 1.0));
+}
+
+early() {
+    born = p3.subsetIndividuals(maxAge=0);
+    points = born.spatialPosition;
+    points = SITE.sampleNearbyPoint(points, 3*0.6, "n", 0.6);
+    born.setSpatialPosition(points);
+    old = p3.subsetIndividuals(minAge=MAT+1);
+    p3.deviatePositions(old, "reprising", INF, "n", 0.6);
+    i4.evaluate(p3);
+    young = p3.subsetIndividuals(maxAge=MAT-1);
+    density = i4.localPopulationDensity(young);
+    quality = SITE.mapValue(young.spatialPosition);
+    slope = 0.02 / quality;
+    young.fitnessScaling = (1-0.05) / (1+slope*density);
+    old = p3.subsetIndividuals(minAge=MAT);
+    old.fitnessScaling = 1-0.2;
+}
+
+c(7,14) late() {
+    catn("STATE " + community.tick + " " + p3.individualCount);
+    catn(p3.individuals.age);
+    catn(format("%.17g", p3.individuals.spatialPosition));
+    catn(format("%.17g", p3.cachedFitness(NULL)));
+    catn(format("%.17g", p3.individuals.meanParentAge));
+    catn(format("%.17g", SITE.gridValues()));
+    catn(format("%.17g", runif(8)));
+}
+
+14 late() {
+    if (RECORD) {
+        p3.individuals.z = 0.0;
+        sim.treeSeqOutput("final.trees");
+    }
+    catn("COMPLETE");
+}
